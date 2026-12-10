@@ -1,0 +1,73 @@
+--- src/lib/sheets.ts
++++ src/lib/sheets.ts
+@@ -285,3 +285,84 @@
+     return { shows: [], news: [] };
+   }
+ }
++
++export async function syncToGoogleSheets(shows: Show[], news: NewsItem[]) {
++  const token = await getAccessToken();
++  if (!token) throw new Error("Must be logged in to sync to admin Google Sheet.");
++  if (!cachedSpreadsheetId) throw new Error("VITE_SPREADSHEET_ID is missing.");
++
++  const showsHeader = ['id', 'title', 'description', 'coverImage', 'releaseYear', 'status', 'genres', 'imdbRating'];
++  const toRows = (sArr: Show[]) => sArr.map(s => [s.id, s.title, s.description, s.coverImage || '', s.releaseYear || '', s.status || '', (s.genres || []).join(','), s.imdbRating || '']);
++
++  const animeShows = shows.filter(s => (s.genres || []).some(g => g.toLowerCase() === 'أنمي' || g.toLowerCase() === 'anime'));
++  const mangaShows = shows.filter(s => !animeShows.includes(s) && (s.genres || []).some(g => g.toLowerCase() === 'مانجا' || g.toLowerCase() === 'manga'));
++  const movieShows = shows.filter(s => !animeShows.includes(s) && !mangaShows.includes(s) && (s.genres || []).some(g => g.toLowerCase() === 'فيلم' || g.toLowerCase() === 'movie' || g.toLowerCase() === 'أفلام'));
++  const otherShows = shows.filter(s => !animeShows.includes(s) && !mangaShows.includes(s) && !movieShows.includes(s));
++  
++  const finalAnime = [...animeShows, ...otherShows];
++
++  const showsData = [showsHeader, ...toRows(shows)]; // Complete backup in Shows
++  const animeData = [showsHeader, ...toRows(finalAnime)];
++  const mangaData = [showsHeader, ...toRows(mangaShows)];
++  const movieData = [showsHeader, ...toRows(movieShows)];
++
++  const episodesHeader = ['id', 'showId', 'title', 'videoUrl', 'seasonNumber', 'episodeNumber', 'watchLinks', 'downloadLinks'];
++  const episodesData = [
++    episodesHeader,
++    ...shows.flatMap(s => s.episodes).map(e => [
++      e.id, 
++      (e as any).showId || shows.find(s => s.episodes.some(ep => ep.id === e.id))?.id || '',
++      e.title, 
++      e.link || '', 
++      e.seasonNumber.toString(), 
++      e.episodeNumber.toString(), 
++      JSON.stringify(e.watchLinks || []), 
++      JSON.stringify(e.downloadLinks || [])
++    ])
++  ];
++
++  const newsHeader = ['id', 'title', 'content', 'image', 'date'];
++  const newsData = [
++    newsHeader,
++    ...news.map(n => [n.id, n.title, n.content, n.image || '', n.date])
++  ];
++
++  const body = {
++    valueInputOption: 'USER_ENTERED',
++    data: [
++      { range: 'Shows!A1:Z', values: showsData },
++      { range: 'Anime!A1:Z', values: animeData },
++      { range: 'Manga!A1:Z', values: mangaData },
++      { range: 'Movies!A1:Z', values: movieData },
++      { range: 'Episodes!A1:Z', values: episodesData },
++      { range: 'News!A1:Z', values: newsData }
++    ]
++  };
++
++  const syncRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${cachedSpreadsheetId}/values:batchUpdate`, {
++    method: 'POST',
++    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
++    body: JSON.stringify(body)
++  });
++  
++  const syncData = await syncRes.json();
++  if (!syncRes.ok) {
++     throw new Error(syncData.error?.message || "Failed to batch update Google Sheets");
++  }
++}
++EOF
+patch -p0 < restore.patch

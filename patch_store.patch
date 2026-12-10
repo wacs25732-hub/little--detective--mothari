@@ -1,0 +1,58 @@
+--- src/store.ts
++++ src/store.ts
+@@ -1,6 +1,6 @@
+ import { useState, useEffect } from "react";
+ import { Show, Episode, NewsItem } from "./types";
+-import { fetchShowsAndEpisodes, setCachedSpreadsheetId } from "./lib/sheets";
++import { fetchShowsAndEpisodes, setCachedSpreadsheetId, syncToGoogleSheets } from "./lib/sheets";
+ import { initAuth, logout as firebaseLogout, getAccessToken } from "./lib/auth";
+ 
+ export function useStore() {
+@@ -53,6 +53,40 @@
+     }
+   }, [role]);
+ 
++  const saveAndSync = async (newShows: Show[], newNews: NewsItem[]) => {
++    setShows(newShows);
++    setNews(newNews);
++    if (role === 'admin') {
++      try {
++        const token = await getAccessToken();
++        if (token) {
++          await syncToGoogleSheets(newShows, newNews);
++        }
++        await fetch("/api/shows/sync", {
++          method: "POST",
++          headers: { "Content-Type": "application/json" },
++          body: JSON.stringify(newShows)
++        });
++      } catch (err) {
++        console.error("Failed to sync:", err);
++      }
++    }
++  };
++
++  const addEpisode = async (showId: string, episode: Omit<Episode, 'id'>) => {
++    const newEpisode: Episode = { ...episode, id: crypto.randomUUID() };
++    const newShows = shows.map(show => 
++      show.id === showId 
++        ? { ...show, episodes: [...show.episodes, newEpisode].sort((a,b) => {
++            if (a.seasonNumber !== b.seasonNumber) return a.seasonNumber - b.seasonNumber;
++            return a.episodeNumber - b.episodeNumber;
++          })}
++        : show
++    );
++    await saveAndSync(newShows, news);
++  };
++
+   const logout = () => {
+     firebaseLogout();
+     localStorage.removeItem("user_display_name");
+@@ -67,6 +101,7 @@
+     spreadsheetId,
+     loadingConfig,
+     spreadsheetError,
++    addEpisode,
+     logout
+   };
+ }
