@@ -1,0 +1,303 @@
+import { TriviaQuestion } from "../types";
+
+export const INITIAL_TRIVIA_QUESTIONS: TriviaQuestion[] = [
+  {
+    id: "trivia-aptx-creator",
+    questionAr: "من هو العالِم الذي طوّر عقار APTX 4869 الذي قلّص جسد شينتشي كودو؟",
+    questionEn: "Who developed the APTX 4869 drug that shrank Shinichi Kudo?",
+    optionsAr: [
+      "شيهو ميانو (هايبرا آي)",
+      "هيروشي أغاسا",
+      "جودي ستارلينغ",
+      "شويشي أكاي",
+    ],
+    optionsEn: [
+      "Shiho Miyano (Ai Haibara)",
+      "Hiroshi Agasa",
+      "Jodie Starling",
+      "Shuichi Akai",
+    ],
+    correctIndex: 0,
+    explanationAr:
+      "طوّرت شيهو ميانو (الاسم الرمزي: شيري / هايبرا آي) عقار APTX 4869 أثناء عملها قسراً لدى المنظمة السوداء.",
+    explanationEn:
+      "Shiho Miyano (codename Sherry / Ai Haibara) created APTX 4869 while forced to work for the Black Organization.",
+    difficulty: "easy",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000001000,
+    updatedAt: 1700000001000,
+  },
+  {
+    id: "trivia-roller-coaster",
+    questionAr: "أين وقعت جريمة القتل التي شهدها شينتشي كودو قبل تقلّص جسده في الحلقة الأولى؟",
+    questionEn: "Where did the roller coaster murder take place in Episode 1 before Shinichi was shrunk?",
+    optionsAr: [
+      "ملاهي تروبيكال لاند",
+      "برج طوكيو",
+      "متحف بيكا للفنون",
+      "فندق هايدو سيتي",
+    ],
+    optionsEn: [
+      "Tropical Land",
+      "Tokyo Tower",
+      "Beika Art Museum",
+      "Haido City Hotel",
+    ],
+    correctIndex: 0,
+    explanationAr:
+      "في الحلقة الأولى، ذهب شينتشي وران إلى ملاهي تروبيكال لاند حيث حلّ قضية قطار الموت قبل أن يهاجمه جين وفودكا.",
+    explanationEn:
+      "In Episode 1, Shinichi and Ran visited Tropical Land, where Shinichi solved the roller coaster case moments before Gin and Vodka attacked him.",
+    difficulty: "easy",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000002000,
+    updatedAt: 1700000002000,
+  },
+  {
+    id: "trivia-bowtie-frequency",
+    questionAr: "ما الرقم الذي يضبطه كونان غالباً على ربطة العنق المغيّرة للصوت لتقليد صوت كوغورو موري؟",
+    questionEn: "Which dial setting on the Voice-Changing Bowtie does Conan famously use for Kogoro Mouri?",
+    optionsAr: ["الرقم 59", "الرقم 14", "الرقم 88", "الرقم 42"],
+    optionsEn: ["Number 59", "Number 14", "Number 88", "Number 42"],
+    correctIndex: 0,
+    explanationAr:
+      "الرقم 59 هو إعداد صوت كوغورو موري الشهير على ربطة العنق التي اخترعها الدكتور أغاسا.",
+    explanationEn:
+      "Dial 59 on Professor Agasa's Voice-Changing Bowtie is Kogoro Mouri's signature voice setting.",
+    difficulty: "hard",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000003000,
+    updatedAt: 1700000003000,
+  },
+  {
+    id: "trivia-vermouth-motto",
+    questionAr: "ما العبارة الشهيرة التي ترددها فيرموث من المنظمة السوداء؟",
+    questionEn: "What is Vermouth's famous catchphrase in the Black Organization?",
+    optionsAr: [
+      "السر هو ما يصنع المرأة (A secret makes a woman woman)",
+      "الحقيقة دائماً واحدة",
+      "الصمت من ذهب",
+      "لا مكان للهرب في الظلام",
+    ],
+    optionsEn: [
+      "A secret makes a woman woman",
+      "There is always only one truth",
+      "Silence is golden",
+      "Nowhere to hide in the dark",
+    ],
+    correctIndex: 0,
+    explanationAr:
+      "عبارة فيرموث المميزة «A secret makes a woman woman» تلمّح دائماً لأسرارها وهوياتها المتعددة.",
+    explanationEn:
+      "Vermouth's iconic line 'A secret makes a woman woman' reflects her hidden agendas and disguises.",
+    difficulty: "medium",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000004000,
+    updatedAt: 1700000004000,
+  },
+  {
+    id: "trivia-gin-car",
+    questionAr: "ما طراز السيارة الكلاسيكية السوداء التي يقودها جين؟",
+    questionEn: "What classic black car does Gin famously drive?",
+    optionsAr: [
+      "بورش 356A",
+      "مازدا RX-7",
+      "فورد موستانج",
+      "جاغوار E-Type",
+    ],
+    optionsEn: [
+      "Porsche 356A",
+      "Mazda RX-7",
+      "Ford Mustang",
+      "Jaguar E-Type",
+    ],
+    correctIndex: 0,
+    explanationAr:
+      "يقود جين سيارة بورش 356A سوداء قديمة، وتعرّفت هايبرا عليه مراراً بمجرد رؤيتها.",
+    explanationEn:
+      "Gin drives a black Porsche 356A, which Haibara immediately recognizes whenever it's nearby.",
+    difficulty: "medium",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000005000,
+    updatedAt: 1700000005000,
+  },
+  {
+    id: "trivia-kid-weakness",
+    questionAr: "ما نقطة الضعف الكوميدية الغريبة لدى كايتو كيد (كايتو كوروبا)؟",
+    questionEn: "What unusual phobia is Kaitou Kid (Kaito Kuroba) secretly afraid of?",
+    optionsAr: [
+      "الأسماك",
+      "المرتفعات",
+      "الكلاب الضخمة",
+      "البرق والرعد",
+    ],
+    optionsEn: ["Fish", "Heights", "Large dogs", "Thunderstorms"],
+    correctIndex: 0,
+    explanationAr:
+      "رغم براعته في السحر والطيران الشراعي، يصاب كايتو كيد بالذعر من الأسماك!",
+    explanationEn:
+      "Despite pulling off impossible heists and hang-gliding over cities, Kaito Kuroba has severe ichthyophobia (fear of fish).",
+    difficulty: "medium",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000006000,
+    updatedAt: 1700000006000,
+  },
+  {
+    id: "trivia-heiji-deduction",
+    questionAr: "من هو محقق الغرب الذي اكتشف حقيقة هوية كونان بعد أن استنتجها خلال قضية؟",
+    questionEn: "Who is the Detective of the West who deduced Conan's true identity as Shinichi?",
+    optionsAr: [
+      "هيجي هاتوري",
+      "ساغورو هاكوبا",
+      "تورو أمورو",
+      "واتارو تاكاغي",
+    ],
+    optionsEn: [
+      "Heiji Hattori",
+      "Saguru Hakuba",
+      "Toru Amuro",
+      "Wataru Takagi",
+    ],
+    correctIndex: 0,
+    explanationAr:
+      "اكتشف هيجي هاتوري هوية كونان الحقيقية بعدما استيقظ أثناء محاولة كونان تقليد صوته في قضية هولمز مهووس.",
+    explanationEn:
+      "Heiji Hattori realized Conan was Shinichi after waking up mid-deduction during the Holmes Freak murder case.",
+    difficulty: "easy",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000007000,
+    updatedAt: 1700000007000,
+  },
+  {
+    id: "trivia-akai-silver-bullet",
+    questionAr: "ما اللقب الذي أطلقته المنظمة السوداء على شويشي أكاي لخطورته الشديدة؟",
+    questionEn: "What nickname did the Black Organization give Shuichi Akai out of fear?",
+    optionsAr: [
+      "الرصاصة الفضية (Silver Bullet)",
+      "الظل الأسود",
+      "عين الصقر",
+      "الرامي القرمزي",
+    ],
+    optionsEn: [
+      "Silver Bullet",
+      "Black Shadow",
+      "Hawk Eye",
+      "Crimson Sniper",
+    ],
+    correctIndex: 0,
+    explanationAr:
+      "خشيت المنظمة السوداء من أن يكون شويشي أكاي هو «الرصاصة الفضية» القادرة على تدميرها.",
+    explanationEn:
+      "The Black Organization feared Shuichi Akai as the 'Silver Bullet' capable of piercing through their organization.",
+    difficulty: "easy",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000008000,
+    updatedAt: 1700000008000,
+  },
+  {
+    id: "trivia-moonlight-sonata",
+    questionAr: "في قضية سوناتا ضوء القمر الشهيرة (جزيرة تسوكيكاغي)، ما الآلة الموسيقية المرتبطة برسائل الجاني المشفرة؟",
+    questionEn: "In the famous Moonlight Sonata Murder Case, which instrument was tied to the culprit's coded sheet music?",
+    optionsAr: ["البيانو", "الكمان", "التشيلو", "الناي"],
+    optionsEn: ["Piano", "Violin", "Cello", "Flute"],
+    correctIndex: 0,
+    explanationAr:
+      "ترك المجرم نوتات موسيقية لسوناتا ضوء القمر لبيتهوفن عند مسرح الجريمة بجانب البيانو الملعون.",
+    explanationEn:
+      "The culprit used sheet music from Beethoven's Moonlight Sonata alongside the cursed piano as coded messages.",
+    difficulty: "medium",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000009000,
+    updatedAt: 1700000009000,
+  },
+  {
+    id: "trivia-bourbon-triple-face",
+    questionAr: "ما الهويات الثلاث التي يتنكر بها ري فورويا (بوربون / أمورو تورو)؟",
+    questionEn: "What are the three personas maintained by Rei Furuya (Triple Face)?",
+    optionsAr: [
+      "نادل في مقهى بوارو، عضو في المنظمة السوداء، وضابط في الأمن العام",
+      "صحفي، قناص FBI، وطبيب شرعي",
+      "مفتش شرطة، لص نبيل، وممثل مسرحي",
+      "محامٍ، عميل CIA، ومحقق خاص",
+    ],
+    optionsEn: [
+      "Café Poirot waiter, Black Organization's Bourbon, and Public Security officer",
+      "Journalist, FBI sniper, and forensic doctor",
+      "Police inspector, phantom thief, and stage actor",
+      "Lawyer, CIA agent, and private eye",
+    ],
+    correctIndex: 0,
+    explanationAr:
+      "يُعرف ري فورويا بذي الوجوه الثلاثة: أمورو تورو النادل، وبوربون في المنظمة، وضابط الشرطة السرية اليابانية.",
+    explanationEn:
+      "Rei Furuya operates under three faces: Café Poirot apprentice Toru Amuro, Bourbon in the Black Organization, and PSB officer Rei Furuya.",
+    difficulty: "medium",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000010000,
+    updatedAt: 1700000010000,
+  },
+  {
+    id: "trivia-conan-alias-origin",
+    questionAr: "من الكاتبان اللذان استلهم منهما شينتشي اسم «كونان إيدوغاوا» عندما سألته ران عن اسمه؟",
+    questionEn: "Which two mystery authors inspired Shinichi to invent the name 'Conan Edogawa'?",
+    optionsAr: [
+      "آرثر كونان دويل وإيدوغاوا رانبو",
+      "أغاثا كريستي وإدغار آلان بو",
+      "موريس لوبلان وجورج سيمنون",
+      "سيدني شيلدون وريموند تشاندلر",
+    ],
+    optionsEn: [
+      "Arthur Conan Doyle and Edogawa Ranpo",
+      "Agatha Christie and Edgar Allan Poe",
+      "Maurice Leblanc and Georges Simenon",
+      "Sidney Sheldon and Raymond Chandler",
+    ],
+    correctIndex: 0,
+    explanationAr:
+      "وقع نظر شينتشي على كتبي آرثر كونان دويل وإيدوغاوا رانبو في مكتبة والده فدمج الاسمين معاً.",
+    explanationEn:
+      "Spotting books by Arthur Conan Doyle and Edogawa Ranpo on his father's shelf, Shinichi combined them into Conan Edogawa.",
+    difficulty: "easy",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000011000,
+    updatedAt: 1700000011000,
+  },
+  {
+    id: "trivia-karasuma-boss",
+    questionAr: "ما الاسم الحقيقي لزعيم المنظمة السوداء الذي توصل إليه شينتشي ووالده يوساكو عبر رسالة «CARASUMA»؟",
+    questionEn: "What is the true identity of the Black Organization's Boss deduced by Shinichi and Yusaku from the 'CARASUMA' anagram?",
+    optionsAr: [
+      "رينيا كاراسوما",
+      "جيمس بلاك",
+      "كوغي هانيدا",
+      "تومواكي أرايدي",
+    ],
+    optionsEn: [
+      "Renya Karasuma",
+      "James Black",
+      "Koji Haneda",
+      "Tomoaki Araide",
+    ],
+    correctIndex: 0,
+    explanationAr:
+      "بعد إعادة ترتيب حروف رسالة موت كوغي هانيدا (ASACA RUM -> CARASUMA)، تبيّن أن الزعيم هو المليونير الغامض رينيا كاراسوما.",
+    explanationEn:
+      "Rearranging Koji Haneda's dying message letters revealed CARASUMA—pointing to the supposedly deceased billionaire Renya Karasuma.",
+    difficulty: "hard",
+    isActive: true,
+    createdBy: "system",
+    createdAt: 1700000012000,
+    updatedAt: 1700000012000,
+  },
+];

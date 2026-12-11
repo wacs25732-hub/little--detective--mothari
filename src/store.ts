@@ -9,6 +9,11 @@ import {
   SecurityPublicStatus,
   AdminSecurityOverview,
   ImageLibraryItem,
+  TriviaDifficulty,
+  TriviaQuestion,
+  EpisodeRatingsMap,
+  ConanCharacter,
+  CommunityStatsSummary,
 } from "./types";
 import { fetchShowsAndEpisodes, setCachedSpreadsheetId, syncToGoogleSheets } from "./lib/sheets";
 import {
@@ -18,11 +23,60 @@ import {
   getAccessToken,
 } from "./lib/auth";
 import { HERO_FEATURE_IMAGE, INITIAL_SHOWS } from "./lib/initialData";
+import { INITIAL_TRIVIA_QUESTIONS } from "./lib/initialTrivia";
+import { CONAN_CHARACTERS } from "./lib/charactersData";
 import { sanitizeImageRef } from "./utils";
+import { saveLocalMediaBlob } from "./lib/localMediaStore";
 
 const STORAGE_KEY = "conan_archive_v5";
 const CONFIG_STORAGE_KEY = "conan_platform_config";
+const NEWS_STORAGE_KEY = "conan_news_cache";
+const VOTER_TOKEN_STORAGE_KEY = "conan_voter_token";
+const LOCAL_RATINGS_STORAGE_KEY = "conan_user_ratings";
+const VISITOR_ID_STORAGE_KEY = "conan_visitor_id";
 const ALLOWED_CONAN_IDS = new Set(["conan-episodes", "conan-movies"]);
+
+function getOrCreateVisitorId(): string {
+  try {
+    const existing = localStorage.getItem(VISITOR_ID_STORAGE_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
+      return existing;
+    }
+    const generated = `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(VISITOR_ID_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+function readLocalRatingsBackup(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(LOCAL_RATINGS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const n = Number(v);
+      if (Number.isInteger(n) && n >= 1 && n <= 5) {
+        out[k] = n;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function getInitialEpisodeRatings(): EpisodeRatingsMap {
+  const localMap = readLocalRatingsBackup();
+  const out: EpisodeRatingsMap = {};
+  for (const [epId, rating] of Object.entries(localMap)) {
+    out[epId] = { average: rating, count: 1, myRating: rating };
+  }
+  return out;
+}
 
 export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   heroTitleAr: "كل قضايا وأفلام المحقق كونان في منصة واحدة",
@@ -93,23 +147,47 @@ function getLocalStoredShows(): Show[] {
   return INITIAL_SHOWS;
 }
 
-function mapFirebaseAuthError(error: unknown): string {
+function mapFirebaseAuthError(error: unknown): string | null {
   const code = (error as { code?: string })?.code || "";
+  if (code === "auth/cancelled-popup-request") {
+    return null;
+  }
   if (code === "auth/popup-closed-by-user") {
-    return "تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.";
+    return "تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية. يمكنك المحاولة مجدداً أو المتابعة كضيف.";
   }
   if (code === "auth/popup-blocked") {
-    return "قام المتصفح بحظر النافذة المنبثقة. يرجى السماح بالنوافذ المنبثقة ثم المحاولة مجدداً.";
+    return "قام المتصفح بحظر النافذة المنبثقة. يرجى السماح بالنوافذ المنبثقة ثم المحاولة مجدداً، أو فتح التطبيق في نافذة مستقلة.";
   }
   if (code === "auth/unauthorized-domain") {
     return `نطاق المعاينة الحالي (${window.location.hostname}) غير مضاف ضمن النطاقات المصرح بها في إعدادات Firebase Authentication.`;
   }
+  if (code === "auth/network-request-failed") {
+    return "تعذر الاتصال بخدمة المصادقة. تحقق من الاتصال بالإنترنت ثم حاول مرة أخرى.";
+  }
   return "تعذر إتمام تسجيل الدخول عبر Google. يرجى المحاولة مرة أخرى.";
+}
+
+function getLocalStoredNews(): NewsItem[] {
+  try {
+    const raw = localStorage.getItem(NEWS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((n: NewsItem) => ({
+          ...n,
+          image: sanitizeImageRef(n.image),
+        }));
+      }
+    }
+  } catch (e) {
+    console.warn("Failed to parse local stored news:", e);
+  }
+  return [];
 }
 
 export function useStore() {
   const [shows, setShows] = useState<Show[]>(getLocalStoredShows);
-  const [news, setNews] = useState<NewsItem[]>([]);
+  const [news, setNews] = useState<NewsItem[]>(getLocalStoredNews);
   const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(getStoredPlatformConfig);
 
   // In-memory session token and role (never stored in localStorage/sessionStorage)
@@ -126,6 +204,80 @@ export function useStore() {
   const [loadingConfig, setLoadingConfig] = useState<boolean>(false);
   const [spreadsheetError, setSpreadsheetError] = useState<string | null>(null);
   const [imageLibrary, setImageLibrary] = useState<ImageLibraryItem[]>([]);
+  const [triviaQuestions, setTriviaQuestions] = useState<TriviaQuestion[]>(INITIAL_TRIVIA_QUESTIONS);
+  const [characters, setCharacters] = useState<ConanCharacter[]>(CONAN_CHARACTERS);
+  const [episodeRatings, setEpisodeRatings] = useState<EpisodeRatingsMap>(getInitialEpisodeRatings);
+  const [communityStats, setCommunityStats] = useState<CommunityStatsSummary | null>(null);
+
+  const ensureVoterToken = useCallback(async (forceRefresh = false): Promise<string | null> => {
+    try {
+      const existing = forceRefresh ? "" : localStorage.getItem(VOTER_TOKEN_STORAGE_KEY) || "";
+      const res = await fetch("/api/ratings/session", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(existing ? { "X-Voter-Token": existing } : {}),
+        },
+        body: JSON.stringify(existing ? { token: existing } : {}),
+      });
+      if (!res.ok) return existing || null;
+      const data = await res.json();
+      if (typeof data?.token === "string" && data.token) {
+        localStorage.setItem(VOTER_TOKEN_STORAGE_KEY, data.token);
+        return data.token;
+      }
+      return existing || null;
+    } catch {
+      return localStorage.getItem(VOTER_TOKEN_STORAGE_KEY);
+    }
+  }, []);
+
+  const refreshEpisodeRatings = useCallback(async () => {
+    try {
+      const token = await ensureVoterToken();
+      const res = await fetch("/api/ratings", {
+        headers: token ? { "X-Voter-Token": token } : undefined,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.ratings && typeof data.ratings === "object") {
+          const serverRatings = data.ratings as EpisodeRatingsMap;
+          setEpisodeRatings(serverRatings);
+          const myBackup: Record<string, number> = {};
+          for (const [epId, summary] of Object.entries(serverRatings)) {
+            if (summary && typeof summary.myRating === "number" && summary.myRating >= 1) {
+              myBackup[epId] = summary.myRating;
+            }
+          }
+          localStorage.setItem(LOCAL_RATINGS_STORAGE_KEY, JSON.stringify(myBackup));
+        }
+      }
+    } catch (err) {
+      console.warn("Failed to fetch episode ratings:", err);
+    }
+  }, [ensureVoterToken]);
+
+  const refreshTriviaQuestions = useCallback(
+    async (overrideToken?: string | null, overrideRole?: Role) => {
+      const activeToken = overrideToken !== undefined ? overrideToken : authToken;
+      const activeRole = overrideRole !== undefined ? overrideRole : role;
+      const canManage = Boolean(activeToken) && (activeRole === "admin" || activeRole === "moderator");
+      try {
+        const res = await fetch(canManage ? "/api/trivia/manage" : "/api/trivia", {
+          headers: canManage && activeToken ? { Authorization: `Bearer ${activeToken}` } : undefined,
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.questions)) {
+            setTriviaQuestions(data.questions as TriviaQuestion[]);
+          }
+        }
+      } catch (err) {
+        console.warn("Failed to fetch trivia questions:", err);
+      }
+    },
+    [authToken, role]
+  );
 
   const refreshImageLibrary = useCallback(async () => {
     try {
@@ -159,11 +311,84 @@ export function useStore() {
     return null;
   }, []);
 
-  useEffect(() => {
-    void refreshSecurityStatus();
-    void refreshImageLibrary();
+  const refreshCharacters = useCallback(async () => {
+    try {
+      const res = await fetch("/api/characters");
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.characters)) {
+          setCharacters(
+            (data.characters as ConanCharacter[]).map((c) => ({
+              ...c,
+              portraitImage: sanitizeImageRef(c.portraitImage),
+            }))
+          );
+        }
+      }
+    } catch (err) {
+      console.warn("Failed to fetch characters:", err);
+    }
+  }, []);
 
-    fetch("/api/config")
+  const refreshCommunityStats = useCallback(
+    async (overrideToken?: string | null, overrideRole?: Role): Promise<CommunityStatsSummary | null> => {
+      const activeToken = overrideToken !== undefined ? overrideToken : authToken;
+      const activeRole = overrideRole !== undefined ? overrideRole : role;
+      const canView =
+        Boolean(activeToken) && (activeRole === "admin" || activeRole === "moderator");
+      if (!canView || !activeToken) {
+        setCommunityStats(null);
+        return null;
+      }
+      try {
+        const res = await fetch("/api/stats/summary", {
+          headers: { Authorization: `Bearer ${activeToken}` },
+        });
+        if (res.ok) {
+          const data = (await res.json()) as CommunityStatsSummary;
+          setCommunityStats(data);
+          return data;
+        }
+      } catch (err) {
+        console.warn("Failed to fetch community stats:", err);
+      }
+      return null;
+    },
+    [authToken, role]
+  );
+
+  const recordVisitPing = useCallback(
+    async (opts?: {
+      layoutMode?: "desktop" | "phone";
+      accountType?: "google" | "guest";
+      countVisit?: boolean;
+    }) => {
+      try {
+        const visitorId = getOrCreateVisitorId();
+        const layoutMode =
+          opts?.layoutMode ||
+          (localStorage.getItem("conan_phone_mode") === "true" ? "phone" : "desktop");
+        const accountType = opts?.accountType || "guest";
+        const countVisit = opts?.countVisit ?? true;
+        await fetch("/api/stats/visit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ visitorId, layoutMode, accountType, countVisit }),
+        });
+      } catch {
+        /* non-blocking analytics ping */
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const alreadyPingedSession = sessionStorage.getItem("conan_visit_pinged") === "1";
+    if (!alreadyPingedSession) {
+      sessionStorage.setItem("conan_visit_pinged", "1");
+    }
+
+    const loadShowsTask = fetch("/api/config")
       .then((res) => res.json())
       .then((data) => {
         const id = data.spreadsheetId || "";
@@ -207,18 +432,38 @@ export function useStore() {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
         }
 
-        if (fetchedData?.news) {
-          setNews(fetchedData.news);
+        if (Array.isArray(fetchedData?.news)) {
+          const serverNews = fetchedData.news.map((n) => ({
+            ...n,
+            image: sanitizeImageRef(n.image),
+          }));
+          if (serverNews.length > 0) {
+            setNews(serverNews);
+            localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(serverNews));
+          }
         }
       })
       .catch((err) => {
         console.error("Failed to load configuration or data:", err);
       });
 
+    void Promise.allSettled([
+      refreshSecurityStatus(),
+      refreshImageLibrary(),
+      refreshTriviaQuestions(null, "guest"),
+      refreshCharacters(),
+      refreshEpisodeRatings(),
+      recordVisitPing({ countVisit: !alreadyPingedSession }),
+      loadShowsTask,
+    ]);
+
     const unsubscribe = initAuth(
       (user) => {
         setMemberUser(user);
         setAuthInitialized(true);
+        if (user) {
+          void recordVisitPing({ accountType: "google", countVisit: false });
+        }
       },
       () => {
         setMemberUser(null);
@@ -229,7 +474,14 @@ export function useStore() {
     return () => {
       if (typeof unsubscribe === "function") unsubscribe();
     };
-  }, [refreshSecurityStatus, refreshImageLibrary]);
+  }, [
+    refreshSecurityStatus,
+    refreshImageLibrary,
+    refreshTriviaQuestions,
+    refreshCharacters,
+    refreshEpisodeRatings,
+    recordVisitPing,
+  ]);
 
   const claimAdminPassword = async (password: string) => {
     try {
@@ -245,6 +497,10 @@ export function useStore() {
       setAuthToken(data.token);
       setRole("admin");
       await refreshSecurityStatus();
+      await Promise.all([
+        refreshTriviaQuestions(data.token, "admin"),
+        refreshCommunityStats(data.token, "admin"),
+      ]);
       return {
         ok: true as const,
         initialModeratorCode: (data.initialModeratorCode as string | null) || null,
@@ -270,6 +526,10 @@ export function useStore() {
       setAuthToken(data.token);
       setRole("admin");
       await refreshSecurityStatus();
+      await Promise.all([
+        refreshTriviaQuestions(data.token, "admin"),
+        refreshCommunityStats(data.token, "admin"),
+      ]);
       return { ok: true as const };
     } catch {
       return { ok: false as const, error: "Network error during admin login." };
@@ -290,6 +550,10 @@ export function useStore() {
       }
       setAuthToken(data.token);
       setRole("moderator");
+      await Promise.all([
+        refreshTriviaQuestions(data.token, "moderator"),
+        refreshCommunityStats(data.token, "moderator"),
+      ]);
       return { ok: true as const };
     } catch {
       return { ok: false as const, error: "Network error during moderator verification." };
@@ -299,6 +563,8 @@ export function useStore() {
   const logoutRoom = () => {
     setAuthToken(null);
     setRole("guest");
+    setCommunityStats(null);
+    void refreshTriviaQuestions(null, "guest");
   };
 
   const fetchAdminSecurityOverview = useCallback(async (): Promise<AdminSecurityOverview | null> => {
@@ -376,15 +642,21 @@ export function useStore() {
     return { ok: true as const };
   };
 
-  const signInMemberWithGoogle = async () => {
+  const signInMemberWithGoogle = async (): Promise<boolean> => {
     setMemberAuthError(null);
     setIsMemberSigningIn(true);
     try {
       const user = await memberGoogleSignIn();
       setMemberUser(user);
+      return true;
     } catch (err) {
-      console.error("Google sign-in failed:", err);
-      setMemberAuthError(mapFirebaseAuthError(err));
+      const code = (err as { code?: string })?.code || "";
+      if (code !== "auth/popup-closed-by-user" && code !== "auth/cancelled-popup-request") {
+        console.warn("Google sign-in interrupted:", code || err);
+      }
+      const mapped = mapFirebaseAuthError(err);
+      setMemberAuthError(mapped);
+      return false;
     } finally {
       setIsMemberSigningIn(false);
     }
@@ -482,6 +754,258 @@ export function useStore() {
       return { ok: false as const, error: "Network error while deleting image." };
     }
   };
+
+  const addTriviaQuestion = async (payload: {
+    questionAr: string;
+    questionEn: string;
+    optionsAr: string[];
+    optionsEn: string[];
+    correctIndex: number;
+    explanationAr?: string;
+    explanationEn?: string;
+    difficulty: TriviaDifficulty;
+    episodeId?: string;
+    isActive: boolean;
+  }) => {
+    if (!authToken) return { ok: false as const, error: "Unauthorized" };
+    try {
+      const res = await fetch("/api/trivia", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false as const, error: data.error || "Failed to create trivia question." };
+      }
+      await refreshTriviaQuestions();
+      return { ok: true as const, question: data.question as TriviaQuestion };
+    } catch {
+      return { ok: false as const, error: "Network error while saving question." };
+    }
+  };
+
+  const updateTriviaQuestion = async (
+    id: string,
+    payload: {
+      questionAr: string;
+      questionEn: string;
+      optionsAr: string[];
+      optionsEn: string[];
+      correctIndex: number;
+      explanationAr?: string;
+      explanationEn?: string;
+      difficulty: TriviaDifficulty;
+      episodeId?: string;
+      isActive: boolean;
+    }
+  ) => {
+    if (!authToken) return { ok: false as const, error: "Unauthorized" };
+    try {
+      const res = await fetch(`/api/trivia/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false as const, error: data.error || "Failed to update trivia question." };
+      }
+      await refreshTriviaQuestions();
+      return { ok: true as const, question: data.question as TriviaQuestion };
+    } catch {
+      return { ok: false as const, error: "Network error while updating question." };
+    }
+  };
+
+  const deleteTriviaQuestion = async (id: string) => {
+    if (!authToken) return { ok: false as const, error: "Unauthorized" };
+    try {
+      const res = await fetch(`/api/trivia/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false as const, error: data.error || "Failed to delete question." };
+      }
+      await refreshTriviaQuestions();
+      return { ok: true as const };
+    } catch {
+      return { ok: false as const, error: "Network error while deleting question." };
+    }
+  };
+
+  const toggleTriviaQuestionActive = async (q: TriviaQuestion) => {
+    return updateTriviaQuestion(q.id, {
+      questionAr: q.questionAr,
+      questionEn: q.questionEn,
+      optionsAr: q.optionsAr,
+      optionsEn: q.optionsEn,
+      correctIndex: q.correctIndex,
+      explanationAr: q.explanationAr,
+      explanationEn: q.explanationEn,
+      difficulty: q.difficulty,
+      episodeId: q.episodeId,
+      isActive: !q.isActive,
+    });
+  };
+
+  const addCharacter = async (payload: Omit<ConanCharacter, "id">) => {
+    if (!authToken) return { ok: false as const, error: "Unauthorized" };
+    try {
+      const res = await fetch("/api/characters", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          ...payload,
+          portraitImage: sanitizeImageRef(payload.portraitImage),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false as const, error: data.error || "Failed to create character." };
+      }
+      await refreshCharacters();
+      return { ok: true as const, character: data.character as ConanCharacter };
+    } catch {
+      return { ok: false as const, error: "Network error while saving character." };
+    }
+  };
+
+  const updateCharacter = async (id: string, payload: Omit<ConanCharacter, "id">) => {
+    if (!authToken) return { ok: false as const, error: "Unauthorized" };
+    try {
+      const res = await fetch(`/api/characters/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          ...payload,
+          portraitImage: sanitizeImageRef(payload.portraitImage),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false as const, error: data.error || "Failed to update character." };
+      }
+      await refreshCharacters();
+      return { ok: true as const, character: data.character as ConanCharacter };
+    } catch {
+      return { ok: false as const, error: "Network error while updating character." };
+    }
+  };
+
+  const deleteCharacter = async (id: string) => {
+    if (!authToken) return { ok: false as const, error: "Unauthorized" };
+    try {
+      const res = await fetch(`/api/characters/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false as const, error: data.error || "Failed to delete character." };
+      }
+      await refreshCharacters();
+      return { ok: true as const };
+    } catch {
+      return { ok: false as const, error: "Network error while deleting character." };
+    }
+  };
+
+  const rateEpisode = useCallback(
+    async (episodeId: string, rating: number) => {
+      const cleanRating = Number.isInteger(rating) && rating >= 0 && rating <= 5 ? rating : 0;
+      const nextMyRating = cleanRating > 0 ? cleanRating : null;
+
+      setEpisodeRatings((prev) => {
+        const current = prev[episodeId] || { average: 0, count: 0, myRating: null };
+        const prevMy = current.myRating;
+        let nextCount = current.count;
+        let totalSum = current.average * current.count;
+
+        if (prevMy !== null) {
+          totalSum -= prevMy;
+          nextCount = Math.max(0, nextCount - 1);
+        }
+        if (nextMyRating !== null) {
+          totalSum += nextMyRating;
+          nextCount += 1;
+        }
+        const nextAverage = nextCount > 0 ? Math.round((totalSum / nextCount) * 100) / 100 : 0;
+        return {
+          ...prev,
+          [episodeId]: {
+            average: nextAverage,
+            count: nextCount,
+            myRating: nextMyRating,
+          },
+        };
+      });
+
+      const backup = readLocalRatingsBackup();
+      if (nextMyRating !== null) {
+        backup[episodeId] = nextMyRating;
+      } else {
+        delete backup[episodeId];
+      }
+      localStorage.setItem(LOCAL_RATINGS_STORAGE_KEY, JSON.stringify(backup));
+
+      try {
+        let token = await ensureVoterToken();
+        if (!token) return;
+
+        let res = await fetch(`/api/ratings/${encodeURIComponent(episodeId)}`, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Voter-Token": token,
+          },
+          body: JSON.stringify({ rating: cleanRating }),
+        });
+
+        if (res.status === 401) {
+          token = await ensureVoterToken(true);
+          if (!token) return;
+          res = await fetch(`/api/ratings/${encodeURIComponent(episodeId)}`, {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Voter-Token": token,
+            },
+            body: JSON.stringify({ rating: cleanRating }),
+          });
+        }
+
+        if (res.ok) {
+          const data = await res.json();
+          setEpisodeRatings((prev) => ({
+            ...prev,
+            [episodeId]: {
+              average: Number(data.average) || 0,
+              count: Number(data.count) || 0,
+              myRating: typeof data.myRating === "number" ? data.myRating : null,
+            },
+          }));
+        }
+      } catch (err) {
+        console.warn("Failed to submit rating to server:", err);
+      }
+    },
+    [ensureVoterToken]
+  );
 
   const saveAndSync = async (newShows: Show[], newNews?: NewsItem[]) => {
     const cleanShows = newShows.filter(isConanShow).map(sanitizeShowImages);
@@ -620,12 +1144,139 @@ export function useStore() {
     return newShow;
   };
 
+  const saveNewsAndSync = async (newNews: NewsItem[]) => {
+    const cleanNews = newNews.map((n) => ({
+      ...n,
+      image: sanitizeImageRef(n.image),
+    }));
+    setNews(cleanNews);
+    localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(cleanNews));
+
+    if (authToken && (role === "admin" || role === "moderator")) {
+      try {
+        await fetch("/api/news/sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(cleanNews),
+        });
+        const token = await getAccessToken();
+        if (token) {
+          await syncToGoogleSheets(shows, cleanNews);
+        }
+      } catch (err) {
+        console.warn("Failed to sync news with backend, local storage is updated:", err);
+      }
+    }
+  };
+
+  const addNews = async (newsData: Omit<NewsItem, "id">) => {
+    const newItem: NewsItem = {
+      ...newsData,
+      id: "news-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+      image: sanitizeImageRef(newsData.image),
+      date: newsData.date || new Date().toISOString().split("T")[0],
+    };
+    const nextNews = [newItem, ...news];
+    await saveNewsAndSync(nextNews);
+    return newItem;
+  };
+
+  const updateNews = async (newsId: string, updatedData: Partial<NewsItem>) => {
+    const nextNews = news.map((n) =>
+      n.id === newsId
+        ? {
+            ...n,
+            ...updatedData,
+            image:
+              updatedData.image !== undefined ? sanitizeImageRef(updatedData.image) : n.image,
+          }
+        : n
+    );
+    await saveNewsAndSync(nextNews);
+  };
+
+  const deleteNews = async (newsId: string) => {
+    const nextNews = news.filter((n) => n.id !== newsId);
+    await saveNewsAndSync(nextNews);
+  };
+
+  const uploadVideoFile = async (
+    file: File,
+    onProgress?: (pct: number) => void
+  ): Promise<{ ok: true; url: string; storage: "server" | "local" } | { ok: false; error: string }> => {
+    const CHUNK_SIZE = 2 * 1024 * 1024; // 2MB chunks
+    const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+    const uploadId = `up-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+    if (authToken && (role === "admin" || role === "moderator")) {
+      try {
+        for (let idx = 0; idx < totalChunks; idx++) {
+          const start = idx * CHUNK_SIZE;
+          const end = Math.min(file.size, start + CHUNK_SIZE);
+          const slice = file.slice(start, end);
+          const res = await fetch(
+            `/api/media/chunk?uploadId=${encodeURIComponent(uploadId)}&chunkIndex=${idx}`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/octet-stream",
+                Authorization: `Bearer ${authToken}`,
+              },
+              body: slice,
+            }
+          );
+          if (!res.ok) {
+            throw new Error(`Chunk ${idx} failed (${res.status})`);
+          }
+          onProgress?.(Math.min(95, Math.round(((idx + 1) / totalChunks) * 95)));
+        }
+
+        const completeRes = await fetch("/api/media/complete", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({
+            uploadId,
+            totalChunks,
+            filename: file.name,
+            mimeType: file.type,
+          }),
+        });
+        const completeData = await completeRes.json();
+        if (!completeRes.ok || !completeData?.url) {
+          throw new Error(completeData?.error || "Failed to finalize upload");
+        }
+        onProgress?.(100);
+        return { ok: true, url: completeData.url as string, storage: "server" };
+      } catch (err) {
+        console.warn("Server chunk upload failed, falling back to browser IndexedDB:", err);
+      }
+    }
+
+    try {
+      const localUrl = await saveLocalMediaBlob(file);
+      onProgress?.(100);
+      return { ok: true, url: localUrl, storage: "local" };
+    } catch {
+      return {
+        ok: false,
+        error: "تعذر استيراد ملف الفيديو من الجهاز. تأكد من توفر مساحة تخزين كافية.",
+      };
+    }
+  };
+
   const logout = () => {
     firebaseLogout();
     localStorage.removeItem("user_display_name");
     setMemberUser(null);
     setAuthToken(null);
     setRole("guest");
+    setCommunityStats(null);
   };
 
   return {
@@ -660,12 +1311,33 @@ export function useStore() {
     addLibraryImage,
     updateLibraryImage,
     deleteLibraryImage,
+    triviaQuestions,
+    refreshTriviaQuestions,
+    addTriviaQuestion,
+    updateTriviaQuestion,
+    deleteTriviaQuestion,
+    toggleTriviaQuestionActive,
+    characters,
+    refreshCharacters,
+    addCharacter,
+    updateCharacter,
+    deleteCharacter,
+    episodeRatings,
+    refreshEpisodeRatings,
+    rateEpisode,
+    communityStats,
+    refreshCommunityStats,
+    recordVisitPing,
     addEpisode,
     updateEpisode,
     deleteEpisode,
     toggleEpisodeStatus,
     reorderEpisodes,
     addShow,
+    addNews,
+    updateNews,
+    deleteNews,
+    uploadVideoFile,
     saveAndSync,
     logout,
   };

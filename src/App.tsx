@@ -1,10 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense, useCallback } from "react";
 import { Toaster, toast } from "sonner";
 import ScrollUI from "./components/ScrollUI";
 import ReactiveBackground from "./components/ReactiveBackground";
-import ConanDashboard from "./components/ConanDashboard";
-import AdminPanel from "./components/AdminPanel";
-import ProfileStatsChart from "./components/ProfileStatsChart";
+import ConanDashboard, { DashboardTab } from "./components/ConanDashboard";
 import { useStore } from "./store";
 import { useAppContext } from "./AppContext";
 import { t } from "./lib/i18n";
@@ -24,7 +22,39 @@ import {
   Download,
   FileJson,
   FileSpreadsheet,
+  Smartphone,
+  Volume2,
+  VolumeX,
+  BarChart3,
+  SlidersHorizontal,
 } from "lucide-react";
+import {
+  playButtonClick,
+  playConanChime,
+  playDeductionChord,
+  playShutterClick,
+  playSuccessBell,
+  playTabChime,
+} from "./lib/conanSfx";
+
+import { AGASA_PORTRAIT_IMAGE } from "./lib/initialData";
+
+const AdminPanel = lazy(() => import("./components/AdminPanel"));
+const ProfileStatsChart = lazy(() => import("./components/ProfileStatsChart"));
+const WelcomeOnboardingModal = lazy(() => import("./components/WelcomeOnboardingModal"));
+const AgasaAssistantModal = lazy(() => import("./components/AgasaAssistantModal"));
+
+const ONBOARDING_STORAGE_KEY = "conan_onboarding_v1";
+
+function shouldShowInitialOnboarding(): boolean {
+  try {
+    const hash = window.location.hash.toLowerCase();
+    if (hash === "#admin" || hash === "#moderator") return false;
+    return localStorage.getItem(ONBOARDING_STORAGE_KEY) !== "done";
+  } catch {
+    return false;
+  }
+}
 
 function GoogleGlyph() {
   return (
@@ -40,6 +70,7 @@ function GoogleGlyph() {
 export default function App() {
   const {
     shows,
+    news,
     role,
     securityStatus,
     claimAdminPassword,
@@ -68,14 +99,42 @@ export default function App() {
     deleteEpisode,
     toggleEpisodeStatus,
     reorderEpisodes,
+    addNews,
+    updateNews,
+    deleteNews,
+    uploadVideoFile,
+    triviaQuestions,
+    addTriviaQuestion,
+    updateTriviaQuestion,
+    deleteTriviaQuestion,
+    toggleTriviaQuestionActive,
+    characters,
+    addCharacter,
+    updateCharacter,
+    deleteCharacter,
+    episodeRatings,
+    rateEpisode,
+    communityStats,
+    refreshCommunityStats,
+    recordVisitPing,
   } = useStore();
 
-  const { language, setLanguage } = useAppContext();
+  const {
+    language,
+    setLanguage,
+    phoneMode,
+    setPhoneMode,
+    togglePhoneMode,
+    soundEnabled,
+    toggleSound,
+  } = useAppContext();
   const { favorites, watched, watchLog } = useLibrary();
 
-  const [activeTab, setActiveTab] = useState<"all" | "episodes" | "movies" | "specials">("all");
+  const [activeTab, setActiveTab] = useState<DashboardTab>("all");
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(shouldShowInitialOnboarding);
   const [showMemberModal, setShowMemberModal] = useState(false);
   const [showExportFormats, setShowExportFormats] = useState(false);
+  const [agasaOpen, setAgasaOpen] = useState(false);
 
   // Admin & Moderator Room Access States
   const [authModalMode, setAuthModalMode] = useState<"admin" | "moderator" | null>(null);
@@ -110,16 +169,59 @@ export default function App() {
     return () => window.removeEventListener("hashchange", handleHashCheck);
   }, [role]);
 
-  // Escape closes the lightweight modals
+  // Escape closes the lightweight modals & listen for open-agasa triggers
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       setShowMemberModal(false);
       setMemberAuthError(null);
     };
+    const onOpenAgasa = () => setAgasaOpen(true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("open-agasa", onOpenAgasa);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("open-agasa", onOpenAgasa);
+    };
   }, [setMemberAuthError]);
+
+  // Global delegated Detective Conan SFX dispatcher on interactive clicks
+  useEffect(() => {
+    const handleDelegatedSfx = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const interactive = target.closest("button, [role='button'], a[href]") as HTMLElement | null;
+      if (!interactive) return;
+      if ((interactive as HTMLButtonElement).disabled) return;
+
+      const sfxType = interactive.getAttribute("data-sfx");
+      if (sfxType === "none") return;
+      if (sfxType === "deduction") {
+        playDeductionChord();
+        return;
+      }
+      if (sfxType === "chime") {
+        playConanChime();
+        return;
+      }
+      if (sfxType === "tab") {
+        playTabChime();
+        return;
+      }
+      if (sfxType === "success") {
+        playSuccessBell();
+        return;
+      }
+      if (sfxType === "shutter") {
+        playShutterClick();
+        return;
+      }
+      playButtonClick();
+    };
+
+    document.addEventListener("click", handleDelegatedSfx, true);
+    return () => document.removeEventListener("click", handleDelegatedSfx, true);
+  }, []);
 
   const openAdminRoom = () => {
     setPasswordError("");
@@ -143,6 +245,29 @@ export default function App() {
     }
   };
 
+  const handleSelectTab = (tab: DashboardTab) => {
+    setActiveTab(tab);
+    window.dispatchEvent(new Event("close-player"));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleCompleteOnboarding = useCallback(
+    (accountType: "google" | "guest") => {
+      try {
+        localStorage.setItem(ONBOARDING_STORAGE_KEY, "done");
+      } catch {
+        /* ignore storage error */
+      }
+      setShowOnboarding(false);
+      void recordVisitPing({
+        layoutMode: phoneMode ? "phone" : "desktop",
+        accountType,
+        countVisit: false,
+      });
+    },
+    [phoneMode, recordVisitPing]
+  );
+
   const handleLogoClick = () => {
     const now = Date.now();
     const recent = [...logoClicks.filter((timestamp) => now - timestamp < 3500), now];
@@ -152,7 +277,7 @@ export default function App() {
       setLogoClicks([]);
       openAdminRoom();
     } else {
-      setActiveTab("all");
+      handleSelectTab("all");
     }
   };
 
@@ -249,36 +374,68 @@ export default function App() {
 
   return (
     <div
-      className="relative min-h-screen bg-[#07090E] text-slate-100 flex flex-col font-sans selection:bg-red-600/30"
+      className={`relative min-h-screen bg-[#07090E] text-slate-100 flex flex-col font-sans selection:bg-red-600/30 ${
+        phoneMode ? "max-w-[430px] mx-auto border-x border-white/10 shadow-2xl overflow-x-hidden" : ""
+      }`}
       dir={language === "ar" ? "rtl" : "ltr"}
     >
-      <ReactiveBackground activeTab={activeTab} />
+      <ReactiveBackground activeTab={activeTab} phoneMode={phoneMode} />
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-50 bg-[#07090E]/90 backdrop-blur-md border-b border-white/10">
-        <div className="max-w-6xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-6">
-          {/* Zone 1: Single-line Brand Wordmark */}
+      <header className="sticky top-0 z-[105] bg-[#07090E]/90 backdrop-blur-md border-b border-white/10">
+        <div
+          className={`max-w-6xl mx-auto flex items-center justify-between ${
+            phoneMode ? "px-3 h-14 gap-2" : "px-4 sm:px-8 h-16 gap-6"
+          }`}
+        >
+          {/* Zone 1: Single-line Brand Wordmark + Site Emblem */}
           <button
             type="button"
             onClick={handleLogoClick}
-            className="text-lg font-bold tracking-tight text-white hover:text-red-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className={`inline-flex items-center font-bold tracking-tight text-white hover:text-red-400 transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
+              phoneMode ? "gap-2 text-sm" : "gap-2.5 text-lg shrink-0"
+            }`}
           >
-            {language === "ar" ? "المتحري الصغير · Mothari" : "Little Detective · Mothari"}
+            <img
+              src="/assets/aistudio/image_71736792.png"
+              alt={language === "ar" ? "المتحري الصغير · Mothari" : "Little Detective · Mothari"}
+              referrerPolicy="no-referrer"
+              className={`rounded-lg object-cover border border-red-500/45 shadow-md shrink-0 ${
+                phoneMode ? "w-8 h-8" : "w-9 h-9"
+              }`}
+            />
+            <span className="truncate">
+              {phoneMode
+                ? language === "ar"
+                  ? "المتحري الصغير"
+                  : "Mothari"
+                : language === "ar"
+                ? "المتحري الصغير · Mothari"
+                : "Little Detective · Mothari"}
+            </span>
           </button>
 
-          {/* Zone 2: 4 Concise Single-line Navigation Links */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
+          {/* Zone 2: Concise Single-line Navigation Links (hidden in Phone Mode) */}
+          <nav
+            className={`${
+              phoneMode ? "hidden" : "hidden md:flex"
+            } items-center gap-4 lg:gap-6 text-sm font-medium`}
+          >
             {(
               [
                 { key: "all", label: t(language, "navHome") },
                 { key: "episodes", label: t(language, "navEpisodes") },
                 { key: "movies", label: t(language, "navMovies") },
                 { key: "specials", label: t(language, "navSpecials") },
+                { key: "characters", label: t(language, "navCharacters") },
+                { key: "stats", label: t(language, "navStats") },
+                { key: "news", label: t(language, "navNews") },
               ] as const
             ).map((navItem) => (
               <button
                 key={navItem.key}
                 type="button"
-                onClick={() => setActiveTab(navItem.key)}
+                data-sfx="tab"
+                onClick={() => handleSelectTab(navItem.key)}
                 className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeTab === navItem.key
                     ? "border-red-600 text-white"
@@ -290,8 +447,76 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: 1 Primary Action — Google Member Sign-In / Member Profile */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Quick Actions + Sound FX + Phone Mode + Stats + Setup + Google Sign-In */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              data-sfx="none"
+              onClick={toggleSound}
+              aria-pressed={soundEnabled}
+              aria-label={soundEnabled ? t(language, "soundOn") : t(language, "soundOff")}
+              title={soundEnabled ? t(language, "soundOn") : t(language, "soundOff")}
+              className={`p-2 rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                soundEnabled
+                  ? "border-transparent text-red-400 hover:text-red-300 hover:bg-white/10"
+                  : "border-white/10 text-slate-500 hover:text-slate-300 hover:bg-white/10"
+              }`}
+            >
+              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              data-sfx="chime"
+              onClick={() => {
+                const nextPhone = !phoneMode;
+                togglePhoneMode();
+                void recordVisitPing({
+                  layoutMode: nextPhone ? "phone" : "desktop",
+                  accountType: memberUser ? "google" : "guest",
+                  countVisit: false,
+                });
+              }}
+              aria-pressed={phoneMode}
+              aria-label={t(language, "phoneMode")}
+              title={phoneMode ? t(language, "desktopMode") : t(language, "phoneMode")}
+              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                phoneMode
+                  ? "bg-red-600/20 border-red-500/50 text-red-400"
+                  : "border-transparent text-slate-400 hover:text-white hover:bg-white/10"
+              }`}
+            >
+              <Smartphone className="w-4 h-4" />
+              <span className={phoneMode ? "inline text-[11px]" : "hidden lg:inline"}>
+                {t(language, "phoneMode")}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-sfx="tab"
+              onClick={() => handleSelectTab("stats")}
+              aria-label={t(language, "navStats")}
+              title={t(language, "statsCenterTitle")}
+              className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                activeTab === "stats"
+                  ? "text-emerald-400 bg-emerald-500/15"
+                  : "text-slate-400 hover:text-emerald-400 hover:bg-white/10"
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowOnboarding(true)}
+              aria-label={t(language, "reopenSetup")}
+              title={t(language, "reopenSetup")}
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+
             <button
               type="button"
               onClick={() => window.dispatchEvent(new Event("open-favorites"))}
@@ -319,7 +544,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowMemberModal(true)}
-                className="inline-flex items-center gap-2.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0D111A] hover:bg-white/10 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className={`inline-flex items-center gap-2 text-xs font-semibold text-white bg-[#0D111A] hover:bg-white/10 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  phoneMode ? "px-2 py-1" : "px-3 py-1.5 gap-2.5"
+                }`}
               >
                 {memberUser.photoURL ? (
                   <img
@@ -333,19 +560,24 @@ export default function App() {
                     <UserIcon className="w-3.5 h-3.5" />
                   </span>
                 )}
-                <span className="max-w-[120px] truncate">
-                  {memberUser.displayName || memberUser.email?.split("@")[0]}
-                </span>
+                {!phoneMode && (
+                  <span className="max-w-[120px] truncate">
+                    {memberUser.displayName || memberUser.email?.split("@")[0]}
+                  </span>
+                )}
               </button>
             ) : (
               <button
                 type="button"
                 disabled={isMemberSigningIn}
                 onClick={signInMemberWithGoogle}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0D111A] hover:bg-white/10 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                title={t(language, "signInGoogle")}
+                className={`inline-flex items-center gap-2 text-xs font-semibold text-white bg-[#0D111A] hover:bg-white/10 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                  phoneMode ? "px-2.5 py-1.5" : "px-4 py-2"
+                }`}
               >
                 <GoogleGlyph />
-                <span>
+                <span className={phoneMode ? "hidden" : "inline"}>
                   {isMemberSigningIn ? t(language, "signingIn") : t(language, "signInGoogle")}
                 </span>
               </button>
@@ -353,20 +585,28 @@ export default function App() {
           </div>
         </div>
 
-        {/* Compact Mobile Navigation Row */}
-        <nav className="md:hidden border-t border-white/5 px-4 py-2 flex items-center gap-5 overflow-x-auto hide-scrollbar text-xs font-medium">
+        {/* Compact Mobile Navigation Row (Always visible on mobile viewports OR when Phone Mode is active) */}
+        <nav
+          className={`${
+            phoneMode ? "flex" : "md:hidden flex"
+          } h-10 border-t border-white/5 px-4 items-center gap-5 overflow-x-auto hide-scrollbar text-xs font-medium`}
+        >
           {(
             [
               { key: "all", label: t(language, "navHome") },
               { key: "episodes", label: t(language, "navEpisodes") },
               { key: "movies", label: t(language, "navMovies") },
               { key: "specials", label: t(language, "navSpecials") },
+              { key: "characters", label: t(language, "navCharacters") },
+              { key: "stats", label: t(language, "navStats") },
+              { key: "news", label: t(language, "navNews") },
             ] as const
           ).map((navItem) => (
             <button
               key={navItem.key}
               type="button"
-              onClick={() => setActiveTab(navItem.key)}
+              data-sfx="tab"
+              onClick={() => handleSelectTab(navItem.key)}
               className={`py-1 whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === navItem.key ? "text-red-500 font-semibold" : "text-slate-400"
               }`}
@@ -380,48 +620,100 @@ export default function App() {
       <main className="relative z-10 flex-1">
         <ConanDashboard
           activeTab={activeTab}
-          onChangeTab={setActiveTab}
+          onChangeTab={handleSelectTab}
           shows={shows}
+          news={news}
           role={role}
           platformConfig={platformConfig}
           onUpdatePlatformConfig={updatePlatformConfig}
           onUpdateEpisode={updateEpisode}
           imageLibrary={imageLibrary}
+          triviaQuestions={triviaQuestions}
+          characters={characters}
+          episodeRatings={episodeRatings}
+          onRateEpisode={rateEpisode}
           memberUser={memberUser}
+          isMemberSigningIn={isMemberSigningIn}
+          onSignInGoogle={signInMemberWithGoogle}
         />
       </main>
 
       {/* Clean Quiet Footer */}
-      <footer className="relative z-10 border-t border-white/10 bg-[#07090E]/80 backdrop-blur-md py-8 px-4 sm:px-8 mt-auto">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3 text-center sm:text-start">
+      <footer
+        className={`relative z-10 border-t border-white/10 bg-[#07090E]/80 backdrop-blur-md mt-auto ${
+          phoneMode ? "py-6 px-4" : "py-8 px-4 sm:px-8"
+        }`}
+      >
+        <div
+          className={`max-w-6xl mx-auto flex items-center justify-between gap-4 text-xs text-slate-500 ${
+            phoneMode ? "flex-col text-center" : "flex-col sm:flex-row"
+          }`}
+        >
+          <div
+            className={`flex items-center gap-2 text-center ${
+              phoneMode ? "flex-col" : "flex-col sm:flex-row sm:gap-3 sm:text-start"
+            }`}
+          >
             <span>
               © {new Date().getFullYear()} {t(language, "rights")}
             </span>
-            <span className="hidden sm:inline text-slate-700" aria-hidden="true">·</span>
+            {!phoneMode && (
+              <span className="hidden sm:inline text-slate-700" aria-hidden="true">·</span>
+            )}
             <a
               href="https://t.me/detective1196"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-slate-300 hover:text-red-400 font-medium transition-colors underline decoration-white/20 hover:decoration-red-400 underline-offset-4"
+              className="inline-flex items-center gap-2 text-slate-300 hover:text-red-400 font-medium transition-colors underline decoration-white/20 hover:decoration-red-400 underline-offset-4"
             >
-              {t(language, "developedBy")}
+              <img
+                src="/assets/aistudio/image_71736792.png"
+                alt="Mothari"
+                referrerPolicy="no-referrer"
+                className="w-5 h-5 rounded object-cover border border-white/15 shrink-0"
+              />
+              <span>{t(language, "developedBy")}</span>
             </a>
           </div>
-          <div className="flex flex-wrap items-center gap-6">
+          <div
+            className={`flex flex-wrap items-center justify-center ${
+              phoneMode ? "gap-4" : "gap-6"
+            }`}
+          >
             <button
               type="button"
-              onClick={() => setActiveTab("episodes")}
+              onClick={() => handleSelectTab("episodes")}
               className="hover:text-slate-300 transition-colors cursor-pointer"
             >
               {t(language, "navEpisodes")}
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("movies")}
+              onClick={() => handleSelectTab("movies")}
               className="hover:text-slate-300 transition-colors cursor-pointer"
             >
               {t(language, "navMovies")}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectTab("characters")}
+              className="hover:text-slate-300 transition-colors cursor-pointer"
+            >
+              {t(language, "navCharacters")}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectTab("stats")}
+              className="hover:text-slate-300 transition-colors cursor-pointer"
+            >
+              {t(language, "navStats")}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectTab("news")}
+              className="hover:text-slate-300 transition-colors cursor-pointer"
+            >
+              {t(language, "navNews")}
             </button>
             <button
               type="button"
@@ -483,13 +775,15 @@ export default function App() {
               </div>
             </div>
 
-            <ProfileStatsChart
-              shows={shows}
-              watched={watched}
-              favorites={favorites}
-              watchLog={watchLog}
-              language={language}
-            />
+            <Suspense fallback={null}>
+              <ProfileStatsChart
+                shows={shows}
+                watched={watched}
+                favorites={favorites}
+                watchLog={watchLog}
+                language={language}
+              />
+            </Suspense>
 
             {/* Export Watch Statistics & Favorites */}
             <div className="mb-3">
@@ -594,8 +888,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Auth Error Notice Modal */}
-      {memberAuthError && (
+      {/* Auth Error Notice Modal (shown only when onboarding modal isn't already showing inline notice) */}
+      {memberAuthError && !showOnboarding && (
         <div
           className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
           onClick={() => setMemberAuthError(null)}
@@ -743,37 +1037,119 @@ export default function App() {
       <ScrollUI language={language} />
       <Toaster theme="dark" position={language === "ar" ? "bottom-left" : "bottom-right"} dir={language === "ar" ? "rtl" : "ltr"} />
 
-      {/* Admin / Moderator Room Overlay */}
+      {/* Floating Professor Agasa AI Launcher */}
+      {!activeRoomMode && !showOnboarding && (
+        <button
+          type="button"
+          data-sfx="chime"
+          onClick={() => setAgasaOpen(true)}
+          aria-label={t(language, "askAgasa")}
+          title={t(language, "agasaTitle")}
+          className={`fixed bottom-5 start-5 z-[85] inline-flex items-center gap-2.5 bg-[#0D111A]/95 hover:bg-[#141A28] border border-amber-400/50 hover:border-red-500/70 text-white rounded-xl shadow-2xl transition-transform hover:scale-[1.03] active:scale-95 cursor-pointer ${
+            phoneMode ? "p-1.5 pe-3" : "py-1.5 px-2.5 pe-3.5"
+          }`}
+        >
+          <span className="w-9 h-9 rounded-full bg-white border border-amber-400/70 overflow-hidden shrink-0">
+            <img
+              src={AGASA_PORTRAIT_IMAGE}
+              alt={t(language, "askAgasa")}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-top"
+            />
+          </span>
+          <span className="text-xs font-bold whitespace-nowrap">
+            {t(language, "askAgasa")}
+          </span>
+        </button>
+      )}
+
+      {/* Professor Agasa AI Assistant Modal */}
+      {agasaOpen && (
+        <Suspense fallback={null}>
+          <AgasaAssistantModal
+            open={agasaOpen}
+            onClose={() => setAgasaOpen(false)}
+            language={language}
+            phoneMode={phoneMode}
+          />
+        </Suspense>
+      )}
+
+      {/* First-Visit Brand Welcome, Layout Selector & Google/Guest Entry */}
+      {showOnboarding && (
+        <Suspense fallback={null}>
+          <WelcomeOnboardingModal
+            open={showOnboarding}
+            language={language}
+            onToggleLanguage={() => setLanguage(language === "ar" ? "en" : "ar")}
+            phoneMode={phoneMode}
+            onSelectPhoneMode={(enabled) => setPhoneMode(enabled)}
+            memberUser={memberUser}
+            isMemberSigningIn={isMemberSigningIn}
+            memberAuthError={memberAuthError}
+            onClearAuthError={() => setMemberAuthError(null)}
+            onSignInGoogle={signInMemberWithGoogle}
+            onComplete={handleCompleteOnboarding}
+          />
+        </Suspense>
+      )}
+
+      {/* Admin / Moderator Room Overlay (Lazy-loaded only when opened) */}
       {activeRoomMode && (
-        <AdminPanel
-          mode={activeRoomMode}
-          shows={shows}
-          imageLibrary={imageLibrary}
-          platformConfig={platformConfig}
-          initialOneTimeCode={initialOneTimeCode}
-          onUpdatePlatformConfig={updatePlatformConfig}
-          onAddLibraryImage={addLibraryImage}
-          onUpdateLibraryImage={updateLibraryImage}
-          onDeleteLibraryImage={deleteLibraryImage}
-          onFetchSecurityOverview={fetchAdminSecurityOverview}
-          onUpdateRotationConfig={updateRotationConfig}
-          onTriggerCodeRotation={triggerCodeRotation}
-          onChangeAdminPassword={changeAdminPassword}
-          onLogoutRoom={logoutRoom}
-          onClose={() => {
-            setActiveRoomMode(null);
-            setInitialOneTimeCode(null);
-            const hash = window.location.hash.toLowerCase();
-            if (hash === "#admin" || hash === "#moderator") {
-              window.history.replaceState(null, "", window.location.pathname);
-            }
-          }}
-          onAddEpisode={addEpisode}
-          onUpdateEpisode={updateEpisode}
-          onDeleteEpisode={deleteEpisode}
-          onToggleStatus={toggleEpisodeStatus}
-          onReorderEpisodes={reorderEpisodes}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[130] bg-black/90 flex items-center justify-center">
+              <div className="w-9 h-9 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <AdminPanel
+            mode={activeRoomMode}
+            shows={shows}
+            news={news}
+            imageLibrary={imageLibrary}
+            platformConfig={platformConfig}
+            initialOneTimeCode={initialOneTimeCode}
+            onUpdatePlatformConfig={updatePlatformConfig}
+            onAddLibraryImage={addLibraryImage}
+            onUpdateLibraryImage={updateLibraryImage}
+            onDeleteLibraryImage={deleteLibraryImage}
+            onFetchSecurityOverview={fetchAdminSecurityOverview}
+            onUpdateRotationConfig={updateRotationConfig}
+            onTriggerCodeRotation={triggerCodeRotation}
+            onChangeAdminPassword={changeAdminPassword}
+            onLogoutRoom={logoutRoom}
+            onClose={() => {
+              setActiveRoomMode(null);
+              setInitialOneTimeCode(null);
+              const hash = window.location.hash.toLowerCase();
+              if (hash === "#admin" || hash === "#moderator") {
+                window.history.replaceState(null, "", window.location.pathname);
+              }
+            }}
+            onAddEpisode={addEpisode}
+            onUpdateEpisode={updateEpisode}
+            onDeleteEpisode={deleteEpisode}
+            onToggleStatus={toggleEpisodeStatus}
+            onReorderEpisodes={reorderEpisodes}
+            onAddNews={addNews}
+            onUpdateNews={updateNews}
+            onDeleteNews={deleteNews}
+            onUploadVideoFile={uploadVideoFile}
+            triviaQuestions={triviaQuestions}
+            onAddTriviaQuestion={addTriviaQuestion}
+            onUpdateTriviaQuestion={updateTriviaQuestion}
+            onDeleteTriviaQuestion={deleteTriviaQuestion}
+            onToggleTriviaQuestionActive={toggleTriviaQuestionActive}
+            characters={characters}
+            onAddCharacter={addCharacter}
+            onUpdateCharacter={updateCharacter}
+            onDeleteCharacter={deleteCharacter}
+            communityStats={communityStats}
+            onRefreshCommunityStats={refreshCommunityStats}
+            episodeRatings={episodeRatings}
+          />
+        </Suspense>
       )}
     </div>
   );

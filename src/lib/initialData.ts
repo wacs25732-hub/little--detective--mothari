@@ -3,11 +3,16 @@ import { Show } from "../types";
 export const HERO_FEATURE_IMAGE = "/assets/aistudio/image_d6cf86e0.png";
 export const CONAN_CLOSEUP_IMAGE = "/assets/aistudio/image_3b0568f4.png";
 export const KAITO_KID_IMAGE = "/assets/aistudio/image_c847637f.png";
+export const CONAN_PORTRAIT_IMAGE = "/assets/aistudio/image_d765ba86.png";
+export const AGASA_PORTRAIT_IMAGE = "/assets/aistudio/image_869f36a1.png";
 
 export const EXPLICIT_IMAGES = [
   { key: "conan-main", label: "ملصق كونان الرئيسي", url: "/assets/aistudio/image_d6cf86e0.png" },
   { key: "conan-closeup", label: "لقطة كونان إيدوجاوا", url: "/assets/aistudio/image_3b0568f4.png" },
+  { key: "conan-portrait", label: "شخصية كونان إيدوجاوا", url: "/assets/aistudio/image_d765ba86.png" },
+  { key: "agasa-portrait", label: "البروفيسور هيروشي أغاسا", url: "/assets/aistudio/image_869f36a1.png" },
   { key: "kaito-kid", label: "كايتو كيد (Kaito Kid)", url: "/assets/aistudio/image_c847637f.png" },
+  { key: "mothari-logo", label: "شعار الموقع (Mothari)", url: "/assets/aistudio/image_71736792.png" },
 ];
 
 export const INITIAL_SHOWS: Show[] = [

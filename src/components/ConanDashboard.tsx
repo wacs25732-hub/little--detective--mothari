@@ -1,7 +1,28 @@
-import { useState, useMemo, useEffect, useRef, useDeferredValue } from "react";
+import {
+  useState,
+  useMemo,
+  useEffect,
+  useRef,
+  useDeferredValue,
+  useCallback,
+  lazy,
+  Suspense,
+  memo,
+} from "react";
 import { toast } from "sonner";
 import { User } from "firebase/auth";
-import { Episode, ImageLibraryItem, PlatformConfig, Role, Show } from "../types";
+import {
+  Episode,
+  EpisodeRatingsMap,
+  EpisodeRatingSummary,
+  ImageLibraryItem,
+  NewsItem,
+  PlatformConfig,
+  Role,
+  Show,
+  TriviaQuestion,
+  ConanCharacter,
+} from "../types";
 import {
   getDriveDownloadLink,
   isGoogleDriveUrl,
@@ -11,9 +32,7 @@ import {
 } from "../utils";
 import { useAppContext } from "../AppContext";
 import { Language, t, translateEpisodeType } from "../lib/i18n";
-import { HERO_FEATURE_IMAGE } from "../lib/initialData";
-import GoogleDrivePlayer from "./GoogleDrivePlayer";
-import CommandPalette from "./CommandPalette";
+import { AGASA_PORTRAIT_IMAGE, HERO_FEATURE_IMAGE } from "../lib/initialData";
 import { useLibrary, parseDurationMinutes } from "../lib/useLibrary";
 import {
   Play,
@@ -33,21 +52,129 @@ import {
   ChevronDown,
   Command,
   Share2,
+  Newspaper,
+  Calendar,
+  Brain,
+  Star,
+  Users,
+  BarChart3,
 } from "lucide-react";
 
-const PAGE_SIZE = 60;
+const GoogleDrivePlayer = lazy(() => import("./GoogleDrivePlayer"));
+const CommandPalette = lazy(() => import("./CommandPalette"));
+const DetectiveQuizModal = lazy(() => import("./DetectiveQuizModal"));
+const CharacterDirectory = lazy(() => import("./CharacterDirectory"));
+const UserStatsCenter = lazy(() => import("./UserStatsCenter"));
+
+export type DashboardTab =
+  | "all"
+  | "episodes"
+  | "movies"
+  | "specials"
+  | "characters"
+  | "stats"
+  | "news";
 
 interface ConanDashboardProps {
-  activeTab: "all" | "episodes" | "movies" | "specials";
-  onChangeTab: (tab: "all" | "episodes" | "movies" | "specials") => void;
+  activeTab: DashboardTab;
+  onChangeTab: (tab: DashboardTab) => void;
   shows: Show[];
+  news?: NewsItem[];
   role?: Role;
   platformConfig: PlatformConfig;
   onUpdatePlatformConfig: (partial: Partial<PlatformConfig>) => void;
   onUpdateEpisode: (episodeId: string, updatedData: Partial<Episode>) => Promise<void>;
   imageLibrary?: ImageLibraryItem[];
+  triviaQuestions?: TriviaQuestion[];
+  characters?: ConanCharacter[];
+  episodeRatings?: EpisodeRatingsMap;
+  onRateEpisode?: (episodeId: string, rating: number) => Promise<void> | void;
   memberUser?: User | null;
+  isMemberSigningIn?: boolean;
+  onSignInGoogle?: () => void;
 }
+
+const CardDualRating = memo(function CardDualRating({
+  episodeId,
+  summary,
+  onRate,
+  language,
+}: {
+  episodeId: string;
+  summary?: EpisodeRatingSummary;
+  onRate?: (episodeId: string, rating: number) => Promise<void> | void;
+  language: Language;
+}) {
+  const [hoverVal, setHoverVal] = useState<number | null>(null);
+  const average = summary?.average ?? 0;
+  const count = summary?.count ?? 0;
+  const myRating = summary?.myRating ?? null;
+  const activeStars = hoverVal ?? myRating ?? 0;
+
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+    >
+      {/* Community / All Users Rating */}
+      <div
+        className="inline-flex items-center gap-1.5 text-slate-300 font-mono tabular-nums"
+        title={t(language, "allUsersRating")}
+      >
+        <Users className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+        <span className="text-[10px] font-sans text-slate-400">
+          {t(language, "allUsersRating")}:
+        </span>
+        <span className="inline-flex items-center gap-0.5 font-bold text-white">
+          <Star
+            className={`w-3 h-3 ${count > 0 ? "text-amber-400 fill-current" : "text-slate-600"}`}
+          />
+          <span>{count > 0 ? average.toFixed(1) : "—"}</span>
+        </span>
+        {count > 0 && <span className="text-[10px] text-slate-500">({count})</span>}
+      </div>
+
+      {/* Personal Star Rating */}
+      {onRate && (
+        <div
+          className="inline-flex items-center gap-1.5"
+          onMouseLeave={() => setHoverVal(null)}
+        >
+          <span className="text-[10px] text-slate-400">{t(language, "yourRating")}:</span>
+          <div className="inline-flex items-center gap-0.5">
+            {[1, 2, 3, 4, 5].map((starVal) => {
+              const filled = starVal <= activeStars;
+              const isCurrent = myRating === starVal;
+              return (
+                <button
+                  key={starVal}
+                  type="button"
+                  data-sfx="success"
+                  onMouseEnter={() => setHoverVal(starVal)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const next = isCurrent ? 0 : starVal;
+                    void onRate(episodeId, next);
+                    toast.success(
+                      next === 0 ? t(language, "ratingCleared") : t(language, "ratingSaved")
+                    );
+                  }}
+                  aria-label={`${t(language, "yourRating")}: ${starVal} / 5`}
+                  aria-pressed={isCurrent}
+                  className={`p-0.5 rounded transition-transform active:scale-90 cursor-pointer ${
+                    filled ? "text-amber-400" : "text-slate-600 hover:text-amber-300"
+                  }`}
+                >
+                  <Star className={`w-3.5 h-3.5 ${filled ? "fill-current" : ""}`} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
 
 function ImageKeySlot({
   src,
@@ -204,26 +331,40 @@ export default function ConanDashboard({
   activeTab,
   onChangeTab,
   shows,
+  news = [],
   role,
   platformConfig,
   onUpdatePlatformConfig,
   onUpdateEpisode,
   imageLibrary = [],
+  triviaQuestions = [],
+  characters,
+  episodeRatings = {},
+  onRateEpisode,
   memberUser,
+  isMemberSigningIn = false,
+  onSignInGoogle,
 }: ConanDashboardProps) {
-  const { language, setLanguage } = useAppContext();
+  const { language, setLanguage, phoneMode } = useAppContext();
+  const pageSize = phoneMode ? 24 : 36;
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [newsSearchQuery, setNewsSearchQuery] = useState("");
+  const [selectedNewsItem, setSelectedNewsItem] = useState<NewsItem | null>(null);
   const [canonFilter, setCanonFilter] = useState<"all" | "manga" | "special" | "filler" | "favorites" | "unwatched">("all");
   const deferredQuery = useDeferredValue(searchQuery);
   const { favorites, watched, toggleFavorite, clearFavorites, markWatched } = useLibrary();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
+  const [quizModalState, setQuizModalState] = useState<{ open: boolean; episode: Episode | null }>({
+    open: false,
+    episode: null,
+  });
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [visibleCount, setVisibleCount] = useState(pageSize);
   const searchRef = useRef<HTMLInputElement>(null);
   const didAutoOpenWatchRef = useRef(false);
-  const [sortOrder, setSortOrder] = useState<"sequential" | "newest">("sequential");
+  const [sortOrder, setSortOrder] = useState<"sequential" | "newest" | "top_rated">("sequential");
   const [activePlayer, setActivePlayer] = useState<{
     episode: Episode;
     collectionTitle: string;
@@ -299,7 +440,17 @@ export default function ConanDashboard({
     }
 
     const sorted = [...list];
-    if (sortOrder === "newest") {
+    if (sortOrder === "top_rated") {
+      sorted.sort((a, b) => {
+        const ra = episodeRatings[a.id];
+        const rb = episodeRatings[b.id];
+        const avgDiff = (rb?.average || 0) - (ra?.average || 0);
+        if (avgDiff !== 0) return avgDiff;
+        const countDiff = (rb?.count || 0) - (ra?.count || 0);
+        if (countDiff !== 0) return countDiff;
+        return b.episodeNumber - a.episodeNumber;
+      });
+    } else if (sortOrder === "newest") {
       sorted.sort((a, b) => b.episodeNumber - a.episodeNumber);
     } else {
       sorted.sort((a, b) => {
@@ -310,7 +461,7 @@ export default function ConanDashboard({
       });
     }
     return sorted;
-  }, [visibleEpisodes, activeTab, canonFilter, deferredQuery, sortOrder, favorites, watched]);
+  }, [visibleEpisodes, activeTab, canonFilter, deferredQuery, sortOrder, favorites, watched, episodeRatings]);
 
   const filteredMovies = useMemo(() => {
     let list = [...visibleMovies];
@@ -327,8 +478,19 @@ export default function ConanDashboard({
           m.episodeNumber.toString().includes(q)
       );
     }
+    if (sortOrder === "top_rated") {
+      return [...list].sort((a, b) => {
+        const ra = episodeRatings[a.id];
+        const rb = episodeRatings[b.id];
+        const avgDiff = (rb?.average || 0) - (ra?.average || 0);
+        if (avgDiff !== 0) return avgDiff;
+        const countDiff = (rb?.count || 0) - (ra?.count || 0);
+        if (countDiff !== 0) return countDiff;
+        return b.episodeNumber - a.episodeNumber;
+      });
+    }
     return [...list].sort((a, b) => b.episodeNumber - a.episodeNumber);
-  }, [visibleMovies, canonFilter, favorites, deferredQuery]);
+  }, [visibleMovies, canonFilter, favorites, deferredQuery, sortOrder, episodeRatings]);
 
   const favoriteEntries = useMemo(() => {
     const movieMap = new Map(visibleMovies.map((m) => [m.id, m]));
@@ -356,11 +518,63 @@ export default function ConanDashboard({
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   }, [favorites, visibleMovies, visibleEpisodes, moviesShow, episodesShow, language]);
 
-  const latestPublishedEpisode = useMemo(() => {
-    const published = visibleEpisodes.filter((e) => e.status !== "draft");
-    if (published.length === 0) return visibleMovies[0] || null;
-    return [...published].sort((a, b) => b.episodeNumber - a.episodeNumber)[0];
-  }, [visibleEpisodes, visibleMovies]);
+  const latestPublishedWork = useMemo(() => {
+    const parseReleaseTs = (val?: string) => {
+      if (!val) return 0;
+      const parsed = Date.parse(val);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    };
+    const parseCreatedTs = (ep: Episode) => {
+      if (ep.orderIndex && ep.orderIndex > 1_000_000_000_000) return ep.orderIndex;
+      const match = ep.id.match(/^conan-(\d{12,})/);
+      return match ? Number(match[1]) : 0;
+    };
+
+    const candidates = [
+      ...visibleEpisodes
+        .filter((e) => e.status !== "draft")
+        .map((item) => ({
+          item,
+          isMovie: item.type === "movie" || item.showId === "conan-movies",
+          collectionTitle: episodesShow?.title || t(language, "episodes"),
+        })),
+      ...visibleMovies
+        .filter((m) => m.status !== "draft")
+        .map((item) => ({
+          item,
+          isMovie: true,
+          collectionTitle: moviesShow?.title || t(language, "featuredMoviesTitle"),
+        })),
+    ];
+
+    if (candidates.length === 0) return null;
+
+    candidates.sort((a, b) => {
+      const createdDiff = parseCreatedTs(b.item) - parseCreatedTs(a.item);
+      if (createdDiff !== 0) return createdDiff;
+      const dateDiff = parseReleaseTs(b.item.releaseDate) - parseReleaseTs(a.item.releaseDate);
+      if (dateDiff !== 0) return dateDiff;
+      return b.item.episodeNumber - a.item.episodeNumber;
+    });
+
+    return candidates[0];
+  }, [visibleEpisodes, visibleMovies, episodesShow, moviesShow, language]);
+
+  const sortedNews = useMemo(() => {
+    const list = [...news].sort((a, b) => {
+      const ta = Date.parse(a.date || "") || 0;
+      const tb = Date.parse(b.date || "") || 0;
+      return tb - ta;
+    });
+    if (!newsSearchQuery.trim()) return list;
+    const q = newsSearchQuery.toLowerCase().trim();
+    return list.filter(
+      (n) =>
+        n.title.toLowerCase().includes(q) ||
+        n.content.toLowerCase().includes(q) ||
+        (n.date || "").toLowerCase().includes(q)
+    );
+  }, [news, newsSearchQuery]);
 
   const specialCount = useMemo(
     () => visibleEpisodes.filter((e) => e.type === "special").length,
@@ -397,7 +611,7 @@ export default function ConanDashboard({
     });
   };
 
-  const closeStream = () => {
+  const closeStream = useCallback(() => {
     setActivePlayer(null);
     try {
       const url = new URL(window.location.href);
@@ -408,7 +622,7 @@ export default function ConanDashboard({
     } catch {
       /* ignore history restrictions */
     }
-  };
+  }, []);
 
   const handleCopyShareLink = async (epId: string) => {
     const shareUrl = buildEpisodeShareUrl(epId);
@@ -460,13 +674,14 @@ export default function ConanDashboard({
   };
 
   // Reset pagination whenever the list changes shape
-  useEffect(() => setVisibleCount(PAGE_SIZE), [activeTab, canonFilter, deferredQuery, sortOrder]);
+  useEffect(() => setVisibleCount(pageSize), [activeTab, canonFilter, deferredQuery, sortOrder, pageSize]);
 
-  // Global shortcuts: Ctrl/⌘+K opens quick search, "/" focuses the search box
+  // Global shortcuts: Ctrl/⌘+K opens quick search, "/" focuses the search box, Escape closes modals
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setFavoritesOpen(false);
+        setSelectedNewsItem(null);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -482,15 +697,18 @@ export default function ConanDashboard({
     };
     const openPalette = () => setPaletteOpen(true);
     const openFavorites = () => setFavoritesOpen(true);
+    const handleClosePlayerEvent = () => closeStream();
     window.addEventListener("keydown", onKey);
     window.addEventListener("open-palette", openPalette);
     window.addEventListener("open-favorites", openFavorites);
+    window.addEventListener("close-player", handleClosePlayerEvent);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("open-palette", openPalette);
       window.removeEventListener("open-favorites", openFavorites);
+      window.removeEventListener("close-player", handleClosePlayerEvent);
     };
-  }, [activePlayer]);
+  }, [activePlayer, closeStream]);
 
   const activePlaylist = useMemo(() => {
     if (!activePlayer) return [];
@@ -516,19 +734,46 @@ export default function ConanDashboard({
   const heroArtSrc =
     platformConfig.heroImage !== undefined ? platformConfig.heroImage : HERO_FEATURE_IMAGE;
 
+  const latestWorkCoverSrc = useMemo(() => {
+    if (latestPublishedWork && resolveImageKey(latestPublishedWork.item.coverImage, imageLibrary)) {
+      return latestPublishedWork.item.coverImage;
+    }
+    return heroArtSrc;
+  }, [latestPublishedWork, heroArtSrc, imageLibrary]);
+
   const showHero = activeTab === "all" && !searchQuery.trim();
+  const showCharactersSection = activeTab === "characters";
+  const showStatsSection = activeTab === "stats";
   const showMoviesSection = activeTab === "all" || activeTab === "movies";
   const showEpisodesSection = activeTab === "all" || activeTab === "episodes" || activeTab === "specials";
+  const showNewsSection = activeTab === "news";
 
   return (
     <div className="w-full">
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        items={paletteItems}
-        onSelect={openStream}
-        language={language}
-      />
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={paletteOpen}
+            onClose={() => setPaletteOpen(false)}
+            items={paletteItems}
+            onSelect={openStream}
+            language={language}
+          />
+        </Suspense>
+      )}
+
+      {quizModalState.open && (
+        <Suspense fallback={null}>
+          <DetectiveQuizModal
+            open={quizModalState.open}
+            onClose={() => setQuizModalState((prev) => ({ ...prev, open: false }))}
+            questions={triviaQuestions}
+            episode={quizModalState.episode}
+            language={language}
+            phoneMode={phoneMode}
+          />
+        </Suspense>
+      )}
 
       {/* Local Favorites List Modal */}
       {favoritesOpen && (
@@ -587,7 +832,11 @@ export default function ConanDashboard({
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div
+                  className={`grid gap-3.5 ${
+                    phoneMode ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"
+                  }`}
+                >
                   {favoriteEntries.map(({ item: favItem, isMovie, collectionTitle }) => {
                     const numLabel = isMovie
                       ? `${t(language, "movieLabel")} ${favItem.episodeNumber.toString().padStart(2, "0")}`
@@ -667,60 +916,144 @@ export default function ConanDashboard({
         </div>
       )}
 
-      {/* Google Drive Video Player Overlay */}
-      {activePlayer && (
-        <GoogleDrivePlayer
-          item={activePlayer.episode}
-          collectionTitle={activePlayer.collectionTitle}
-          playlist={activePlaylist}
-          imageLibrary={imageLibrary}
-          onSelectItem={(ep) => openStream(ep, activePlayer.collectionTitle)}
-          onClose={closeStream}
-          hasPrev={activePlayerIndex > 0}
-          hasNext={activePlayerIndex !== -1 && activePlayerIndex < activePlaylist.length - 1}
-          onPrev={() => {
-            if (activePlayerIndex > 0) {
-              openStream(activePlaylist[activePlayerIndex - 1], activePlayer.collectionTitle);
-            }
-          }}
-          onNext={() => {
-            if (activePlayerIndex !== -1 && activePlayerIndex < activePlaylist.length - 1) {
-              openStream(activePlaylist[activePlayerIndex + 1], activePlayer.collectionTitle);
-            }
-          }}
-        />
+      {/* Full News Dispatch Reader Modal */}
+      {selectedNewsItem && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+          onClick={() => setSelectedNewsItem(null)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[85vh] bg-[#0B0F18] border border-white/15 rounded-2xl shadow-2xl overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {resolveImageKey(selectedNewsItem.image, imageLibrary) && (
+              <div className="aspect-video w-full bg-black overflow-hidden relative">
+                <img
+                  src={resolveImageKey(selectedNewsItem.image, imageLibrary)}
+                  alt={selectedNewsItem.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0B0F18] via-transparent to-transparent" />
+              </div>
+            )}
+            <div className="p-6 sm:p-8 space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1.5">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-mono text-red-400">
+                    <Calendar className="w-3.5 h-3.5" />
+                    <span>{selectedNewsItem.date || "—"}</span>
+                  </span>
+                  <h2 className="text-xl sm:text-2xl font-bold text-white leading-snug">
+                    {selectedNewsItem.title}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedNewsItem(null)}
+                  className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer shrink-0"
+                  aria-label={t(language, "close")}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-sm sm:text-base text-slate-300 leading-relaxed whitespace-pre-line">
+                {selectedNewsItem.content}
+              </p>
+            </div>
+          </div>
+        </div>
       )}
 
-      {/* Split-Screen Detective Conan Hero Showcase (pure CSS atmospheric gradient + user-provided image) */}
+      {/* Google Drive / moktada Video Player Overlay */}
+      {activePlayer && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[120] bg-black/90 flex items-center justify-center">
+              <div className="w-9 h-9 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <GoogleDrivePlayer
+            item={activePlayer.episode}
+            collectionTitle={activePlayer.collectionTitle}
+            playlist={activePlaylist}
+            imageLibrary={imageLibrary}
+            ratingSummary={episodeRatings[activePlayer.episode.id]}
+            onRate={onRateEpisode}
+            onSelectItem={(ep) => openStream(ep, activePlayer.collectionTitle)}
+            onOpenQuiz={(ep) => setQuizModalState({ open: true, episode: ep })}
+            onClose={closeStream}
+            onGoHome={() => {
+              closeStream();
+              onChangeTab("all");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            hasPrev={activePlayerIndex > 0}
+            hasNext={activePlayerIndex !== -1 && activePlayerIndex < activePlaylist.length - 1}
+            onPrev={() => {
+              if (activePlayerIndex > 0) {
+                openStream(activePlaylist[activePlayerIndex - 1], activePlayer.collectionTitle);
+              }
+            }}
+            onNext={() => {
+              if (activePlayerIndex !== -1 && activePlayerIndex < activePlaylist.length - 1) {
+                openStream(activePlaylist[activePlayerIndex + 1], activePlayer.collectionTitle);
+              }
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Split-Screen Detective Conan Hero Showcase */}
       {showHero && (
         <section className="relative border-b border-white/10 overflow-hidden bg-[radial-gradient(ellipse_at_top_right,rgba(220,38,38,0.14),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(185,28,28,0.08),transparent_55%)]">
-          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8 pt-10 pb-12 lg:py-16">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+          <div
+            className={`relative z-10 max-w-6xl mx-auto ${
+              phoneMode ? "px-3.5 pt-6 pb-8" : "px-4 sm:px-8 pt-10 pb-12 lg:py-16"
+            }`}
+          >
+            <div
+              className={`grid items-center ${
+                phoneMode ? "grid-cols-1 gap-6" : "grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10"
+              }`}
+            >
               {/* Typographic Focus Column */}
-              <div className="lg:col-span-6 flex flex-col justify-center fade-up">
-                <p className="text-xs font-mono text-red-400 tracking-wide mb-3">
+              <div className={`${phoneMode ? "" : "lg:col-span-6"} flex flex-col justify-center fade-up`}>
+                <p className="text-xs font-mono text-red-400 tracking-wide mb-2.5">
                   {t(language, "heroKicker")}
                 </p>
 
-                <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-white leading-tight text-balance">
+                <h1
+                  className={`font-bold text-white leading-tight text-balance ${
+                    phoneMode ? "text-2xl" : "text-3xl sm:text-4xl lg:text-5xl"
+                  }`}
+                >
                   {heroTitleText}
                 </h1>
 
-                <p className="text-sm sm:text-base text-slate-300 leading-relaxed mt-4 max-w-2xl">
+                <p
+                  className={`text-slate-300 leading-relaxed mt-3 max-w-2xl ${
+                    phoneMode ? "text-xs" : "text-sm sm:text-base mt-4"
+                  }`}
+                >
                   {heroDescText}
                 </p>
 
-                <div className="flex flex-wrap items-center gap-4 mt-8">
-                  {latestPublishedEpisode && (
+                <div className={`flex flex-wrap items-center gap-2.5 ${phoneMode ? "mt-5" : "gap-4 mt-8"}`}>
+                  {latestPublishedWork && (
                     <button
                       type="button"
+                      data-sfx="deduction"
                       onClick={() =>
                         openStream(
-                          latestPublishedEpisode,
-                          episodesShow?.title || t(language, "episodes")
+                          latestPublishedWork.item,
+                          latestPublishedWork.collectionTitle
                         )
                       }
-                      className="inline-flex items-center gap-2.5 px-6 py-3 text-sm font-semibold text-white bg-red-600 hover:bg-red-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className={`inline-flex items-center justify-center gap-2 text-white bg-red-600 hover:bg-red-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer font-semibold ${
+                        phoneMode ? "w-full px-4 py-2.5 text-xs" : "gap-2.5 px-6 py-3 text-sm"
+                      }`}
                     >
                       <Play className="w-4 h-4 fill-current" />
                       <span>{t(language, "heroPrimaryCta")}</span>
@@ -729,8 +1062,11 @@ export default function ConanDashboard({
 
                   <button
                     type="button"
+                    data-sfx="tab"
                     onClick={() => onChangeTab("movies")}
-                    className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium text-slate-200 hover:text-white bg-[#0D111A] hover:bg-white/10 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className={`inline-flex items-center justify-center gap-2 font-medium text-slate-200 hover:text-white bg-[#0D111A] hover:bg-white/10 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      phoneMode ? "flex-1 px-3 py-2.5 text-xs" : "px-5 py-3 text-sm"
+                    }`}
                   >
                     <Clapperboard className="w-4 h-4 text-red-400" />
                     <span>{t(language, "heroSecondaryCta")}</span>
@@ -738,30 +1074,145 @@ export default function ConanDashboard({
 
                   <button
                     type="button"
+                    data-sfx="deduction"
                     onClick={pickRandom}
-                    className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium text-slate-200 hover:text-white bg-[#0D111A] hover:bg-white/10 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer group/rnd"
+                    className={`inline-flex items-center justify-center gap-2 font-medium text-slate-200 hover:text-white bg-[#0D111A] hover:bg-white/10 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer group/rnd ${
+                      phoneMode ? "flex-1 px-3 py-2.5 text-xs" : "px-5 py-3 text-sm"
+                    }`}
                   >
                     <Shuffle className="w-4 h-4 text-red-400 transition-transform duration-300 group-hover/rnd:rotate-180" />
                     <span>{t(language, "randomPick")}</span>
                   </button>
+
+                  <button
+                    type="button"
+                    data-sfx="deduction"
+                    onClick={() => setQuizModalState({ open: true, episode: null })}
+                    className={`inline-flex items-center justify-center gap-2 font-semibold text-red-200 hover:text-white bg-red-600/15 hover:bg-red-600 border border-red-500/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      phoneMode ? "w-full px-3 py-2.5 text-xs" : "px-5 py-3 text-sm"
+                    }`}
+                  >
+                    <Brain className="w-4 h-4" />
+                    <span>{t(language, "detectiveQuiz")}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-sfx="chime"
+                    onClick={() => window.dispatchEvent(new Event("open-agasa"))}
+                    className={`inline-flex items-center justify-center gap-2 font-semibold text-amber-200 hover:text-white bg-amber-500/10 hover:bg-amber-600/25 border border-amber-400/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      phoneMode ? "w-full px-3 py-2.5 text-xs" : "px-4 py-2.5 text-sm"
+                    }`}
+                  >
+                    <img
+                      src={AGASA_PORTRAIT_IMAGE}
+                      alt={t(language, "askAgasa")}
+                      referrerPolicy="no-referrer"
+                      className="w-5 h-5 rounded-full object-cover object-top bg-white border border-amber-300/60 shrink-0"
+                    />
+                    <span>{t(language, "askAgasa")}</span>
+                  </button>
                 </div>
               </div>
 
-              {/* 16:9 Official Detective Conan Artwork Showcase / Key Slot */}
-              <div className="lg:col-span-6 fade-up" style={{ animationDelay: "120ms" }}>
-                <div className="group w-full aspect-video rounded-xl overflow-hidden border border-white/15 bg-[#090D16] relative shadow-2xl">
+              {/* 16:9 Latest Release Showcase Screen */}
+              <div className={`${phoneMode ? "" : "lg:col-span-6"} fade-up`} style={{ animationDelay: "120ms" }}>
+                <div
+                  role={latestPublishedWork ? "button" : undefined}
+                  data-sfx={latestPublishedWork ? "deduction" : undefined}
+                  onClick={() => {
+                    if (latestPublishedWork) {
+                      openStream(
+                        latestPublishedWork.item,
+                        latestPublishedWork.collectionTitle
+                      );
+                    }
+                  }}
+                  className={`group w-full aspect-video rounded-xl overflow-hidden border border-white/15 hover:border-red-500/60 bg-[#090D16] relative shadow-2xl transition-colors ${
+                    latestPublishedWork ? "cursor-pointer" : ""
+                  }`}
+                >
                   <ImageKeySlot
-                    src={heroArtSrc}
-                    alt={t(language, "brandName")}
-                    numberLabel="HERO KEY"
+                    src={latestWorkCoverSrc}
+                    alt={latestPublishedWork?.item.title || t(language, "brandName")}
+                    numberLabel={
+                      latestPublishedWork
+                        ? latestPublishedWork.isMovie
+                          ? `${t(language, "movieLabel")} ${latestPublishedWork.item.episodeNumber}`
+                          : `${t(language, "ep")} ${latestPublishedWork.item.episodeNumber}`
+                        : "HERO KEY"
+                    }
                     variant="hero"
                     canEditKey={canManage}
-                    onSaveKey={(key) => onUpdatePlatformConfig({ heroImage: key })}
+                    onSaveKey={(key) => {
+                      if (latestPublishedWork) {
+                        void onUpdateEpisode(latestPublishedWork.item.id, { coverImage: key });
+                      } else {
+                        onUpdatePlatformConfig({ heroImage: key });
+                      }
+                    }}
                     imageLibrary={imageLibrary}
                     language={language}
                     className="object-center"
                   />
-                  {resolveImageKey(heroArtSrc, imageLibrary) && (
+
+                  {latestPublishedWork && (
+                    <>
+                      <div className="absolute top-3 start-3 z-10 inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-black/75 backdrop-blur-md border border-red-500/40 text-[11px] font-semibold text-white pointer-events-none">
+                        <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                        <span>{t(language, "latestRelease")}</span>
+                      </div>
+
+                      <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-10">
+                        <span className="w-14 h-14 rounded-full bg-red-600/95 text-white flex items-center justify-center shadow-2xl border border-white/20">
+                          <Play className="w-6 h-6 fill-current" />
+                        </span>
+                      </div>
+
+                      <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/95 via-black/65 to-transparent pointer-events-none" />
+                      <div className="absolute bottom-3.5 inset-x-4 flex items-end justify-between gap-3 pointer-events-none z-10">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-red-400 tabular-nums">
+                            <span className="font-bold">
+                              {latestPublishedWork.isMovie
+                                ? `${t(language, "movieLabel")} ${latestPublishedWork.item.episodeNumber
+                                    .toString()
+                                    .padStart(2, "0")}`
+                                : `${t(language, "ep")} ${latestPublishedWork.item.episodeNumber
+                                    .toString()
+                                    .padStart(2, "0")}`}
+                            </span>
+                            {latestPublishedWork.item.type && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-slate-300">
+                                  {translateEpisodeType(latestPublishedWork.item.type, language)}
+                                </span>
+                              </>
+                            )}
+                            {latestPublishedWork.item.releaseDate && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-slate-400">
+                                  {latestPublishedWork.item.releaseDate}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <h2 className="text-sm sm:text-base font-bold text-white truncate mt-0.5 group-hover:text-red-300 transition-colors">
+                            {latestPublishedWork.item.title}
+                          </h2>
+                        </div>
+
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold shrink-0 shadow-lg">
+                          <Play className="w-3 h-3 fill-current" />
+                          <span>{t(language, "watchNow")}</span>
+                        </span>
+                      </div>
+                    </>
+                  )}
+
+                  {!latestPublishedWork && resolveImageKey(heroArtSrc, imageLibrary) && (
                     <>
                       <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
                       <div className="absolute bottom-3.5 inset-x-4 flex items-center justify-between text-xs text-slate-200 pointer-events-none">
@@ -779,26 +1230,30 @@ export default function ConanDashboard({
             </div>
 
             {/* Full-Width 4-Column Metrics Strip */}
-            <div className="mt-10 grid grid-cols-2 lg:grid-cols-4 border border-white/10 bg-[#0D111A]/80 backdrop-blur-md rounded-xl divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-white/10">
-              <div className="p-4 sm:p-5">
+            <div
+              className={`grid grid-cols-2 border border-white/10 bg-[#0D111A]/80 backdrop-blur-md rounded-xl divide-y divide-white/10 ${
+                phoneMode ? "mt-6" : "mt-10 lg:grid-cols-4 lg:divide-y-0 lg:divide-x lg:divide-x-reverse"
+              }`}
+            >
+              <div className={phoneMode ? "p-3.5" : "p-4 sm:p-5"}>
                 <span className="text-xs text-slate-400 block">{t(language, "statEpisodes")}</span>
                 <span className="text-xl sm:text-2xl font-bold text-white font-mono tabular-nums mt-1 block">
                   {visibleEpisodes.length}
                 </span>
               </div>
-              <div className="p-4 sm:p-5">
+              <div className={phoneMode ? "p-3.5" : "p-4 sm:p-5"}>
                 <span className="text-xs text-slate-400 block">{t(language, "statMovies")}</span>
                 <span className="text-xl sm:text-2xl font-bold text-white font-mono tabular-nums mt-1 block">
                   {visibleMovies.length}
                 </span>
               </div>
-              <div className="p-4 sm:p-5">
+              <div className={phoneMode ? "p-3.5" : "p-4 sm:p-5"}>
                 <span className="text-xs text-slate-400 block">{t(language, "statSpecials")}</span>
                 <span className="text-xl sm:text-2xl font-bold text-white font-mono tabular-nums mt-1 block">
                   {specialCount}
                 </span>
               </div>
-              <div className="p-4 sm:p-5">
+              <div className={phoneMode ? "p-3.5" : "p-4 sm:p-5"}>
                 <span className="text-xs text-slate-400 block">{t(language, "statPlayer")}</span>
                 <span className="text-xl sm:text-2xl font-bold text-red-400 font-mono mt-1 block">
                   {t(language, "statPlayerVal")}
@@ -810,10 +1265,14 @@ export default function ConanDashboard({
       )}
 
       {/* Main Content Container */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-8 py-10 space-y-12">
+      <div
+        className={`max-w-6xl mx-auto ${
+          phoneMode ? "px-3.5 py-6 space-y-8" : "px-4 sm:px-8 py-10 space-y-12"
+        }`}
+      >
         {/* Member Welcome Note (plain unboxed typography) */}
         {memberUser && (
-          <div className="text-xs text-slate-400 flex items-center justify-between -mb-6">
+          <div className="text-xs text-slate-400 flex items-center justify-between -mb-4">
             <span>
               {t(language, "welcomeMember")}{" "}
               <strong className="text-white font-semibold">
@@ -824,10 +1283,15 @@ export default function ConanDashboard({
           </div>
         )}
 
-        {/* Workspace Search, Filter & Language Toolbar */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-white/10">
+        {/* Workspace Search, Filter & Language Toolbar (Hidden in News, Characters & Stats tabs) */}
+        {!showNewsSection && !showCharactersSection && !showStatsSection && (
+        <div
+          className={`flex justify-between gap-3 pb-5 border-b border-white/10 ${
+            phoneMode ? "flex-col items-stretch" : "flex-col lg:flex-row lg:items-center gap-4 pb-6"
+          }`}
+        >
           {/* Search Input */}
-          <div className="relative w-full lg:w-80">
+          <div className={`relative w-full ${phoneMode ? "" : "lg:w-80"}`}>
             <input
               type="text"
               ref={searchRef}
@@ -870,6 +1334,7 @@ export default function ConanDashboard({
                   <button
                     key={item.key}
                     type="button"
+                    data-sfx="tab"
                     onClick={() => setCanonFilter(item.key)}
                     className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       canonFilter === item.key
@@ -883,20 +1348,88 @@ export default function ConanDashboard({
               </div>
             )}
 
-            {showEpisodesSection && (
+            {(showEpisodesSection || showMoviesSection) && (
               <button
                 type="button"
                 onClick={() =>
-                  setSortOrder((prev) => (prev === "sequential" ? "newest" : "sequential"))
+                  setSortOrder((prev) =>
+                    prev === "sequential"
+                      ? "newest"
+                      : prev === "newest"
+                      ? "top_rated"
+                      : "sequential"
+                  )
                 }
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-200 bg-[#0D111A] hover:bg-white/5 border border-white/10 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-[#0D111A] hover:bg-white/5 border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  sortOrder === "top_rated"
+                    ? "text-amber-300 border-amber-500/40"
+                    : "text-slate-200 border-white/10"
+                }`}
               >
-                <ArrowUpDown className="w-3.5 h-3.5 text-red-400" />
+                {sortOrder === "top_rated" ? (
+                  <Star className="w-3.5 h-3.5 text-amber-400 fill-current" />
+                ) : (
+                  <ArrowUpDown className="w-3.5 h-3.5 text-red-400" />
+                )}
                 <span>
-                  {sortOrder === "newest" ? t(language, "sortNewest") : t(language, "sortSequential")}
+                  {sortOrder === "newest"
+                    ? t(language, "sortNewest")
+                    : sortOrder === "top_rated"
+                    ? t(language, "sortTopRated")
+                    : t(language, "sortSequential")}
                 </span>
               </button>
             )}
+
+            <button
+              type="button"
+              data-sfx="tab"
+              onClick={() => onChangeTab("characters")}
+              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 hover:text-white bg-[#0D111A] hover:bg-white/5 border border-white/10 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Users className="w-3.5 h-3.5 text-red-400" />
+              <span>{t(language, "navCharacters")}</span>
+            </button>
+
+            <button
+              type="button"
+              data-sfx="tab"
+              onClick={() => onChangeTab("stats")}
+              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 hover:text-white bg-[#0D111A] hover:bg-white/5 border border-white/10 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{t(language, "navStats")}</span>
+            </button>
+
+            <button
+              type="button"
+              data-sfx="deduction"
+              onClick={() =>
+                setQuizModalState({
+                  open: true,
+                  episode: activePlayer?.episode ?? null,
+                })
+              }
+              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold text-red-200 hover:text-white bg-red-600/15 hover:bg-red-600 border border-red-500/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Brain className="w-3.5 h-3.5" />
+              <span>{t(language, "detectiveQuiz")}</span>
+            </button>
+
+            <button
+              type="button"
+              data-sfx="chime"
+              onClick={() => window.dispatchEvent(new Event("open-agasa"))}
+              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold text-amber-200 hover:text-white bg-amber-500/10 hover:bg-amber-600/25 border border-amber-400/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <img
+                src={AGASA_PORTRAIT_IMAGE}
+                alt={t(language, "askAgasa")}
+                referrerPolicy="no-referrer"
+                className="w-4 h-4 rounded-full object-cover object-top bg-white shrink-0"
+              />
+              <span>{t(language, "askAgasa")}</span>
+            </button>
 
             <button
               type="button"
@@ -933,6 +1466,175 @@ export default function ConanDashboard({
             </button>
           </div>
         </div>
+        )}
+
+        {/* Dedicated User Statistics Center */}
+        {showStatsSection && (
+          <Suspense
+            fallback={
+              <div className="py-16 flex items-center justify-center">
+                <div className="w-8 h-8 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
+              </div>
+            }
+          >
+            <UserStatsCenter
+              shows={shows}
+              episodeRatings={episodeRatings}
+              memberUser={memberUser ?? null}
+              isMemberSigningIn={isMemberSigningIn}
+              onSignInGoogle={onSignInGoogle || (() => {})}
+              language={language}
+              onToggleLanguage={() => setLanguage(language === "ar" ? "en" : "ar")}
+              phoneMode={phoneMode}
+              onPlayEpisode={openStream}
+            />
+          </Suspense>
+        )}
+
+        {/* Dedicated Searchable Character Directory */}
+        {showCharactersSection && (
+          <Suspense
+            fallback={
+              <div className="py-16 flex items-center justify-center">
+                <div className="w-8 h-8 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
+              </div>
+            }
+          >
+            <CharacterDirectory
+              characters={characters}
+              imageLibrary={imageLibrary}
+              language={language}
+              onToggleLanguage={() => setLanguage(language === "ar" ? "en" : "ar")}
+              phoneMode={phoneMode}
+              episodes={visibleEpisodes}
+              movies={visibleMovies}
+              episodesCollectionTitle={episodesShow?.title || t(language, "episodes")}
+              moviesCollectionTitle={moviesShow?.title || t(language, "featuredMoviesTitle")}
+              onPlayEpisode={openStream}
+              onJumpToArchiveSearch={(query, isMovie) => {
+                setCanonFilter("all");
+                setSearchQuery(query);
+                onChangeTab(isMovie ? "movies" : "episodes");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            />
+          </Suspense>
+        )}
+
+        {/* Dedicated News Room View ("غرفة الأخبار") */}
+        {showNewsSection && (
+          <section className="space-y-8">
+            <div
+              className={`flex justify-between gap-4 pb-6 border-b border-white/10 ${
+                phoneMode ? "flex-col items-stretch" : "flex-col md:flex-row md:items-end"
+              }`}
+            >
+              <div>
+                <div className="inline-flex items-center gap-2 text-xs font-mono text-red-400 mb-2">
+                  <Newspaper className="w-4 h-4" />
+                  <span>{t(language, "navNews")}</span>
+                </div>
+                <h1 className="text-2xl sm:text-3xl font-bold text-white">
+                  {t(language, "newsRoomTitle")}
+                </h1>
+                <p className="text-sm text-slate-400 mt-1">
+                  {t(language, "newsRoomSubtitle")}
+                </p>
+              </div>
+
+              <div className={`flex items-center gap-3 w-full ${phoneMode ? "" : "md:w-auto"}`}>
+                <div className={`relative flex-1 ${phoneMode ? "" : "md:w-72"}`}>
+                  <input
+                    type="text"
+                    value={newsSearchQuery}
+                    onChange={(e) => setNewsSearchQuery(e.target.value)}
+                    placeholder={t(language, "newsSearchPlaceholder")}
+                    className="w-full bg-[#0D111A] border border-white/10 focus:border-red-500/70 rounded-lg px-4 py-2.5 pr-10 text-sm text-white placeholder:text-slate-500 outline-none transition-colors"
+                  />
+                  <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setLanguage(language === "ar" ? "en" : "ar")}
+                  className="inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-slate-200 bg-[#0D111A] hover:bg-white/5 border border-white/10 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Globe className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{t(language, "languageToggle")}</span>
+                </button>
+              </div>
+            </div>
+
+            {sortedNews.length === 0 ? (
+              <div className="border border-white/10 bg-[#0D111A]/80 rounded-2xl p-14 text-center space-y-3">
+                <Newspaper className="w-10 h-10 text-slate-600 mx-auto" />
+                <p className="text-sm text-slate-400">{t(language, "noNewsYet")}</p>
+              </div>
+            ) : (
+              <div
+                className={`grid gap-5 ${
+                  phoneMode ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+                }`}
+              >
+                {sortedNews.map((item, idx) => {
+                  const thumbSrc = resolveImageKey(item.image, imageLibrary);
+                  const isFeatured =
+                    !phoneMode && idx === 0 && !newsSearchQuery.trim() && sortedNews.length > 1;
+                  return (
+                    <article
+                      key={item.id}
+                      onClick={() => setSelectedNewsItem(item)}
+                      className={`group bg-[#0D111A]/85 backdrop-blur-sm border border-white/10 hover:border-red-500/60 rounded-xl overflow-hidden flex flex-col justify-between cursor-pointer transition-all card-lift ${
+                        isFeatured ? "md:col-span-2 lg:col-span-3 lg:flex-row" : ""
+                      }`}
+                    >
+                      <div
+                        className={`bg-[#090D16] overflow-hidden relative shrink-0 ${
+                          isFeatured ? "lg:w-1/2 aspect-video lg:aspect-auto lg:min-h-[260px]" : "aspect-video w-full"
+                        }`}
+                      >
+                        {thumbSrc ? (
+                          <img
+                            src={thumbSrc}
+                            alt={item.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#0E1422] via-[#131929] to-[#1D0F14] p-6">
+                            <Newspaper className="w-9 h-9 text-red-500/70 mb-2" />
+                            <span className="text-[11px] font-mono text-slate-500">
+                              {t(language, "navNews")}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-5 sm:p-6 flex flex-col justify-between flex-1">
+                        <div>
+                          <div className="flex items-center gap-2 text-xs font-mono text-red-400 mb-2">
+                            <Calendar className="w-3.5 h-3.5" />
+                            <span>{item.date || "—"}</span>
+                          </div>
+                          <h2 className="text-base sm:text-lg font-bold text-white group-hover:text-red-400 transition-colors line-clamp-2">
+                            {item.title}
+                          </h2>
+                          <p className="text-xs sm:text-sm text-slate-400 mt-2.5 leading-relaxed line-clamp-3">
+                            {item.content}
+                          </p>
+                        </div>
+
+                        <div className="pt-4 mt-4 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-red-400">
+                          <span>{t(language, "readMore")}</span>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Continue Watching Strip */}
         {activeTab === "all" && !searchQuery.trim() && recentlyViewed.length > 0 && (
@@ -960,7 +1662,9 @@ export default function ConanDashboard({
                   <div
                     key={rv.id}
                     onClick={() => openStream(matchedEp, rv.collectionTitle)}
-                    className="group flex-none w-64 text-start bg-[#0D111A]/85 backdrop-blur-sm border border-white/10 hover:border-red-500/50 rounded-xl overflow-hidden transition-colors cursor-pointer"
+                    className={`group flex-none text-start bg-[#0D111A]/85 backdrop-blur-sm border border-white/10 hover:border-red-500/50 rounded-xl overflow-hidden transition-colors cursor-pointer ${
+                      phoneMode ? "w-56" : "w-64"
+                    }`}
                   >
                     <div className="aspect-video w-full bg-black overflow-hidden relative">
                       <ImageKeySlot
@@ -1033,7 +1737,9 @@ export default function ConanDashboard({
                   <div
                     key={`fav-${favItem.id}`}
                     onClick={() => openStream(favItem, collectionTitle)}
-                    className="group flex-none w-64 text-start bg-[#0D111A]/85 backdrop-blur-sm border border-white/10 hover:border-red-500/50 rounded-xl overflow-hidden transition-colors cursor-pointer relative"
+                    className={`group flex-none text-start bg-[#0D111A]/85 backdrop-blur-sm border border-white/10 hover:border-red-500/50 rounded-xl overflow-hidden transition-colors cursor-pointer relative ${
+                      phoneMode ? "w-56" : "w-64"
+                    }`}
                   >
                     <div className="aspect-video w-full bg-black overflow-hidden relative">
                       <ImageKeySlot
@@ -1085,6 +1791,68 @@ export default function ConanDashboard({
           </section>
         )}
 
+        {/* News Room Preview Strip on Home Tab */}
+        {activeTab === "all" && !searchQuery.trim() && sortedNews.length > 0 && (
+          <section>
+            <div className="flex items-center justify-between gap-3 mb-5">
+              <div className="flex items-center gap-2.5">
+                <Newspaper className="w-5 h-5 text-red-500" />
+                <h2 className="text-lg sm:text-xl font-bold text-white">
+                  {t(language, "navNews")}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => onChangeTab("news")}
+                className="text-xs font-medium text-red-400 hover:text-red-300 transition-colors cursor-pointer"
+              >
+                {language === "ar" ? "عرض غرفة الأخبار ←" : "Open News Room →"}
+              </button>
+            </div>
+
+            <div
+              className={`grid gap-4 ${
+                phoneMode ? "grid-cols-1" : "grid-cols-1 md:grid-cols-3"
+              }`}
+            >
+              {sortedNews.slice(0, 3).map((item) => {
+                const thumb = resolveImageKey(item.image, imageLibrary);
+                return (
+                  <article
+                    key={`home-news-${item.id}`}
+                    onClick={() => setSelectedNewsItem(item)}
+                    className="group bg-[#0D111A]/85 backdrop-blur-sm border border-white/10 hover:border-red-500/50 rounded-xl overflow-hidden flex flex-col cursor-pointer transition-colors"
+                  >
+                    {thumb && (
+                      <div className="aspect-video w-full bg-black overflow-hidden">
+                        <img
+                          src={thumb}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </div>
+                    )}
+                    <div className="p-4 flex-1 flex flex-col justify-between">
+                      <div>
+                        <span className="text-[11px] font-mono text-red-400 block">
+                          {item.date || "—"}
+                        </span>
+                        <h3 className="text-sm font-bold text-white group-hover:text-red-400 transition-colors line-clamp-2 mt-1">
+                          {item.title}
+                        </h3>
+                        <p className="text-xs text-slate-400 line-clamp-2 mt-1.5 leading-relaxed">
+                          {item.content}
+                        </p>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Section 1: Detective Conan Movies */}
         {showMoviesSection && (
           <section>
@@ -1113,7 +1881,11 @@ export default function ConanDashboard({
                 {t(language, "noResults")}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              <div
+                className={`grid gap-4 ${
+                  phoneMode ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"
+                }`}
+              >
                 {filteredMovies.map((movie) => {
                   const movieNumLabel = `${t(language, "movieLabel")} ${movie.episodeNumber
                     .toString()
@@ -1127,7 +1899,7 @@ export default function ConanDashboard({
                       onClick={() =>
                         openStream(movie, moviesShow?.title || t(language, "featuredMoviesTitle"))
                       }
-                      className="group card-in card-lift bg-[#0D111A]/85 backdrop-blur-sm border border-white/10 hover:border-red-500/60 rounded-xl overflow-hidden flex flex-col justify-between cursor-pointer"
+                      className="group perf-card card-lift bg-[#0D111A]/95 border border-white/10 hover:border-red-500/60 rounded-xl overflow-hidden flex flex-col justify-between cursor-pointer"
                     >
                       <div>
                         <div className="aspect-video w-full bg-[#090D16] overflow-hidden relative">
@@ -1186,12 +1958,20 @@ export default function ConanDashboard({
                               {movie.description}
                             </p>
                           )}
+
+                          <CardDualRating
+                            episodeId={movie.id}
+                            summary={episodeRatings[movie.id]}
+                            onRate={onRateEpisode}
+                            language={language}
+                          />
                         </div>
                       </div>
 
                       <div className="px-4 pb-4 sm:px-5 sm:pb-5 pt-1 flex items-center gap-2.5">
                         <button
                           type="button"
+                          data-sfx="deduction"
                           onClick={(e) => {
                             e.stopPropagation();
                             openStream(
@@ -1207,6 +1987,7 @@ export default function ConanDashboard({
 
                         <button
                           type="button"
+                          data-sfx="success"
                           onClick={(e) => {
                             e.stopPropagation();
                             void handleCopyShareLink(movie.id);
@@ -1228,6 +2009,7 @@ export default function ConanDashboard({
 
                         <button
                           type="button"
+                          data-sfx="success"
                           onClick={(e) => {
                             e.stopPropagation();
                             const added = toggleFavorite(movie.id);
@@ -1279,8 +2061,12 @@ export default function ConanDashboard({
                 <p className="text-sm text-slate-400">{t(language, "noResults")}</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {allPlayableEpisodes.slice(0, visibleCount).map((ep, idx) => {
+              <div
+                className={`grid gap-4 ${
+                  phoneMode ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
+                }`}
+              >
+                {allPlayableEpisodes.slice(0, visibleCount).map((ep) => {
                   const epLabel = `${t(language, "ep")} ${ep.episodeNumber
                     .toString()
                     .padStart(2, "0")}`;
@@ -1293,8 +2079,7 @@ export default function ConanDashboard({
                   return (
                     <article
                       key={ep.id}
-                      style={{ animationDelay: `${(idx % 12) * 35}ms` }}
-                      className="group card-in card-lift bg-[#0D111A]/85 backdrop-blur-sm border border-white/10 hover:border-white/25 rounded-xl overflow-hidden flex flex-col justify-between"
+                      className="group perf-card card-lift bg-[#0D111A]/95 border border-white/10 hover:border-white/25 rounded-xl overflow-hidden flex flex-col justify-between"
                     >
                       <div>
                         {/* 16:9 Thumbnail / Key Input Slot */}
@@ -1381,6 +2166,13 @@ export default function ConanDashboard({
                               {ep.staff && <span className="truncate">{ep.staff}</span>}
                             </div>
                           )}
+
+                          <CardDualRating
+                            episodeId={ep.id}
+                            summary={episodeRatings[ep.id]}
+                            onRate={onRateEpisode}
+                            language={language}
+                          />
                         </div>
                       </div>
 
@@ -1388,6 +2180,7 @@ export default function ConanDashboard({
                       <div className="px-4 pb-4 sm:px-5 sm:pb-5 pt-2 flex items-center gap-2.5">
                         <button
                           type="button"
+                          data-sfx="deduction"
                           onClick={() =>
                             openStream(ep, episodesShow?.title || t(language, "episodes"))
                           }
@@ -1399,6 +2192,7 @@ export default function ConanDashboard({
 
                         <button
                           type="button"
+                          data-sfx="success"
                           onClick={() => void handleCopyShareLink(ep.id)}
                           aria-label={t(language, "copyLink")}
                           title={t(language, "copyLink")}
@@ -1417,6 +2211,7 @@ export default function ConanDashboard({
 
                         <button
                           type="button"
+                          data-sfx="success"
                           onClick={() => {
                             const added = toggleFavorite(ep.id);
                             toast(t(language, added ? "addedFav" : "removedFav"));
@@ -1465,7 +2260,7 @@ export default function ConanDashboard({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
+                  onClick={() => setVisibleCount((c) => c + pageSize)}
                   className="inline-flex items-center gap-2 px-6 py-2.5 text-xs font-semibold text-white bg-white/5 hover:bg-red-600 border border-white/15 hover:border-red-500 rounded-lg transition-colors cursor-pointer"
                 >
                   <ChevronDown className="w-4 h-4" />

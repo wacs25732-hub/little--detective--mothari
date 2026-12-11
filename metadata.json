@@ -1,5 +1,8 @@
 {
   "name": "Mothari Subs",
   "description": "A premium, ad-free, and minimalist Mothari Subs platform",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

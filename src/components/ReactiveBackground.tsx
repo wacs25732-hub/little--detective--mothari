@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
 interface ReactiveBackgroundProps {
-  activeTab: "all" | "episodes" | "movies" | "specials";
+  activeTab: "all" | "episodes" | "movies" | "specials" | "characters" | "news" | "stats";
+  phoneMode?: boolean;
 }
 
 interface RippleItem {
@@ -12,28 +13,46 @@ interface RippleItem {
 
 const TAB_PALETTES = {
   all: {
-    primary: "rgba(220, 38, 38, 0.28)",
-    secondary: "rgba(185, 28, 28, 0.22)",
-    ambient: "rgba(153, 27, 27, 0.24)",
-    pulse: "rgba(239, 68, 68, 0.32)",
+    primary: "rgba(220, 38, 38, 0.20)",
+    secondary: "rgba(185, 28, 28, 0.16)",
+    ambient: "rgba(153, 27, 27, 0.20)",
+    pulse: "rgba(239, 68, 68, 0.26)",
   },
   episodes: {
-    primary: "rgba(239, 68, 68, 0.28)",
-    secondary: "rgba(30, 58, 138, 0.26)",
-    ambient: "rgba(127, 29, 29, 0.26)",
-    pulse: "rgba(239, 68, 68, 0.30)",
+    primary: "rgba(239, 68, 68, 0.20)",
+    secondary: "rgba(30, 58, 138, 0.18)",
+    ambient: "rgba(127, 29, 29, 0.22)",
+    pulse: "rgba(239, 68, 68, 0.24)",
   },
   movies: {
-    primary: "rgba(220, 38, 38, 0.32)",
-    secondary: "rgba(153, 27, 27, 0.25)",
-    ambient: "rgba(127, 29, 29, 0.28)",
-    pulse: "rgba(248, 113, 113, 0.32)",
+    primary: "rgba(220, 38, 38, 0.24)",
+    secondary: "rgba(153, 27, 27, 0.18)",
+    ambient: "rgba(127, 29, 29, 0.22)",
+    pulse: "rgba(248, 113, 113, 0.26)",
   },
   specials: {
-    primary: "rgba(220, 38, 38, 0.24)",
-    secondary: "rgba(56, 189, 248, 0.16)",
-    ambient: "rgba(30, 58, 138, 0.26)",
+    primary: "rgba(220, 38, 38, 0.18)",
+    secondary: "rgba(56, 189, 248, 0.12)",
+    ambient: "rgba(30, 58, 138, 0.20)",
+    pulse: "rgba(239, 68, 68, 0.22)",
+  },
+  characters: {
+    primary: "rgba(220, 38, 38, 0.22)",
+    secondary: "rgba(37, 99, 235, 0.16)",
+    ambient: "rgba(153, 27, 27, 0.22)",
+    pulse: "rgba(239, 68, 68, 0.26)",
+  },
+  news: {
+    primary: "rgba(220, 38, 38, 0.22)",
+    secondary: "rgba(245, 158, 11, 0.12)",
+    ambient: "rgba(153, 27, 27, 0.22)",
     pulse: "rgba(239, 68, 68, 0.28)",
+  },
+  stats: {
+    primary: "rgba(220, 38, 38, 0.20)",
+    secondary: "rgba(16, 185, 129, 0.12)",
+    ambient: "rgba(153, 27, 27, 0.20)",
+    pulse: "rgba(239, 68, 68, 0.24)",
   },
 } as const;
 
@@ -67,184 +86,93 @@ const FLOATING_TOOLS: FloatingToolConfig[] = [
   {
     id: "tool-magnifier-1",
     kind: "magnifier",
-    topPct: 11,
+    topPct: 12,
     leftPct: 7,
-    size: 68,
+    size: 64,
     rotate: -14,
-    depth: 1.25,
-    opacity: 0.34,
+    depth: 1.15,
+    opacity: 0.28,
     floatVariant: "detective-float-a",
-    duration: "8.5s",
+    duration: "9s",
     delay: "0s",
   },
   {
     id: "tool-bowtie-1",
     kind: "bowtie",
-    topPct: 15,
+    topPct: 16,
     leftPct: 86,
-    size: 70,
+    size: 66,
     rotate: 12,
-    depth: 1.05,
-    opacity: 0.36,
+    depth: 1.0,
+    opacity: 0.3,
     floatVariant: "detective-float-b",
-    duration: "9.5s",
+    duration: "10s",
     delay: "-2.5s",
   },
   {
     id: "tool-glasses-1",
     kind: "glasses",
-    topPct: 33,
-    leftPct: 91,
-    size: 76,
+    topPct: 36,
+    leftPct: 90,
+    size: 70,
     rotate: -9,
-    depth: 1.4,
-    opacity: 0.3,
+    depth: 1.25,
+    opacity: 0.25,
     floatVariant: "detective-float-c",
-    duration: "10.5s",
+    duration: "11s",
     delay: "-5s",
   },
   {
     id: "tool-fingerprint-1",
     kind: "fingerprint",
-    topPct: 39,
-    leftPct: 5,
-    size: 64,
+    topPct: 41,
+    leftPct: 6,
+    size: 60,
     rotate: 8,
     depth: 0.85,
-    opacity: 0.3,
+    opacity: 0.26,
     floatVariant: "detective-float-d",
-    duration: "9s",
+    duration: "9.5s",
     delay: "-1.5s",
-  },
-  {
-    id: "tool-watch-1",
-    kind: "watch",
-    topPct: 21,
-    leftPct: 48,
-    size: 56,
-    rotate: -18,
-    depth: 0.7,
-    opacity: 0.24,
-    floatVariant: "detective-float-a",
-    duration: "11.5s",
-    delay: "-6s",
   },
   {
     id: "tool-badge-1",
     kind: "badge",
-    topPct: 62,
+    topPct: 66,
     leftPct: 10,
-    size: 62,
+    size: 58,
     rotate: -11,
-    depth: 1.2,
-    opacity: 0.32,
+    depth: 1.1,
+    opacity: 0.27,
     floatVariant: "detective-float-c",
-    duration: "8.8s",
+    duration: "9s",
     delay: "-3.4s",
   },
   {
     id: "tool-key-1",
     kind: "key",
-    topPct: 56,
-    leftPct: 87,
-    size: 58,
+    topPct: 62,
+    leftPct: 86,
+    size: 56,
     rotate: 22,
-    depth: 1.35,
-    opacity: 0.32,
+    depth: 1.2,
+    opacity: 0.27,
     floatVariant: "detective-float-b",
-    duration: "10s",
-    delay: "-7s",
+    duration: "10.5s",
+    delay: "-6s",
   },
   {
     id: "tool-dossier-1",
     kind: "dossier",
-    topPct: 79,
-    leftPct: 78,
-    size: 64,
+    topPct: 82,
+    leftPct: 76,
+    size: 60,
     rotate: -8,
-    depth: 0.95,
-    opacity: 0.28,
-    floatVariant: "detective-float-d",
-    duration: "11s",
-    delay: "-4s",
-  },
-  {
-    id: "tool-magnifier-2",
-    kind: "magnifier",
-    topPct: 83,
-    leftPct: 26,
-    size: 54,
-    rotate: 19,
     depth: 0.9,
-    opacity: 0.27,
-    floatVariant: "detective-float-c",
-    duration: "9.2s",
-    delay: "-8.2s",
-  },
-  {
-    id: "tool-fingerprint-2",
-    kind: "fingerprint",
-    topPct: 73,
-    leftPct: 53,
-    size: 52,
-    rotate: -12,
-    depth: 0.65,
-    opacity: 0.23,
-    floatVariant: "detective-float-a",
-    duration: "12s",
-    delay: "-5.5s",
-  },
-  {
-    id: "tool-footprint-1",
-    kind: "footprint",
-    topPct: 26,
-    leftPct: 20,
-    size: 52,
-    rotate: 26,
-    depth: 1.0,
-    opacity: 0.26,
+    opacity: 0.24,
     floatVariant: "detective-float-d",
-    duration: "8.4s",
-    delay: "-2s",
-  },
-  {
-    id: "tool-radar-1",
-    kind: "radar",
-    topPct: 47,
-    leftPct: 74,
-    size: 58,
-    rotate: -6,
-    depth: 0.8,
-    opacity: 0.25,
-    floatVariant: "detective-float-b",
-    duration: "10.8s",
-    delay: "-4.6s",
-  },
-  {
-    id: "tool-bowtie-2",
-    kind: "bowtie",
-    topPct: 86,
-    leftPct: 91,
-    size: 54,
-    rotate: -16,
-    depth: 1.15,
-    opacity: 0.28,
-    floatVariant: "detective-float-a",
-    duration: "9.6s",
-    delay: "-1.2s",
-  },
-  {
-    id: "tool-glasses-2",
-    kind: "glasses",
-    topPct: 88,
-    leftPct: 6,
-    size: 58,
-    rotate: 10,
-    depth: 1.1,
-    opacity: 0.27,
-    floatVariant: "detective-float-c",
-    duration: "10.2s",
-    delay: "-6.8s",
+    duration: "11.5s",
+    delay: "-4s",
   },
 ];
 
@@ -382,8 +310,11 @@ function DetectiveToolGlyph({ kind }: { kind: ToolKind }) {
   }
 }
 
-export default function ReactiveBackground({ activeTab }: ReactiveBackgroundProps) {
-  const palette = TAB_PALETTES[activeTab];
+export default function ReactiveBackground({
+  activeTab,
+  phoneMode = false,
+}: ReactiveBackgroundProps) {
+  const palette = TAB_PALETTES[activeTab] || TAB_PALETTES.all;
 
   const primaryOrbRef = useRef<HTMLDivElement>(null);
   const secondaryOrbRef = useRef<HTMLDivElement>(null);
@@ -393,8 +324,9 @@ export default function ReactiveBackground({ activeTab }: ReactiveBackgroundProp
   const [ripples, setRipples] = useState<RippleItem[]>([]);
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (mediaQuery.matches) return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const isCoarsePointer = window.matchMedia("(pointer: coarse)").matches;
+    if (reducedMotion || phoneMode || isCoarsePointer) return;
 
     let targetX = window.innerWidth * 0.5;
     let targetY = window.innerHeight * 0.34;
@@ -406,41 +338,42 @@ export default function ReactiveBackground({ activeTab }: ReactiveBackgroundProp
 
     const applyTransforms = () => {
       rafId = 0;
+      if (document.hidden) return;
       const dx = targetX - currentX;
       const dy = targetY - currentY;
       const ds = scrollTarget - scrollCurrent;
 
-      currentX += dx * 0.085;
-      currentY += dy * 0.085;
-      scrollCurrent += ds * 0.085;
+      currentX += dx * 0.12;
+      currentY += dy * 0.12;
+      scrollCurrent += ds * 0.12;
 
       const vw = window.innerWidth || 1440;
       const vh = window.innerHeight || 900;
       const normX = currentX / vw - 0.5;
       const normY = currentY / vh - 0.5;
-      const scrollShift = Math.min(scrollCurrent * 0.08, 180);
+      const scrollShift = Math.min(scrollCurrent * 0.08, 160);
 
       if (primaryOrbRef.current) {
-        primaryOrbRef.current.style.transform = `translate3d(${currentX - 380}px, ${
-          currentY - 380
+        primaryOrbRef.current.style.transform = `translate3d(${currentX - 360}px, ${
+          currentY - 360
         }px, 0)`;
       }
 
       if (secondaryOrbRef.current) {
-        const counterX = vw * 0.5 - normX * 280 - 350;
-        const counterY = vh * 0.52 - normY * 240 - scrollShift * 0.55 - 350;
+        const counterX = vw * 0.5 - normX * 220 - 320;
+        const counterY = vh * 0.52 - normY * 180 - scrollShift * 0.45 - 320;
         secondaryOrbRef.current.style.transform = `translate3d(${counterX}px, ${counterY}px, 0)`;
       }
 
       if (bgPhotoPrimaryRef.current) {
-        bgPhotoPrimaryRef.current.style.transform = `translate3d(${-normX * 28}px, ${
-          -normY * 22 - scrollShift * 0.16
-        }px, 0) scale(1.08)`;
+        bgPhotoPrimaryRef.current.style.transform = `translate3d(${-normX * 22}px, ${
+          -normY * 18 - scrollShift * 0.14
+        }px, 0) scale(1.06)`;
       }
 
       if (meshLayerRef.current) {
-        meshLayerRef.current.style.transform = `translate3d(${-normX * 26}px, ${
-          -normY * 26 - scrollShift * 0.25
+        meshLayerRef.current.style.transform = `translate3d(${-normX * 20}px, ${
+          -normY * 20 - scrollShift * 0.2
         }px, 0)`;
       }
 
@@ -449,35 +382,19 @@ export default function ReactiveBackground({ activeTab }: ReactiveBackgroundProp
         for (let i = 0; i < children.length; i++) {
           const el = children[i] as HTMLElement;
           const depth = Number(el.dataset.depth || "1");
-          const toolX = (Number(el.dataset.left || "50") / 100) * vw;
-          const toolY = (Number(el.dataset.top || "50") / 100) * vh;
-
-          let repelX = 0;
-          let repelY = 0;
-          const dxTool = toolX - currentX;
-          const dyTool = toolY - currentY;
-          const dist = Math.hypot(dxTool, dyTool);
-          const radius = 260;
-
-          if (dist > 0.1 && dist < radius) {
-            const strength = ((radius - dist) / radius) * 34;
-            repelX = (dxTool / dist) * strength;
-            repelY = (dyTool / dist) * strength;
-          }
-
-          const moveX = -normX * 68 * depth + repelX;
-          const moveY = -normY * 56 * depth - scrollShift * 0.34 * depth + repelY;
+          const moveX = -normX * 52 * depth;
+          const moveY = -normY * 44 * depth - scrollShift * 0.28 * depth;
           el.style.transform = `translate3d(${moveX}px, ${moveY}px, 0)`;
         }
       }
 
-      if (Math.abs(dx) > 0.35 || Math.abs(dy) > 0.35 || Math.abs(ds) > 0.35) {
+      if (Math.abs(dx) > 0.6 || Math.abs(dy) > 0.6 || Math.abs(ds) > 0.6) {
         rafId = requestAnimationFrame(applyTransforms);
       }
     };
 
     const scheduleFrame = () => {
-      if (!rafId) {
+      if (!rafId && !document.hidden) {
         rafId = requestAnimationFrame(applyTransforms);
       }
     };
@@ -495,10 +412,10 @@ export default function ReactiveBackground({ activeTab }: ReactiveBackgroundProp
 
     const handlePointerDown = (e: PointerEvent) => {
       const id = Date.now() + Math.random();
-      setRipples((prev) => [...prev.slice(-3), { id, x: e.clientX, y: e.clientY }]);
+      setRipples((prev) => [...prev.slice(-2), { id, x: e.clientX, y: e.clientY }]);
       window.setTimeout(() => {
         setRipples((prev) => prev.filter((item) => item.id !== id));
-      }, 900);
+      }, 750);
     };
 
     scheduleFrame();
@@ -512,17 +429,18 @@ export default function ReactiveBackground({ activeTab }: ReactiveBackgroundProp
       window.removeEventListener("pointerdown", handlePointerDown);
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, []);
+  }, [phoneMode]);
 
   return (
     <div
       className="fixed inset-0 z-0 pointer-events-none overflow-hidden select-none"
+      style={{ contain: "strict" }}
       aria-hidden="true"
     >
-      {/* Blended Parallax Key Visual: Detective Conan Case Frames */}
+      {/* Blended Parallax Key Visual */}
       <div
         ref={bgPhotoPrimaryRef}
-        className="absolute -inset-10 will-change-transform"
+        className="absolute -inset-8 will-change-transform"
         style={{
           WebkitMaskImage:
             "radial-gradient(ellipse 90% 84% at 54% 44%, rgba(0,0,0,1) 28%, rgba(0,0,0,0.6) 64%, transparent 100%)",
@@ -534,11 +452,12 @@ export default function ReactiveBackground({ activeTab }: ReactiveBackgroundProp
           src="/assets/aistudio/image_51ed4983.png"
           alt="خلفية المحقق كونان"
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover object-[center_20%] opacity-[0.28] saturate-95 contrast-110 reactive-photo-drift-a"
+          decoding="async"
+          className="w-full h-full object-cover object-[center_20%] opacity-[0.26] saturate-95 contrast-110"
         />
       </div>
 
-      {/* Measured Dual-Tone Vignette & Scrim for Crisp Text Contrast */}
+      {/* Measured Dual-Tone Vignette & Scrim */}
       <div
         className="absolute inset-0"
         style={{
@@ -549,16 +468,16 @@ export default function ReactiveBackground({ activeTab }: ReactiveBackgroundProp
 
       {/* Top ambient wash synced to active tab */}
       <div
-        className="absolute inset-0 transition-all duration-700 ease-out"
+        className="absolute inset-0 transition-opacity duration-300"
         style={{
           background: `radial-gradient(ellipse 85% 55% at 50% -10%, ${palette.ambient}, transparent 72%)`,
         }}
       />
 
-      {/* Subtle drifting forensic coordinate grid */}
+      {/* Subtle forensic coordinate grid */}
       <div
         ref={meshLayerRef}
-        className="absolute -inset-16 opacity-[0.05] will-change-transform"
+        className="absolute -inset-12 opacity-[0.045] will-change-transform"
         style={{
           backgroundImage:
             "radial-gradient(circle at 1px 1px, rgba(248,113,113,0.75) 1px, transparent 0)",
@@ -567,78 +486,79 @@ export default function ReactiveBackground({ activeTab }: ReactiveBackgroundProp
       />
 
       {/* Slow rotating crimson detective radar ring */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[920px] h-[920px] opacity-[0.07]">
+      {!phoneMode && (
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[880px] h-[880px] opacity-[0.06]">
+          <div
+            className="w-full h-full rounded-full border border-red-500/40 reactive-radar-spin"
+            style={{
+              background:
+                "conic-gradient(from 0deg, rgba(220,38,38,0.4) 0deg, rgba(220,38,38,0.06) 45deg, transparent 90deg, transparent 360deg)",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Primary cursor-following crimson spotlight (pure gradient without heavy blur filter) */}
+      {!phoneMode && (
         <div
-          className="w-full h-full rounded-full border border-red-500/40 reactive-radar-spin"
+          ref={primaryOrbRef}
+          className="absolute top-0 left-0 w-[720px] h-[720px] rounded-full will-change-transform"
           style={{
-            background:
-              "conic-gradient(from 0deg, rgba(220,38,38,0.45) 0deg, rgba(220,38,38,0.08) 45deg, transparent 90deg, transparent 360deg)",
+            background: `radial-gradient(circle, ${palette.primary} 0%, transparent 66%)`,
           }}
         />
-      </div>
+      )}
 
-      {/* Primary cursor-following crimson spotlight */}
-      <div
-        ref={primaryOrbRef}
-        className="absolute top-0 left-0 w-[760px] h-[760px] rounded-full will-change-transform transition-colors duration-700"
-        style={{
-          background: `radial-gradient(circle, ${palette.primary} 0%, transparent 66%)`,
-          filter: "blur(38px)",
-        }}
-      />
+      {/* Counter-parallax secondary aura */}
+      {!phoneMode && (
+        <div
+          ref={secondaryOrbRef}
+          className="absolute top-0 left-0 w-[640px] h-[640px] rounded-full will-change-transform"
+          style={{
+            background: `radial-gradient(circle, ${palette.secondary} 0%, transparent 68%)`,
+          }}
+        />
+      )}
 
-      {/* Counter-parallax secondary crimson/navy aura */}
+      {/* Bottom crimson aurora gradient */}
       <div
-        ref={secondaryOrbRef}
-        className="absolute top-0 left-0 w-[700px] h-[700px] rounded-full will-change-transform transition-colors duration-700"
-        style={{
-          background: `radial-gradient(circle, ${palette.secondary} 0%, transparent 68%)`,
-          filter: "blur(44px)",
-        }}
-      />
-
-      {/* Animated drifting crimson aurora wave */}
-      <div
-        className="absolute -bottom-48 inset-x-0 h-[440px] reactive-aurora-drift transition-colors duration-700"
+        className="absolute -bottom-36 inset-x-0 h-[380px] opacity-65"
         style={{
           background: `radial-gradient(ellipse 68% 72% at 50% 100%, ${palette.primary}, transparent 72%)`,
-          filter: "blur(48px)",
-          opacity: 0.7,
         }}
       />
 
-      {/* Floating Detective Investigation Tools Layer */}
-      <div ref={toolsContainerRef} className="absolute inset-0 overflow-hidden">
-        {FLOATING_TOOLS.map((tool) => (
-          <div
-            key={tool.id}
-            data-depth={tool.depth}
-            data-top={tool.topPct}
-            data-left={tool.leftPct}
-            className="absolute will-change-transform"
-            style={{
-              top: `${tool.topPct}%`,
-              left: `${tool.leftPct}%`,
-            }}
-          >
-            <div style={{ transform: `rotate(${tool.rotate}deg)` }}>
-              <div
-                className={`text-slate-100 ${tool.floatVariant}`}
-                style={{
-                  width: tool.size,
-                  height: tool.size,
-                  opacity: tool.opacity,
-                  animationDuration: tool.duration,
-                  animationDelay: tool.delay,
-                  filter: "drop-shadow(0 0 18px rgba(239, 68, 68, 0.45))",
-                }}
-              >
-                <DetectiveToolGlyph kind={tool.kind} />
+      {/* Lightweight Floating Detective Investigation Tools Layer */}
+      {!phoneMode && (
+        <div ref={toolsContainerRef} className="absolute inset-0 overflow-hidden">
+          {FLOATING_TOOLS.map((tool) => (
+            <div
+              key={tool.id}
+              data-depth={tool.depth}
+              className="absolute will-change-transform"
+              style={{
+                top: `${tool.topPct}%`,
+                left: `${tool.leftPct}%`,
+              }}
+            >
+              <div style={{ transform: `rotate(${tool.rotate}deg)` }}>
+                <div
+                  className={`text-slate-100 ${tool.floatVariant}`}
+                  style={{
+                    width: tool.size,
+                    height: tool.size,
+                    opacity: tool.opacity,
+                    animationDuration: tool.duration,
+                    animationDelay: tool.delay,
+                  }}
+                >
+                  <DetectiveToolGlyph kind={tool.kind} />
+                </div>
               </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
       {/* Interactive pointer-down crimson radar ripples */}
       {ripples.map((ripple) => (
@@ -646,10 +566,10 @@ export default function ReactiveBackground({ activeTab }: ReactiveBackgroundProp
           key={ripple.id}
           className="reactive-bg-ripple absolute rounded-full border border-red-500/35"
           style={{
-            left: ripple.x - 160,
-            top: ripple.y - 160,
-            width: 320,
-            height: 320,
+            left: ripple.x - 140,
+            top: ripple.y - 140,
+            width: 280,
+            height: 280,
             background: `radial-gradient(circle, ${palette.pulse} 0%, transparent 70%)`,
           }}
         />

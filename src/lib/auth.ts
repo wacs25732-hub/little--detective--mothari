@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   getAuth,
   signInWithPopup,
@@ -8,7 +8,7 @@ import {
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 
 // Standard member Google sign-in provider (profile & email only)
@@ -21,6 +21,8 @@ adminProvider.addScope('https://www.googleapis.com/auth/spreadsheets');
 adminProvider.addScope('https://www.googleapis.com/auth/drive.file');
 
 let isSigningIn = false;
+let pendingMemberSignIn: Promise<User> | null = null;
+let pendingAdminSignIn: Promise<{ user: User; accessToken: string } | null> | null = null;
 let cachedAccessToken: string | null = sessionStorage.getItem('google_sheets_token');
 
 export const initAuth = (
@@ -39,28 +41,42 @@ export const initAuth = (
 };
 
 export const memberGoogleSignIn = async (): Promise<User> => {
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, memberProvider);
-    return result.user;
-  } finally {
-    isSigningIn = false;
+  if (pendingMemberSignIn) {
+    return pendingMemberSignIn;
   }
+  pendingMemberSignIn = (async () => {
+    try {
+      isSigningIn = true;
+      const result = await signInWithPopup(auth, memberProvider);
+      return result.user;
+    } finally {
+      isSigningIn = false;
+      pendingMemberSignIn = null;
+    }
+  })();
+  return pendingMemberSignIn;
 };
 
 export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, adminProvider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (credential?.accessToken) {
-      cachedAccessToken = credential.accessToken;
-      sessionStorage.setItem('google_sheets_token', cachedAccessToken);
-    }
-    return { user: result.user, accessToken: cachedAccessToken || '' };
-  } finally {
-    isSigningIn = false;
+  if (pendingAdminSignIn) {
+    return pendingAdminSignIn;
   }
+  pendingAdminSignIn = (async () => {
+    try {
+      isSigningIn = true;
+      const result = await signInWithPopup(auth, adminProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        cachedAccessToken = credential.accessToken;
+        sessionStorage.setItem('google_sheets_token', cachedAccessToken);
+      }
+      return { user: result.user, accessToken: cachedAccessToken || '' };
+    } finally {
+      isSigningIn = false;
+      pendingAdminSignIn = null;
+    }
+  })();
+  return pendingAdminSignIn;
 };
 
 export const getAccessToken = async (): Promise<string | null> => {

@@ -95,3 +95,85 @@ export interface ImageLibraryItem {
   updatedAt: number;
   builtIn?: boolean;
 }
+
+export type TriviaDifficulty = 'easy' | 'medium' | 'hard';
+
+export interface TriviaQuestion {
+  id: string;
+  questionAr: string;
+  questionEn: string;
+  optionsAr: string[];
+  optionsEn: string[];
+  correctIndex: number;
+  explanationAr?: string;
+  explanationEn?: string;
+  difficulty: TriviaDifficulty;
+  episodeId?: string;
+  isActive: boolean;
+  createdBy?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface EpisodeRatingSummary {
+  average: number;
+  count: number;
+  myRating: number | null;
+}
+
+export type EpisodeRatingsMap = Record<string, EpisodeRatingSummary>;
+
+export type CharacterAffiliation =
+  | 'detective'
+  | 'police_fbi'
+  | 'black_org'
+  | 'rivals_allies';
+
+export interface CharacterNotableEpisode {
+  episodeId?: string;
+  episodeNumber: number;
+  isMovie?: boolean;
+  titleAr: string;
+  titleEn: string;
+  roleNoteAr: string;
+  roleNoteEn: string;
+}
+
+export interface ConanCharacter {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  aliasAr: string;
+  aliasEn: string;
+  roleAr: string;
+  roleEn: string;
+  affiliation: CharacterAffiliation;
+  affiliationLabelAr: string;
+  affiliationLabelEn: string;
+  firstAppearanceAr: string;
+  firstAppearanceEn: string;
+  bioAr: string;
+  bioEn: string;
+  traitsAr: string[];
+  traitsEn: string[];
+  portraitImage?: string;
+  portraitVariant?: 'studio' | 'cinematic';
+  accentColor: string;
+  featured?: boolean;
+  notableEpisodes: CharacterNotableEpisode[];
+}
+
+export interface CommunityStatsSummary {
+  totalVisitors: number;
+  totalSessions?: number;
+  activeToday: number;
+  googleVisitors: number;
+  guestVisitors: number;
+  phoneModeUsers: number;
+  desktopModeUsers?: number;
+  totalRatings: number;
+  globalAverage: number;
+  totalCharacters: number;
+  totalTriviaQuestions: number;
+  totalNews: number;
+}

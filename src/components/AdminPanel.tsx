@@ -2,13 +2,22 @@ import { useState, useMemo, useEffect, useCallback } from "react";
 import {
   Show,
   Episode,
+  NewsItem,
   MediaLink,
   PlatformConfig,
   AdminSecurityOverview,
   ImageLibraryItem,
+  TriviaDifficulty,
+  TriviaQuestion,
+  CharacterAffiliation,
+  CharacterNotableEpisode,
+  ConanCharacter,
+  CommunityStatsSummary,
+  EpisodeRatingsMap,
 } from "../types";
-import { extractDriveFileId, resolveImageKey } from "../utils";
+import { extractDriveFileId, resolveImageKey, isDirectVideoUrl } from "../utils";
 import { EXPLICIT_IMAGES } from "../lib/initialData";
+import { extractVideoFileMetadata, isLocalMediaRef } from "../lib/localMediaStore";
 import {
   Shield,
   ShieldCheck,
@@ -40,11 +49,21 @@ import {
   LogOut,
   Copy,
   Image as ImageIcon,
+  Newspaper,
+  Brain,
+  Users,
+  Sparkles,
+  BarChart3,
+  Star,
+  Smartphone,
+  Monitor,
+  Tv,
 } from "lucide-react";
 
 interface AdminPanelProps {
   mode: "admin" | "moderator";
   shows: Show[];
+  news: NewsItem[];
   imageLibrary: ImageLibraryItem[];
   platformConfig: PlatformConfig;
   initialOneTimeCode?: string | null;
@@ -87,7 +106,82 @@ interface AdminPanelProps {
   onDeleteEpisode: (episodeId: string) => Promise<void>;
   onToggleStatus: (episodeId: string) => Promise<void>;
   onReorderEpisodes: (showId: string, episodeId: string, direction: "up" | "down") => Promise<void>;
+  onAddNews: (newsData: Omit<NewsItem, "id">) => Promise<NewsItem>;
+  onUpdateNews: (newsId: string, updatedData: Partial<NewsItem>) => Promise<void>;
+  onDeleteNews: (newsId: string) => Promise<void>;
+  onUploadVideoFile: (
+    file: File,
+    onProgress?: (pct: number) => void
+  ) => Promise<
+    { ok: true; url: string; storage: "server" | "local" } | { ok: false; error: string }
+  >;
+  triviaQuestions: TriviaQuestion[];
+  onAddTriviaQuestion: (payload: {
+    questionAr: string;
+    questionEn: string;
+    optionsAr: string[];
+    optionsEn: string[];
+    correctIndex: number;
+    explanationAr?: string;
+    explanationEn?: string;
+    difficulty: TriviaDifficulty;
+    episodeId?: string;
+    isActive: boolean;
+  }) => Promise<{ ok: boolean; error?: string; question?: TriviaQuestion }>;
+  onUpdateTriviaQuestion: (
+    id: string,
+    payload: {
+      questionAr: string;
+      questionEn: string;
+      optionsAr: string[];
+      optionsEn: string[];
+      correctIndex: number;
+      explanationAr?: string;
+      explanationEn?: string;
+      difficulty: TriviaDifficulty;
+      episodeId?: string;
+      isActive: boolean;
+    }
+  ) => Promise<{ ok: boolean; error?: string; question?: TriviaQuestion }>;
+  onDeleteTriviaQuestion: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onToggleTriviaQuestionActive: (q: TriviaQuestion) => Promise<{ ok: boolean; error?: string }>;
+  characters: ConanCharacter[];
+  onAddCharacter: (
+    payload: Omit<ConanCharacter, "id">
+  ) => Promise<{ ok: boolean; error?: string; character?: ConanCharacter }>;
+  onUpdateCharacter: (
+    id: string,
+    payload: Omit<ConanCharacter, "id">
+  ) => Promise<{ ok: boolean; error?: string; character?: ConanCharacter }>;
+  onDeleteCharacter: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  communityStats: CommunityStatsSummary | null;
+  onRefreshCommunityStats: () => Promise<CommunityStatsSummary | null>;
+  episodeRatings: EpisodeRatingsMap;
 }
+
+const CHARACTER_AFFILIATION_OPTIONS: Array<{
+  value: CharacterAffiliation;
+  labelAr: string;
+  labelEn: string;
+}> = [
+  { value: "detective", labelAr: "المحققون والحلفاء", labelEn: "Detectives & Allies" },
+  { value: "police_fbi", labelAr: "الشرطة والمخابرات", labelEn: "Police & Intelligence" },
+  { value: "black_org", labelAr: "المنظمة السوداء", labelEn: "Black Organization" },
+  { value: "rivals_allies", labelAr: "اللصوص والمنافسون", labelEn: "Phantom Thieves & Rivals" },
+];
+
+const CHARACTER_COLOR_PRESETS = [
+  "#dc2626",
+  "#2563eb",
+  "#9333ea",
+  "#e11d48",
+  "#0d9488",
+  "#0284c7",
+  "#be123c",
+  "#d97706",
+  "#475569",
+  "#991b1b",
+];
 
 const INTERVAL_OPTIONS = [
   { value: 15, label: "كل 15 دقيقة" },
@@ -101,6 +195,7 @@ const INTERVAL_OPTIONS = [
 export default function AdminPanel({
   mode,
   shows,
+  news,
   imageLibrary,
   platformConfig,
   initialOneTimeCode,
@@ -119,11 +214,28 @@ export default function AdminPanel({
   onDeleteEpisode,
   onToggleStatus,
   onReorderEpisodes,
+  onAddNews,
+  onUpdateNews,
+  onDeleteNews,
+  onUploadVideoFile,
+  triviaQuestions,
+  onAddTriviaQuestion,
+  onUpdateTriviaQuestion,
+  onDeleteTriviaQuestion,
+  onToggleTriviaQuestionActive,
+  characters,
+  onAddCharacter,
+  onUpdateCharacter,
+  onDeleteCharacter,
+  communityStats,
+  onRefreshCommunityStats,
+  episodeRatings,
 }: AdminPanelProps) {
   const isAdmin = mode === "admin";
-  const [activeTab, setActiveTab] = useState<"list" | "form" | "images" | "settings">(
-    initialOneTimeCode && isAdmin ? "settings" : "list"
-  );
+  const [activeTab, setActiveTab] = useState<
+    "list" | "form" | "characters" | "news" | "trivia" | "users_stats" | "images" | "settings"
+  >(initialOneTimeCode && isAdmin ? "settings" : "list");
+  const [isRefreshingUsersStats, setIsRefreshingUsersStats] = useState(false);
 
   const [editingEpisodeId, setEditingEpisodeId] = useState<string | null>(null);
   const [selectedShowId, setSelectedShowId] = useState<string>(
@@ -137,6 +249,15 @@ export default function AdminPanel({
   const [coverType, setCoverType] = useState<"key" | "file" | "explicit">("key");
   const [coverImageUrl, setCoverImageUrl] = useState<string>("");
   const [videoUrl, setVideoUrl] = useState<string>("");
+  const [videoSourceMode, setVideoSourceMode] = useState<"device" | "link">("link");
+  const [isUploadingVideo, setIsUploadingVideo] = useState(false);
+  const [videoUploadProgress, setVideoUploadProgress] = useState(0);
+  const [importedVideoInfo, setImportedVideoInfo] = useState<{
+    name: string;
+    sizeMb: string;
+    resolution?: string;
+    storage?: "server" | "local";
+  } | null>(null);
   const [extraWatchLinks, setExtraWatchLinks] = useState<MediaLink[]>([]);
   const [downloadLinks, setDownloadLinks] = useState<MediaLink[]>([]);
   const [duration, setDuration] = useState<string>("24:00");
@@ -179,10 +300,67 @@ export default function AdminPanel({
   const [libImageUrl, setLibImageUrl] = useState("");
   const [isSavingImage, setIsSavingImage] = useState(false);
 
+  // News Room Editor States
+  const [editingNewsId, setEditingNewsId] = useState<string | null>(null);
+  const [newsTitle, setNewsTitle] = useState("");
+  const [newsContent, setNewsContent] = useState("");
+  const [newsImage, setNewsImage] = useState("");
+  const [newsDate, setNewsDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [isSavingNews, setIsSavingNews] = useState(false);
+
+  // Trivia Quiz Questions Editor States (Moderators & Admins)
+  const [editingTriviaId, setEditingTriviaId] = useState<string | null>(null);
+  const [triviaQuestionAr, setTriviaQuestionAr] = useState("");
+  const [triviaQuestionEn, setTriviaQuestionEn] = useState("");
+  const [triviaOptionsAr, setTriviaOptionsAr] = useState<string[]>(["", "", "", ""]);
+  const [triviaOptionsEn, setTriviaOptionsEn] = useState<string[]>(["", "", "", ""]);
+  const [triviaCorrectIndex, setTriviaCorrectIndex] = useState<number>(0);
+  const [triviaExplanationAr, setTriviaExplanationAr] = useState("");
+  const [triviaExplanationEn, setTriviaExplanationEn] = useState("");
+  const [triviaDifficulty, setTriviaDifficulty] = useState<TriviaDifficulty>("medium");
+  const [triviaEpisodeId, setTriviaEpisodeId] = useState<string>("");
+  const [triviaIsActive, setTriviaIsActive] = useState<boolean>(true);
+  const [triviaSearch, setTriviaSearch] = useState<string>("");
+  const [triviaDifficultyFilter, setTriviaDifficultyFilter] = useState<"all" | TriviaDifficulty>("all");
+  const [isSavingTrivia, setIsSavingTrivia] = useState(false);
+
+  // Characters Management Room States (Moderators & Admins)
+  const [editingCharId, setEditingCharId] = useState<string | null>(null);
+  const [charNameAr, setCharNameAr] = useState("");
+  const [charNameEn, setCharNameEn] = useState("");
+  const [charAliasAr, setCharAliasAr] = useState("");
+  const [charAliasEn, setCharAliasEn] = useState("");
+  const [charRoleAr, setCharRoleAr] = useState("");
+  const [charRoleEn, setCharRoleEn] = useState("");
+  const [charAffiliation, setCharAffiliation] = useState<CharacterAffiliation>("detective");
+  const [charFirstAppAr, setCharFirstAppAr] = useState("");
+  const [charFirstAppEn, setCharFirstAppEn] = useState("");
+  const [charBioAr, setCharBioAr] = useState("");
+  const [charBioEn, setCharBioEn] = useState("");
+  const [charTraitsArText, setCharTraitsArText] = useState("");
+  const [charTraitsEnText, setCharTraitsEnText] = useState("");
+  const [charPortraitImage, setCharPortraitImage] = useState("");
+  const [charPortraitMode, setCharPortraitMode] = useState<"key" | "explicit" | "file">("key");
+  const [charPortraitVariant, setCharPortraitVariant] = useState<"studio" | "cinematic">("cinematic");
+  const [charAccentColor, setCharAccentColor] = useState("#dc2626");
+  const [charFeatured, setCharFeatured] = useState(false);
+  const [charNotableEpisodes, setCharNotableEpisodes] = useState<CharacterNotableEpisode[]>([]);
+  const [charSearch, setCharSearch] = useState("");
+  const [charAffiliationFilter, setCharAffiliationFilter] = useState<"all" | CharacterAffiliation>("all");
+  const [isSavingChar, setIsSavingChar] = useState(false);
+
   const detectedDriveId = useMemo(() => extractDriveFileId(videoUrl), [videoUrl]);
   const libPreviewResolved = useMemo(
     () => resolveImageKey(libImageUrl, imageLibrary),
     [libImageUrl, imageLibrary]
+  );
+  const newsPreviewResolved = useMemo(
+    () => resolveImageKey(newsImage, imageLibrary),
+    [newsImage, imageLibrary]
+  );
+  const charPortraitResolved = useMemo(
+    () => resolveImageKey(charPortraitImage, imageLibrary),
+    [charPortraitImage, imageLibrary]
   );
 
   const showToast = (message: string, toastType: "success" | "error" = "success") => {
@@ -206,6 +384,13 @@ export default function AdminPanel({
       void loadSecurityOverview();
     }
   }, [isAdmin, activeTab, loadSecurityOverview]);
+
+  useEffect(() => {
+    if (activeTab === "users_stats") {
+      setIsRefreshingUsersStats(true);
+      void onRefreshCommunityStats().finally(() => setIsRefreshingUsersStats(false));
+    }
+  }, [activeTab, onRefreshCommunityStats]);
 
   const handleCollectionChange = (showId: string) => {
     setSelectedShowId(showId);
@@ -232,6 +417,19 @@ export default function AdminPanel({
 
     const primaryUrl = ep.link || ep.watchLinks?.[0]?.url || "";
     setVideoUrl(primaryUrl);
+    const isImportedFile =
+      primaryUrl.startsWith("/api/media/") || isLocalMediaRef(primaryUrl);
+    setVideoSourceMode(isImportedFile ? "device" : "link");
+    setImportedVideoInfo(
+      isImportedFile
+        ? {
+            name: primaryUrl.split("/").pop() || "فيديو مستورد من الجهاز",
+            sizeMb: "",
+            storage: isLocalMediaRef(primaryUrl) ? "local" : "server",
+          }
+        : null
+    );
+    setVideoUploadProgress(0);
 
     const additionalWatch = (ep.watchLinks || []).filter((w, idx) => {
       if (idx === 0 && w.url === primaryUrl) return false;
@@ -258,6 +456,9 @@ export default function AdminPanel({
     setCoverImageUrl("");
     setCoverType("key");
     setVideoUrl("");
+    setVideoSourceMode("link");
+    setImportedVideoInfo(null);
+    setVideoUploadProgress(0);
     setExtraWatchLinks([]);
     setDownloadLinks([]);
     setDuration(selectedShowId === "conan-movies" ? "110:00" : "24:00");
@@ -297,6 +498,110 @@ export default function AdminPanel({
     setLibImageKey("");
     setLibImageLabel("");
     setLibImageUrl("");
+  };
+
+  const resetNewsForm = () => {
+    setEditingNewsId(null);
+    setNewsTitle("");
+    setNewsContent("");
+    setNewsImage("");
+    setNewsDate(new Date().toISOString().split("T")[0]);
+  };
+
+  const handleNewsFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      if (typeof event.target?.result === "string") {
+        setNewsImage(event.target.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveNews = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newsTitle.trim() || !newsContent.trim()) {
+      showToast("يرجى إدخال عنوان الخبر وتفاصيله.", "error");
+      return;
+    }
+
+    setIsSavingNews(true);
+    try {
+      const payload = {
+        title: newsTitle.trim(),
+        content: newsContent.trim(),
+        image: newsImage.trim(),
+        date: newsDate || new Date().toISOString().split("T")[0],
+      };
+
+      if (editingNewsId) {
+        await onUpdateNews(editingNewsId, payload);
+        showToast("تم تحديث الخبر في غرفة الأخبار بنجاح.");
+      } else {
+        await onAddNews(payload);
+        showToast("تم نشر الخبر في غرفة الأخبار بنجاح.");
+      }
+      resetNewsForm();
+    } catch {
+      showToast("تعذر حفظ الخبر، يرجى المحاولة مرة أخرى.", "error");
+    } finally {
+      setIsSavingNews(false);
+    }
+  };
+
+  const handleDeviceVideoUpload = async (file: File) => {
+    if (!file) return;
+    const isValidExt = /\.(mp4|webm|mkv|mov|m4v|ogg)$/i.test(file.name);
+    if (!file.type.startsWith("video/") && !isValidExt) {
+      showToast("يرجى اختيار ملف فيديو مدعوم (MP4, WebM, MKV, MOV).", "error");
+      return;
+    }
+
+    setIsUploadingVideo(true);
+    setVideoUploadProgress(5);
+    try {
+      const meta = await extractVideoFileMetadata(file);
+      if (meta.durationFormatted && (!duration || duration === "24:00" || duration === "110:00")) {
+        setDuration(meta.durationFormatted);
+      }
+      if (!title.trim()) {
+        const cleanTitle = file.name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim();
+        if (cleanTitle) setTitle(cleanTitle);
+      }
+
+      const res = await onUploadVideoFile(file, (pct) => setVideoUploadProgress(pct));
+      if (!res.ok) {
+        showToast("error" in res ? res.error : "تعذر رفع الفيديو.", "error");
+        return;
+      }
+
+      const resLabel =
+        meta.height >= 1080
+          ? "1080p FHD"
+          : meta.height >= 720
+          ? "720p HD"
+          : meta.height >= 480
+          ? "480p SD"
+          : undefined;
+
+      setVideoUrl(res.url);
+      setVideoSourceMode("device");
+      setImportedVideoInfo({
+        name: file.name,
+        sizeMb: (file.size / (1024 * 1024)).toFixed(1),
+        resolution: resLabel,
+        storage: res.storage,
+      });
+      showToast(
+        res.storage === "server"
+          ? "تم استيراد الفيديو من جهازك ورفعه بنجاح للتشغيل عبر مشغل المنصة."
+          : "تم استيراد الفيديو محلياً بنجاح وجاهز للتشغيل عبر مشغل المنصة."
+      );
+    } finally {
+      setIsUploadingVideo(false);
+    }
   };
 
   const handleSaveLibraryImage = async (e: React.FormEvent) => {
@@ -345,6 +650,230 @@ export default function AdminPanel({
     }
   };
 
+  const resetTriviaForm = () => {
+    setEditingTriviaId(null);
+    setTriviaQuestionAr("");
+    setTriviaQuestionEn("");
+    setTriviaOptionsAr(["", "", "", ""]);
+    setTriviaOptionsEn(["", "", "", ""]);
+    setTriviaCorrectIndex(0);
+    setTriviaExplanationAr("");
+    setTriviaExplanationEn("");
+    setTriviaDifficulty("medium");
+    setTriviaEpisodeId("");
+    setTriviaIsActive(true);
+  };
+
+  const handleSaveTrivia = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanQAr = triviaQuestionAr.trim() || triviaQuestionEn.trim();
+    const cleanQEn = triviaQuestionEn.trim() || triviaQuestionAr.trim();
+    if (!cleanQAr) {
+      showToast("يرجى كتابة نص سؤال الاستنتاج أولاً.", "error");
+      return;
+    }
+
+    const validPairs: Array<{ ar: string; en: string; originalIdx: number }> = [];
+    for (let i = 0; i < triviaOptionsAr.length; i++) {
+      const ar = (triviaOptionsAr[i] || "").trim();
+      const en = (triviaOptionsEn[i] || "").trim();
+      if (!ar && !en) continue;
+      validPairs.push({ ar: ar || en, en: en || ar, originalIdx: i });
+    }
+
+    if (validPairs.length < 2) {
+      showToast("يرجى إدخال خيارين على الأقل للإجابة.", "error");
+      return;
+    }
+
+    const mappedCorrectIdx = validPairs.findIndex((p) => p.originalIdx === triviaCorrectIndex);
+    if (mappedCorrectIdx === -1) {
+      showToast("يرجى التأكد من أن الإجابة الصحيحة المختارة تحتوي على نص.", "error");
+      return;
+    }
+
+    setIsSavingTrivia(true);
+    try {
+      const payload = {
+        questionAr: cleanQAr,
+        questionEn: cleanQEn,
+        optionsAr: validPairs.map((p) => p.ar),
+        optionsEn: validPairs.map((p) => p.en),
+        correctIndex: mappedCorrectIdx,
+        explanationAr: triviaExplanationAr.trim(),
+        explanationEn: triviaExplanationEn.trim(),
+        difficulty: triviaDifficulty,
+        episodeId: triviaEpisodeId,
+        isActive: triviaIsActive,
+      };
+
+      const res = editingTriviaId
+        ? await onUpdateTriviaQuestion(editingTriviaId, payload)
+        : await onAddTriviaQuestion(payload);
+
+      if (!res.ok) {
+        showToast(res.error || "تعذر حفظ السؤال.", "error");
+        return;
+      }
+
+      showToast(editingTriviaId ? "تم تحديث سؤال الاستنتاج بنجاح." : "تمت إضافة السؤال إلى بنك الاختبار بنجاح.");
+      resetTriviaForm();
+    } finally {
+      setIsSavingTrivia(false);
+    }
+  };
+
+  const resetCharForm = () => {
+    setEditingCharId(null);
+    setCharNameAr("");
+    setCharNameEn("");
+    setCharAliasAr("");
+    setCharAliasEn("");
+    setCharRoleAr("");
+    setCharRoleEn("");
+    setCharAffiliation("detective");
+    setCharFirstAppAr("");
+    setCharFirstAppEn("");
+    setCharBioAr("");
+    setCharBioEn("");
+    setCharTraitsArText("");
+    setCharTraitsEnText("");
+    setCharPortraitImage("");
+    setCharPortraitMode("key");
+    setCharPortraitVariant("cinematic");
+    setCharAccentColor("#dc2626");
+    setCharFeatured(false);
+    setCharNotableEpisodes([]);
+  };
+
+  const handleEditCharacter = (c: ConanCharacter) => {
+    setEditingCharId(c.id);
+    setCharNameAr(c.nameAr || "");
+    setCharNameEn(c.nameEn || "");
+    setCharAliasAr(c.aliasAr || "");
+    setCharAliasEn(c.aliasEn || "");
+    setCharRoleAr(c.roleAr || "");
+    setCharRoleEn(c.roleEn || "");
+    setCharAffiliation(c.affiliation || "detective");
+    setCharFirstAppAr(c.firstAppearanceAr || "");
+    setCharFirstAppEn(c.firstAppearanceEn || "");
+    setCharBioAr(c.bioAr || "");
+    setCharBioEn(c.bioEn || "");
+    setCharTraitsArText((c.traitsAr || []).join("\n"));
+    setCharTraitsEnText((c.traitsEn || []).join("\n"));
+    setCharPortraitImage(c.portraitImage || "");
+    setCharPortraitMode("key");
+    setCharPortraitVariant(c.portraitVariant === "studio" ? "studio" : "cinematic");
+    setCharAccentColor(c.accentColor || "#dc2626");
+    setCharFeatured(Boolean(c.featured));
+    setCharNotableEpisodes((c.notableEpisodes || []).map((ne) => ({ ...ne })));
+  };
+
+  const handleCharPortraitUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      if (typeof event.target?.result === "string") {
+        setCharPortraitImage(event.target.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const parseTraitsList = (text: string) =>
+    text
+      .split(/[\n،,·]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+
+  const handleSaveCharacter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanNameAr = charNameAr.trim() || charNameEn.trim();
+    const cleanNameEn = charNameEn.trim() || charNameAr.trim();
+    const cleanBioAr = charBioAr.trim() || charBioEn.trim();
+    const cleanBioEn = charBioEn.trim() || charBioAr.trim();
+
+    if (!cleanNameAr) {
+      showToast("يرجى إدخال اسم الشخصية.", "error");
+      return;
+    }
+    if (!cleanBioAr) {
+      showToast("يرجى كتابة نبذة تعريفية عن الشخصية.", "error");
+      return;
+    }
+
+    const affMeta =
+      CHARACTER_AFFILIATION_OPTIONS.find((opt) => opt.value === charAffiliation) ||
+      CHARACTER_AFFILIATION_OPTIONS[0];
+
+    const traitsAr = parseTraitsList(charTraitsArText);
+    const traitsEn = parseTraitsList(charTraitsEnText);
+
+    const cleanNotable = charNotableEpisodes
+      .filter((ne) => Number.isFinite(Number(ne.episodeNumber)) && Number(ne.episodeNumber) >= 1)
+      .map((ne) => {
+        const epNum = Math.round(Number(ne.episodeNumber));
+        const isMovie = Boolean(ne.isMovie);
+        const tAr = ne.titleAr.trim() || ne.titleEn.trim() || (isMovie ? `الفيلم ${epNum}` : `الحلقة ${epNum}`);
+        const tEn = ne.titleEn.trim() || ne.titleAr.trim() || (isMovie ? `Movie ${epNum}` : `Episode ${epNum}`);
+        return {
+          ...(ne.episodeId?.trim() ? { episodeId: ne.episodeId.trim() } : {}),
+          episodeNumber: epNum,
+          isMovie,
+          titleAr: tAr,
+          titleEn: tEn,
+          roleNoteAr: ne.roleNoteAr.trim() || ne.roleNoteEn.trim(),
+          roleNoteEn: ne.roleNoteEn.trim() || ne.roleNoteAr.trim(),
+        };
+      });
+
+    setIsSavingChar(true);
+    try {
+      const payload: Omit<ConanCharacter, "id"> = {
+        nameAr: cleanNameAr,
+        nameEn: cleanNameEn,
+        aliasAr: charAliasAr.trim() || charAliasEn.trim(),
+        aliasEn: charAliasEn.trim() || charAliasAr.trim(),
+        roleAr: charRoleAr.trim() || charRoleEn.trim(),
+        roleEn: charRoleEn.trim() || charRoleAr.trim(),
+        affiliation: charAffiliation,
+        affiliationLabelAr: affMeta.labelAr,
+        affiliationLabelEn: affMeta.labelEn,
+        firstAppearanceAr: charFirstAppAr.trim() || charFirstAppEn.trim() || "—",
+        firstAppearanceEn: charFirstAppEn.trim() || charFirstAppAr.trim() || "—",
+        bioAr: cleanBioAr,
+        bioEn: cleanBioEn,
+        traitsAr: traitsAr.length > 0 ? traitsAr : traitsEn,
+        traitsEn: traitsEn.length > 0 ? traitsEn : traitsAr,
+        portraitImage: charPortraitImage.trim(),
+        portraitVariant: charPortraitVariant,
+        accentColor: charAccentColor,
+        featured: charFeatured,
+        notableEpisodes: cleanNotable,
+      };
+
+      const res = editingCharId
+        ? await onUpdateCharacter(editingCharId, payload)
+        : await onAddCharacter(payload);
+
+      if (!res.ok) {
+        showToast(res.error || "تعذر حفظ بيانات الشخصية.", "error");
+        return;
+      }
+
+      showToast(
+        editingCharId
+          ? `تم تحديث ملف "${cleanNameAr}" في دليل الشخصيات.`
+          : `تمت إضافة "${cleanNameAr}" إلى دليل الشخصيات بنجاح.`
+      );
+      resetCharForm();
+    } finally {
+      setIsSavingChar(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedShowId) {
@@ -357,19 +886,34 @@ export default function AdminPanel({
     }
 
     const isMovie = selectedShowId === "conan-movies" || type === "movie";
+    const cleanUrl = videoUrl.trim();
+    const cleanedExtraWatch = extraWatchLinks
+      .filter((w) => w.url.trim())
+      .map((w) => ({
+        quality: w.quality.trim() || "سيرفر إضافي",
+        url: w.url.trim(),
+      }));
+
+    if (!cleanUrl && cleanedExtraWatch.length === 0) {
+      showToast("يرجى استيراد ملف فيديو من الجهاز أو إدخال رابط مشاهدة.", "error");
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      const cleanUrl = videoUrl.trim();
-      const cleanedExtraWatch = extraWatchLinks
-        .filter((w) => w.url.trim())
-        .map((w) => ({
-          quality: w.quality.trim() || "سيرفر إضافي",
-          url: w.url.trim(),
-        }));
+      const isCustomDeviceMedia =
+        cleanUrl.startsWith("/api/media/") ||
+        isLocalMediaRef(cleanUrl) ||
+        isDirectVideoUrl(cleanUrl);
+      const primaryQualityLabel = detectedDriveId
+        ? "Google Drive"
+        : isCustomDeviceMedia
+        ? `moktada${importedVideoInfo?.resolution ? ` · ${importedVideoInfo.resolution}` : ""}`
+        : "HD Stream";
 
       const combinedWatchLinks: MediaLink[] = cleanUrl
         ? [
-            { quality: detectedDriveId ? "Google Drive" : "HD Stream", url: cleanUrl },
+            { quality: primaryQualityLabel, url: cleanUrl },
             ...cleanedExtraWatch,
           ]
         : cleanedExtraWatch;
@@ -520,8 +1064,74 @@ export default function AdminPanel({
     const total = allItems.length;
     const published = allItems.filter((e) => e.status !== "draft").length;
     const drafts = total - published;
-    return { total, published, drafts };
+    const publishedEpisodes = allItems.filter(
+      (e) => e.status !== "draft" && e.showId !== "conan-movies" && e.type !== "movie"
+    ).length;
+    const publishedMovies = allItems.filter(
+      (e) => e.status !== "draft" && (e.showId === "conan-movies" || e.type === "movie")
+    ).length;
+    return { total, published, drafts, publishedEpisodes, publishedMovies };
   }, [allItems]);
+
+  const topCommunityRatedWorks = useMemo(() => {
+    const works: Array<{
+      id: string;
+      title: string;
+      episodeNumber: number;
+      isMovie: boolean;
+      average: number;
+      count: number;
+    }> = [];
+    for (const ep of allItems) {
+      if (ep.status === "draft") continue;
+      const r = episodeRatings[ep.id];
+      if (r && r.count > 0 && r.average > 0) {
+        works.push({
+          id: ep.id,
+          title: ep.title,
+          episodeNumber: ep.episodeNumber,
+          isMovie: ep.showId === "conan-movies" || ep.type === "movie",
+          average: r.average,
+          count: r.count,
+        });
+      }
+    }
+    works.sort((a, b) => {
+      if (b.average !== a.average) return b.average - a.average;
+      if (b.count !== a.count) return b.count - a.count;
+      return b.episodeNumber - a.episodeNumber;
+    });
+    return works.slice(0, 12);
+  }, [allItems, episodeRatings]);
+
+  const filteredTriviaQuestions = useMemo(() => {
+    return triviaQuestions.filter((q) => {
+      if (triviaDifficultyFilter !== "all" && q.difficulty !== triviaDifficultyFilter) {
+        return false;
+      }
+      if (triviaSearch.trim()) {
+        const s = triviaSearch.toLowerCase().trim();
+        const hit =
+          q.questionAr.toLowerCase().includes(s) ||
+          q.questionEn.toLowerCase().includes(s) ||
+          q.optionsAr.some((o) => o.toLowerCase().includes(s));
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [triviaQuestions, triviaDifficultyFilter, triviaSearch]);
+
+  const filteredCharactersList = useMemo(() => {
+    const q = charSearch.trim().toLowerCase();
+    return characters.filter((c) => {
+      if (charAffiliationFilter !== "all" && c.affiliation !== charAffiliationFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = `${c.nameAr} ${c.nameEn} ${c.aliasAr} ${c.aliasEn} ${c.roleAr} ${c.roleEn} ${c.bioAr}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [characters, charAffiliationFilter, charSearch]);
 
   const previewResolved = resolveImageKey(coverImageUrl, imageLibrary);
 
@@ -670,6 +1280,58 @@ export default function AdminPanel({
             <span>جاري تعديل عنصر</span>
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("characters")}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === "characters"
+              ? "bg-red-600 text-white"
+              : "bg-white/5 text-slate-300 hover:text-white"
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>غرفة الشخصيات ({characters.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("news")}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === "news"
+              ? "bg-red-600 text-white"
+              : "bg-white/5 text-slate-300 hover:text-white"
+          }`}
+        >
+          <Newspaper className="w-4 h-4" />
+          <span>غرفة الأخبار ({news.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("trivia")}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === "trivia"
+              ? "bg-red-600 text-white"
+              : "bg-white/5 text-slate-300 hover:text-white"
+          }`}
+        >
+          <Brain className="w-4 h-4" />
+          <span>أسئلة الاختبار ({triviaQuestions.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("users_stats")}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === "users_stats"
+              ? "bg-red-600 text-white"
+              : "bg-white/5 text-slate-300 hover:text-white"
+          }`}
+        >
+          <BarChart3 className="w-4 h-4" />
+          <span>إحصائيات المستخدمين</span>
+        </button>
 
         <button
           type="button"
@@ -824,36 +1486,159 @@ export default function AdminPanel({
                 />
               </div>
 
-              {/* Google Drive Video Links Section */}
+              {/* Video Source: Device Import or Google Drive / Direct Stream */}
               <div className="p-4 bg-[#07090E] border border-white/10 rounded-xl space-y-4">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-white flex items-center gap-2">
                       <HardDrive className="w-4 h-4 text-amber-400" />
-                      <span>رابط الفيديو الرئيسي (Google Drive أو رابط بث مباشر) *</span>
+                      <span>مصدر الفيديو للحلقة أو الفيلم *</span>
                     </label>
-                    {detectedDriveId && (
-                      <span className="text-xs font-mono text-emerald-400">
-                        تم رصد Google Drive ID: {detectedDriveId.slice(0, 12)}...
-                      </span>
-                    )}
+
+                    <div className="flex items-center gap-1 p-1 bg-[#0D111A] rounded-lg border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setVideoSourceMode("device")}
+                        className={`px-3 py-1.5 text-xs rounded-md font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                          videoSourceMode === "device"
+                            ? "bg-red-600 text-white"
+                            : "text-slate-300 hover:text-white"
+                        }`}
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>استيراد من الجهاز</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVideoSourceMode("link")}
+                        className={`px-3 py-1.5 text-xs rounded-md font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                          videoSourceMode === "link"
+                            ? "bg-red-600 text-white"
+                            : "text-slate-300 hover:text-white"
+                        }`}
+                      >
+                        <LinkIcon className="w-3.5 h-3.5" />
+                        <span>رابط Google Drive / مباشر</span>
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="relative">
-                    <input
-                      type="text"
-                      value={videoUrl}
-                      onChange={(e) => setVideoUrl(e.target.value)}
-                      placeholder="https://drive.google.com/file/d/FILE_ID/view أو معرف الملف"
-                      className="w-full bg-[#0D111A] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 pl-10 text-white text-sm outline-none font-mono"
-                      dir="ltr"
-                      required
-                    />
-                    <LinkIcon className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                  </div>
-                  <p className="text-[11px] text-slate-400">
-                    تأكد أن مشاركة الملف في Google Drive مضبوطة على «أي شخص لديه الرابط يمكنه العرض».
-                  </p>
+                  {videoSourceMode === "device" ? (
+                    <div className="space-y-3">
+                      <div
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const dropped = e.dataTransfer.files?.[0];
+                          if (dropped && !isUploadingVideo) {
+                            void handleDeviceVideoUpload(dropped);
+                          }
+                        }}
+                        className="border border-dashed border-white/20 hover:border-red-500/70 rounded-xl p-5 text-center bg-[#0D111A] transition-colors"
+                      >
+                        <input
+                          type="file"
+                          accept="video/*,.mp4,.webm,.mkv,.mov,.m4v,.ogg"
+                          id="device-video-import-input"
+                          disabled={isUploadingVideo}
+                          onChange={(e) => {
+                            const selected = e.target.files?.[0];
+                            if (selected) void handleDeviceVideoUpload(selected);
+                            e.currentTarget.value = "";
+                          }}
+                          className="hidden"
+                        />
+                        <label
+                          htmlFor="device-video-import-input"
+                          className={`flex flex-col items-center gap-2 ${
+                            isUploadingVideo ? "cursor-wait opacity-75" : "cursor-pointer"
+                          }`}
+                        >
+                          <div className="w-11 h-11 rounded-full bg-red-600/15 border border-red-500/30 text-red-400 flex items-center justify-center">
+                            <Upload className="w-5 h-5" />
+                          </div>
+                          <span className="text-xs sm:text-sm font-bold text-white">
+                            {isUploadingVideo
+                              ? `جاري استيراد ورفع الفيديو... ${videoUploadProgress}%`
+                              : "اختر ملف الحلقة أو الفيلم من جهازك (أو اسحب الملف هنا)"}
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            يدعم MP4 · WebM · MKV · MOV — يتم تشغيله مباشرة عبر مشغل المنصة الخاص
+                          </span>
+                        </label>
+
+                        {isUploadingVideo && (
+                          <div className="mt-4 max-w-md mx-auto">
+                            <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                              <div
+                                className="h-full bg-red-600 transition-all duration-200"
+                                style={{ width: `${videoUploadProgress}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {videoUrl && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-[#0D111A] border border-emerald-500/35 rounded-xl">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-white truncate">
+                                {importedVideoInfo?.name || videoUrl}
+                              </p>
+                              <p className="text-[11px] text-slate-400 font-mono truncate" dir="ltr">
+                                {importedVideoInfo?.sizeMb ? `${importedVideoInfo.sizeMb} MB · ` : ""}
+                                {importedVideoInfo?.resolution ? `${importedVideoInfo.resolution} · ` : ""}
+                                مشغل moktada
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVideoUrl("");
+                              setImportedVideoInfo(null);
+                            }}
+                            className="px-2.5 py-1 text-xs text-red-400 hover:text-red-300 bg-white/5 rounded-lg cursor-pointer"
+                          >
+                            إزالة الملف
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] text-slate-400">
+                          أدخل رابط Google Drive أو رابط فيديو مباشر (MP4 / WebM)
+                        </span>
+                        {detectedDriveId && (
+                          <span className="text-xs font-mono text-emerald-400">
+                            تم رصد Google Drive ID: {detectedDriveId.slice(0, 12)}...
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={videoUrl}
+                          onChange={(e) => {
+                            setVideoUrl(e.target.value);
+                            setImportedVideoInfo(null);
+                          }}
+                          placeholder="https://drive.google.com/file/d/FILE_ID/view أو رابط مباشر"
+                          className="w-full bg-[#0D111A] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 pl-10 text-white text-sm outline-none font-mono"
+                          dir="ltr"
+                        />
+                        <LinkIcon className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        تأكد أن مشاركة الملف في Google Drive مضبوطة على «أي شخص لديه الرابط يمكنه العرض».
+                      </p>
+                    </>
+                  )}
                 </div>
 
                 {/* Additional Watch Qualities */}
@@ -1454,6 +2239,1404 @@ export default function AdminPanel({
           </div>
         )}
 
+        {activeTab === "characters" && (
+          <div className="space-y-6">
+            {/* Add / Edit Character Card */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10 mb-5">
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                    <Users className="w-5 h-5 text-red-500" />
+                    <span>
+                      {editingCharId
+                        ? `تعديل ملف الشخصية (${charNameAr || charNameEn})`
+                        : "إضافة شخصية جديدة إلى دليل المحقق كونان"}
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    أضف شخصيات جديدة أو عدّل السيرة الذاتية، اللقب، الصورة، وأبرز الحلقات والأفلام المرتبطة لتظهر فوراً في قسم الشخصيات.
+                  </p>
+                </div>
+                {editingCharId && (
+                  <button
+                    type="button"
+                    onClick={resetCharForm}
+                    className="bg-white/5 hover:bg-white/10 text-slate-300 text-xs px-3.5 py-2 rounded-lg cursor-pointer"
+                  >
+                    إلغاء التعديل
+                  </button>
+                )}
+              </div>
+
+              <form onSubmit={handleSaveCharacter} className="space-y-5">
+                {/* Names */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      اسم الشخصية (عربي) *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={charNameAr}
+                      onChange={(e) => setCharNameAr(e.target.value)}
+                      placeholder="مثال: سونوكو سوزوكي"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      Character Name (English)
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={charNameEn}
+                      onChange={(e) => setCharNameEn(e.target.value)}
+                      placeholder="e.g. Sonoko Suzuki"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Aliases & Roles */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      اللقب / الاسم الحركي (عربي)
+                    </label>
+                    <input
+                      type="text"
+                      value={charAliasAr}
+                      onChange={(e) => setCharAliasAr(e.target.value)}
+                      placeholder="مثال: ملكة الاستنتاج البديلة"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      Alias / Codename (English)
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={charAliasEn}
+                      onChange={(e) => setCharAliasEn(e.target.value)}
+                      placeholder="e.g. Detective Queen"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      الدور / الصفة (عربي)
+                    </label>
+                    <input
+                      type="text"
+                      value={charRoleAr}
+                      onChange={(e) => setCharRoleAr(e.target.value)}
+                      placeholder="مثال: وريثة عائلة سوزوكي · صديقة ران"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      Role / Title (English)
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={charRoleEn}
+                      onChange={(e) => setCharRoleEn(e.target.value)}
+                      placeholder="e.g. Suzuki Heiress · Ran's Best Friend"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Affiliation + First Appearance */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      الانتماء / الفئة *
+                    </label>
+                    <select
+                      value={charAffiliation}
+                      onChange={(e) => setCharAffiliation(e.target.value as CharacterAffiliation)}
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2.5 text-white text-sm outline-none"
+                    >
+                      {CHARACTER_AFFILIATION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.labelAr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      أول ظهور (عربي)
+                    </label>
+                    <input
+                      type="text"
+                      value={charFirstAppAr}
+                      onChange={(e) => setCharFirstAppAr(e.target.value)}
+                      placeholder="الحلقة 6"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      First Appearance (English)
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={charFirstAppEn}
+                      onChange={(e) => setCharFirstAppEn(e.target.value)}
+                      placeholder="Episode 6"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Bio */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      السيرة والنبذة التعريفية (عربي) *
+                    </label>
+                    <textarea
+                      rows={4}
+                      required
+                      value={charBioAr}
+                      onChange={(e) => setCharBioAr(e.target.value)}
+                      placeholder="اكتب نبذة شاملة عن الشخصية وقصتها وعلاقتها بالقضايا..."
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none resize-y"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      Biography (English - اختياري)
+                    </label>
+                    <textarea
+                      rows={4}
+                      dir="ltr"
+                      value={charBioEn}
+                      onChange={(e) => setCharBioEn(e.target.value)}
+                      placeholder="Optional English biography..."
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none resize-y"
+                    />
+                  </div>
+                </div>
+
+                {/* Traits */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      السمات والقدرات (عربي — افصل بفاصلة أو سطر جديد)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={charTraitsArText}
+                      onChange={(e) => setCharTraitsArText(e.target.value)}
+                      placeholder="القدرة على الملاحظة، الكاراتيه، استشعار الخطر"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2 text-white text-xs outline-none resize-y"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      Traits & Signatures (English - comma or newline separated)
+                    </label>
+                    <textarea
+                      rows={2}
+                      dir="ltr"
+                      value={charTraitsEnText}
+                      onChange={(e) => setCharTraitsEnText(e.target.value)}
+                      placeholder="Keen observation, Karate skill, Sense of danger"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2 text-white text-xs outline-none resize-y"
+                    />
+                  </div>
+                </div>
+
+                {/* Portrait + Visual Settings */}
+                <div className="p-4 bg-[#07090E] border border-white/10 rounded-xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-medium text-slate-300 flex items-center gap-2">
+                      <ImageIcon className="w-4 h-4 text-amber-400" />
+                      <span>صورة الشخصية (اختياري — مفتاح مكتبة، Google Drive، رابط، أو رفع ملف)</span>
+                    </label>
+                    <div className="flex items-center gap-1 p-1 bg-[#0D111A] rounded-lg border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setCharPortraitMode("key")}
+                        className={`px-3 py-1 text-xs rounded font-medium cursor-pointer ${
+                          charPortraitMode === "key" ? "bg-red-600 text-white" : "text-slate-400"
+                        }`}
+                      >
+                        مفتاح / رابط
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCharPortraitMode("explicit")}
+                        className={`px-3 py-1 text-xs rounded font-medium cursor-pointer ${
+                          charPortraitMode === "explicit" ? "bg-red-600 text-white" : "text-slate-400"
+                        }`}
+                      >
+                        مكتبة الصور ({EXPLICIT_IMAGES.length + imageLibrary.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCharPortraitMode("file")}
+                        className={`px-3 py-1 text-xs rounded font-medium cursor-pointer ${
+                          charPortraitMode === "file" ? "bg-red-600 text-white" : "text-slate-400"
+                        }`}
+                      >
+                        رفع صورة
+                      </button>
+                    </div>
+                  </div>
+
+                  {charPortraitMode === "key" && (
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={charPortraitImage}
+                      onChange={(e) => setCharPortraitImage(e.target.value)}
+                      placeholder="conan-portrait أو kaito-kid أو https://... أو Google Drive ID"
+                      className="w-full bg-[#0D111A] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-xs font-mono outline-none"
+                    />
+                  )}
+
+                  {charPortraitMode === "explicit" && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                      {EXPLICIT_IMAGES.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => setCharPortraitImage(item.key)}
+                          className={`rounded-lg overflow-hidden border text-start transition-colors cursor-pointer ${
+                            charPortraitImage === item.url || charPortraitImage === item.key
+                              ? "border-red-500 ring-1 ring-red-500"
+                              : "border-white/10 hover:border-white/30"
+                          }`}
+                        >
+                          <div className="aspect-video w-full bg-black overflow-hidden">
+                            <img
+                              src={item.url}
+                              alt={item.label}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <span className="block p-1.5 text-[11px] text-slate-300 truncate">
+                            {item.label}
+                          </span>
+                        </button>
+                      ))}
+                      {imageLibrary.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => setCharPortraitImage(item.key)}
+                          className={`rounded-lg overflow-hidden border text-start transition-colors cursor-pointer ${
+                            charPortraitImage === item.key || charPortraitImage === item.url
+                              ? "border-red-500 ring-1 ring-red-500"
+                              : "border-white/10 hover:border-white/30"
+                          }`}
+                        >
+                          <div className="aspect-video w-full bg-black overflow-hidden">
+                            <img
+                              src={resolveImageKey(item.url, imageLibrary)}
+                              alt={item.label}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <span className="block p-1.5 text-[11px] text-amber-300 truncate">
+                            {item.label}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {charPortraitMode === "file" && (
+                    <div className="border border-dashed border-white/20 hover:border-red-500/60 rounded-lg p-4 text-center bg-[#0D111A]">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        id="character-portrait-upload"
+                        onChange={handleCharPortraitUpload}
+                        className="hidden"
+                      />
+                      <label htmlFor="character-portrait-upload" className="cursor-pointer flex flex-col items-center">
+                        <Upload className="w-5 h-5 text-amber-400 mb-1.5" />
+                        <span className="text-xs text-slate-300">اختر صورة للشخصية من جهازك</span>
+                      </label>
+                    </div>
+                  )}
+
+                  {charPortraitResolved && (
+                    <div className="flex items-center gap-3 p-2.5 bg-[#0D111A] rounded-lg border border-white/10">
+                      <img
+                        src={charPortraitResolved}
+                        alt="معاينة صورة الشخصية"
+                        referrerPolicy="no-referrer"
+                        className="w-16 h-16 object-cover rounded-lg border border-white/10"
+                      />
+                      <span className="text-xs text-emerald-400 flex-1 truncate font-mono" dir="ltr">
+                        {charPortraitImage}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCharPortraitImage("")}
+                        className="text-xs text-red-400 hover:text-red-300 px-2 py-1 cursor-pointer"
+                      >
+                        إزالة
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-white/10">
+                    <div>
+                      <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                        نمط عرض الصورة
+                      </label>
+                      <select
+                        value={charPortraitVariant}
+                        onChange={(e) =>
+                          setCharPortraitVariant(e.target.value as "studio" | "cinematic")
+                        }
+                        className="w-full bg-[#0D111A] border border-white/15 rounded-lg px-3 py-2 text-xs text-white outline-none"
+                      >
+                        <option value="cinematic">إطار سينمائي كامل</option>
+                        <option value="studio">بورتريه معزول (Studio)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                        لون التمييز
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        {CHARACTER_COLOR_PRESETS.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => setCharAccentColor(hex)}
+                            aria-label={hex}
+                            className={`w-6 h-6 rounded-full border transition-transform cursor-pointer ${
+                              charAccentColor === hex
+                                ? "border-white scale-110 ring-2 ring-white/40"
+                                : "border-white/20"
+                            }`}
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-end">
+                      <label className="flex items-center gap-2.5 text-xs text-slate-200 cursor-pointer select-none bg-[#0D111A] border border-white/15 rounded-lg px-3.5 py-2.5 w-full">
+                        <input
+                          type="checkbox"
+                          checked={charFeatured}
+                          onChange={(e) => setCharFeatured(e.target.checked)}
+                          className="w-4 h-4 accent-red-500 rounded cursor-pointer"
+                        />
+                        <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>تثبيت كشخصية رئيسية مميزة</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Notable Episodes & Movies Repeater */}
+                <div className="p-4 bg-[#07090E] border border-white/10 rounded-xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-bold text-white flex items-center gap-2">
+                        <Film className="w-4 h-4 text-red-400" />
+                        <span>أبرز الحلقات والأفلام المرتبطة بالشخصية ({charNotableEpisodes.length})</span>
+                      </h3>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        اربط الشخصية بحلقة أو فيلم من الأرشيف ليتمكن الزوار من مشاهدته مباشرة من ملفها.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCharNotableEpisodes((prev) => [
+                          ...prev,
+                          {
+                            episodeNumber: 1,
+                            isMovie: false,
+                            titleAr: "",
+                            titleEn: "",
+                            roleNoteAr: "",
+                            roleNoteEn: "",
+                          },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-600/15 hover:bg-red-600 border border-red-500/35 text-red-300 hover:text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>إضافة حلقة / فيلم بارز</span>
+                    </button>
+                  </div>
+
+                  {charNotableEpisodes.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-4 border border-dashed border-white/10 rounded-lg">
+                      لم تُضف حلقات أو أفلام بارزة بعد. اضغط «إضافة حلقة / فيلم بارز» لإرفاق قضية مهمة.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {charNotableEpisodes.map((ne, idx) => (
+                        <div
+                          key={idx}
+                          className="p-3.5 rounded-xl bg-[#0D111A] border border-white/10 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono text-red-400 font-bold">
+                              عمل مرتبط #{idx + 1}
+                            </span>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                value={ne.episodeId || ""}
+                                onChange={(e) => {
+                                  const selected = allItems.find((ep) => ep.id === e.target.value);
+                                  if (!selected) {
+                                    setCharNotableEpisodes((prev) =>
+                                      prev.map((row, rIdx) =>
+                                        rIdx === idx ? { ...row, episodeId: undefined } : row
+                                      )
+                                    );
+                                    return;
+                                  }
+                                  const isMov =
+                                    selected.showId === "conan-movies" || selected.type === "movie";
+                                  setCharNotableEpisodes((prev) =>
+                                    prev.map((row, rIdx) =>
+                                      rIdx === idx
+                                        ? {
+                                            ...row,
+                                            episodeId: selected.id,
+                                            episodeNumber: selected.episodeNumber,
+                                            isMovie: isMov,
+                                            titleAr: selected.title,
+                                            titleEn: row.titleEn || selected.title,
+                                          }
+                                        : row
+                                    )
+                                  );
+                                }}
+                                className="bg-[#07090E] border border-white/15 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-200 outline-none max-w-[240px]"
+                              >
+                                <option value="">اختيار سريع من الأرشيف...</option>
+                                {allItems.slice(0, 250).map((ep) => (
+                                  <option key={ep.id} value={ep.id}>
+                                    {ep.showId === "conan-movies"
+                                      ? `فيلم ${ep.episodeNumber}`
+                                      : `حلقة ${ep.episodeNumber}`}{" "}
+                                    · {ep.title}
+                                  </option>
+                                ))}
+                              </select>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCharNotableEpisodes((prev) =>
+                                    prev.filter((_, rIdx) => rIdx !== idx)
+                                  )
+                                }
+                                className="p-1.5 bg-white/5 hover:bg-red-600 text-slate-300 hover:text-white rounded-lg cursor-pointer"
+                                title="إزالة"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                            <div className="sm:col-span-3">
+                              <label className="text-[11px] text-slate-400 block mb-1">الرقم</label>
+                              <input
+                                type="number"
+                                min="1"
+                                value={ne.episodeNumber}
+                                onChange={(e) =>
+                                  setCharNotableEpisodes((prev) =>
+                                    prev.map((row, rIdx) =>
+                                      rIdx === idx
+                                        ? { ...row, episodeNumber: Number(e.target.value) || 1 }
+                                        : row
+                                    )
+                                  )
+                                }
+                                className="w-full bg-[#07090E] border border-white/15 rounded-lg px-3 py-1.5 text-xs text-white font-mono outline-none"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-3 flex items-end pt-4">
+                              <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(ne.isMovie)}
+                                  onChange={(e) =>
+                                    setCharNotableEpisodes((prev) =>
+                                      prev.map((row, rIdx) =>
+                                        rIdx === idx ? { ...row, isMovie: e.target.checked } : row
+                                      )
+                                    )
+                                  }
+                                  className="w-4 h-4 accent-red-500 rounded cursor-pointer"
+                                />
+                                <span>فيلم سينمائي</span>
+                              </label>
+                            </div>
+
+                            <div className="sm:col-span-6">
+                              <label className="text-[11px] text-slate-400 block mb-1">
+                                العنوان (عربي)
+                              </label>
+                              <input
+                                type="text"
+                                value={ne.titleAr}
+                                onChange={(e) =>
+                                  setCharNotableEpisodes((prev) =>
+                                    prev.map((row, rIdx) =>
+                                      rIdx === idx ? { ...row, titleAr: e.target.value } : row
+                                    )
+                                  )
+                                }
+                                placeholder="عنوان الحلقة أو الفيلم"
+                                className="w-full bg-[#07090E] border border-white/15 rounded-lg px-3 py-1.5 text-xs text-white outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <input
+                              type="text"
+                              value={ne.roleNoteAr}
+                              onChange={(e) =>
+                                setCharNotableEpisodes((prev) =>
+                                  prev.map((row, rIdx) =>
+                                    rIdx === idx ? { ...row, roleNoteAr: e.target.value } : row
+                                  )
+                                )
+                              }
+                              placeholder="دور الشخصية في هذه الحلقة (عربي)..."
+                              className="w-full bg-[#07090E] border border-white/15 rounded-lg px-3 py-1.5 text-xs text-white outline-none"
+                            />
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={ne.titleEn}
+                              onChange={(e) =>
+                                setCharNotableEpisodes((prev) =>
+                                  prev.map((row, rIdx) =>
+                                    rIdx === idx ? { ...row, titleEn: e.target.value } : row
+                                  )
+                                )
+                              }
+                              placeholder="English Title (optional)"
+                              className="w-full bg-[#07090E] border border-white/15 rounded-lg px-3 py-1.5 text-xs text-white outline-none"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSavingChar}
+                  className="inline-flex items-center gap-2 bg-red-600 hover:bg-red-500 text-white font-semibold px-6 py-2.5 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {isSavingChar
+                      ? "جاري الحفظ..."
+                      : editingCharId
+                      ? "حفظ تعديلات الشخصية"
+                      : "إضافة الشخصية إلى الدليل"}
+                  </span>
+                </button>
+              </form>
+            </div>
+
+            {/* Existing Characters Directory List */}
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h3 className="text-sm font-bold text-white">
+                  الشخصيات المسجلة ({filteredCharactersList.length} / {characters.length})
+                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={charSearch}
+                      onChange={(e) => setCharSearch(e.target.value)}
+                      placeholder="ابحث عن شخصية..."
+                      className="bg-[#0D111A] border border-white/15 focus:border-red-500 rounded-lg ps-8 pe-3 py-1.5 text-xs text-white outline-none"
+                    />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+
+                  <select
+                    value={charAffiliationFilter}
+                    onChange={(e) =>
+                      setCharAffiliationFilter(e.target.value as "all" | CharacterAffiliation)
+                    }
+                    className="bg-[#0D111A] border border-white/15 rounded-lg px-3 py-1.5 text-xs text-white outline-none"
+                  >
+                    <option value="all">كل الفئات</option>
+                    {CHARACTER_AFFILIATION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.labelAr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {filteredCharactersList.length === 0 ? (
+                <div className="bg-[#0D111A] border border-white/10 rounded-xl p-10 text-center text-xs text-slate-400">
+                  لا توجد شخصيات مطابقة لبحثك. أضف شخصية جديدة من النموذج أعلاه.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredCharactersList.map((char) => {
+                    const thumbSrc = resolveImageKey(char.portraitImage, imageLibrary);
+                    return (
+                      <div
+                        key={char.id}
+                        className="bg-[#0D111A] border border-white/10 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                      >
+                        <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
+                          <div
+                            className="w-14 h-14 rounded-xl border border-white/10 overflow-hidden shrink-0 flex items-center justify-center bg-[#07090E]"
+                            style={{
+                              boxShadow: `0 6px 18px -10px ${char.accentColor}`,
+                            }}
+                          >
+                            {thumbSrc ? (
+                              <img
+                                src={thumbSrc}
+                                alt={char.nameAr}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span className="text-sm font-mono font-bold text-slate-300">
+                                {char.nameEn.slice(0, 2).toUpperCase()}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
+                              <span className="text-red-400 font-semibold">
+                                {char.affiliationLabelAr}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>{char.firstAppearanceAr}</span>
+                              {char.featured && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-amber-400">شخصية مميزة</span>
+                                </>
+                              )}
+                            </div>
+
+                            <h4 className="text-sm font-bold text-white truncate mt-0.5">
+                              {char.nameAr}{" "}
+                              <span className="text-xs font-normal text-slate-400">
+                                ({char.nameEn})
+                              </span>
+                            </h4>
+
+                            <p className="text-xs text-slate-400 line-clamp-1 mt-0.5">
+                              {char.roleAr} · {char.notableEpisodes.length} حلقات/أفلام بارزة
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleEditCharacter(char);
+                              window.scrollTo({ top: 0, behavior: "smooth" });
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-amber-600 text-slate-200 hover:text-white rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>تعديل</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (confirm(`هل أنت متأكد من حذف شخصية "${char.nameAr}"؟`)) {
+                                const res = await onDeleteCharacter(char.id);
+                                if (res.ok) {
+                                  if (editingCharId === char.id) resetCharForm();
+                                  showToast("تم حذف الشخصية من الدليل.");
+                                } else {
+                                  showToast(res.error || "تعذر حذف الشخصية.", "error");
+                                }
+                              }
+                            }}
+                            className="p-2 bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white rounded-lg transition-colors cursor-pointer"
+                            title="حذف الشخصية"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "news" && (
+          <div className="space-y-6">
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-6">
+              <div className="flex items-center justify-between pb-4 border-b border-white/10 mb-5">
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                    <Newspaper className="w-5 h-5 text-red-500" />
+                    <span>
+                      {editingNewsId ? "تعديل خبر في غرفة الأخبار" : "نشر خبر جديد في غرفة الأخبار"}
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    شارك آخر أخبار حلقات وأفلام المحقق كونان وتحديثات الموقع لتظهر للجميع في قسم غرفة الأخبار.
+                  </p>
+                </div>
+                {editingNewsId && (
+                  <button
+                    type="button"
+                    onClick={resetNewsForm}
+                    className="bg-white/5 hover:bg-white/10 text-slate-300 text-xs px-3.5 py-2 rounded-lg cursor-pointer"
+                  >
+                    إلغاء التعديل
+                  </button>
+                )}
+              </div>
+
+              <form onSubmit={handleSaveNews} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                  <div className="sm:col-span-8">
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      عنوان الخبر *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newsTitle}
+                      onChange={(e) => setNewsTitle(e.target.value)}
+                      placeholder="مثال: الإعلان الرسمي عن موعد عرض الفيلم 28..."
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      تاريخ الخبر
+                    </label>
+                    <input
+                      type="date"
+                      value={newsDate}
+                      onChange={(e) => setNewsDate(e.target.value)}
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm font-mono outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                    نص الخبر والتفاصيل *
+                  </label>
+                  <textarea
+                    rows={4}
+                    required
+                    value={newsContent}
+                    onChange={(e) => setNewsContent(e.target.value)}
+                    placeholder="اكتب تفاصيل الخبر أو الإعلان الكامل..."
+                    className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none resize-y"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                  <div className="sm:col-span-9">
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      صورة الخبر (اختياري — رابط مباشر، مفتاح مكتبة، أو Drive ID)
+                    </label>
+                    <input
+                      type="text"
+                      value={newsImage}
+                      onChange={(e) => setNewsImage(e.target.value)}
+                      placeholder="conan-main أو https://... أو Google Drive ID"
+                      dir="ltr"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm font-mono outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      id="news-image-upload"
+                      onChange={handleNewsFileUpload}
+                      className="hidden"
+                    />
+                    <label
+                      htmlFor="news-image-upload"
+                      className="w-full inline-flex items-center justify-center gap-2 bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 font-medium px-4 py-2.5 rounded-lg text-xs cursor-pointer transition-colors"
+                    >
+                      <Upload className="w-4 h-4 text-red-400" />
+                      <span>رفع صورة</span>
+                    </label>
+                  </div>
+                </div>
+
+                {newsPreviewResolved && (
+                  <div className="flex items-center gap-3 p-2.5 bg-[#07090E] rounded-lg border border-white/10">
+                    <img
+                      src={newsPreviewResolved}
+                      alt="معاينة صورة الخبر"
+                      referrerPolicy="no-referrer"
+                      className="w-24 aspect-video object-cover rounded"
+                    />
+                    <span className="text-xs text-emerald-400 flex-1 truncate font-mono" dir="ltr">
+                      {newsImage}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNewsImage("")}
+                      className="text-xs text-red-400 hover:text-red-300 px-2 py-1 cursor-pointer"
+                    >
+                      إزالة
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isSavingNews}
+                  className="inline-flex items-center gap-2 bg-red-600 hover:bg-red-500 text-white font-semibold px-6 py-2.5 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {isSavingNews
+                      ? "جاري النشر..."
+                      : editingNewsId
+                      ? "حفظ تعديلات الخبر"
+                      : "نشر الخبر الآن"}
+                  </span>
+                </button>
+              </form>
+            </div>
+
+            <div className="space-y-3">
+              <h3 className="text-sm font-bold text-white">الأخبار المنشورة ({news.length})</h3>
+              {news.length === 0 ? (
+                <div className="bg-[#0D111A] border border-white/10 rounded-xl p-10 text-center text-xs text-slate-400">
+                  لا توجد أخبار منشورة حتى الآن. استخدم النموذج أعلاه لإضافة أول خبر إلى غرفة الأخبار.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {news.map((item) => {
+                    const thumb = resolveImageKey(item.image, imageLibrary);
+                    return (
+                      <div
+                        key={item.id}
+                        className="bg-[#0D111A] border border-white/10 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                      >
+                        <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                          {thumb && (
+                            <img
+                              src={thumb}
+                              alt={item.title}
+                              referrerPolicy="no-referrer"
+                              className="w-24 aspect-video object-cover rounded-lg border border-white/10 shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <span className="text-[11px] font-mono text-red-400 block">
+                              {item.date || "—"}
+                            </span>
+                            <h4 className="text-sm font-bold text-white truncate mt-0.5">
+                              {item.title}
+                            </h4>
+                            <p className="text-xs text-slate-400 line-clamp-2 mt-1 leading-relaxed">
+                              {item.content}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingNewsId(item.id);
+                              setNewsTitle(item.title);
+                              setNewsContent(item.content);
+                              setNewsImage(item.image || "");
+                              setNewsDate(item.date || new Date().toISOString().split("T")[0]);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-amber-600 text-slate-200 hover:text-white rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>تعديل</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (confirm(`هل أنت متأكد من حذف الخبر "${item.title}"؟`)) {
+                                await onDeleteNews(item.id);
+                                if (editingNewsId === item.id) resetNewsForm();
+                                showToast("تم حذف الخبر بنجاح.");
+                              }
+                            }}
+                            className="p-2 bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white rounded-lg transition-colors cursor-pointer"
+                            title="حذف الخبر"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "trivia" && (
+          <div className="space-y-6">
+            {/* Add / Edit Trivia Deduction Question Form */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-6">
+              <div className="flex items-center justify-between pb-4 border-b border-white/10 mb-5">
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                    <Brain className="w-5 h-5 text-red-500" />
+                    <span>
+                      {editingTriviaId
+                        ? "تعديل سؤال في اختبار المحقق كونان"
+                        : "إضافة وتحديد سؤال استنتاج جديد للاختبار"}
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    يمكن للمشرفين والإدارة تحديد أسئلة عشوائية أو ربطها بحلقة/فيلم محدد ليختبر المشاهدون مهاراتهم بعد المشاهدة.
+                  </p>
+                </div>
+                {editingTriviaId && (
+                  <button
+                    type="button"
+                    onClick={resetTriviaForm}
+                    className="bg-white/5 hover:bg-white/10 text-slate-300 text-xs px-3.5 py-2 rounded-lg cursor-pointer"
+                  >
+                    إلغاء التعديل
+                  </button>
+                )}
+              </div>
+
+              <form onSubmit={handleSaveTrivia} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      نص السؤال (عربي) *
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={triviaQuestionAr}
+                      onChange={(e) => setTriviaQuestionAr(e.target.value)}
+                      placeholder="مثال: من هو العالِم الذي طوّر عقار APTX 4869؟"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none resize-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      Question (English - اختياري)
+                    </label>
+                    <textarea
+                      rows={2}
+                      dir="ltr"
+                      value={triviaQuestionEn}
+                      onChange={(e) => setTriviaQuestionEn(e.target.value)}
+                      placeholder="Optional English version..."
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 text-white text-sm outline-none resize-none"
+                    />
+                  </div>
+                </div>
+
+                {/* 4 Options with Correct Answer Selector */}
+                <div className="space-y-2.5 p-4 bg-[#07090E] border border-white/10 rounded-xl">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white">
+                      الخيارات وتحديد الإجابة الصحيحة *
+                    </span>
+                    <span className="text-[11px] text-emerald-400">
+                      اضغط على الدائرة بجانب الإجابة الصحيحة
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {[0, 1, 2, 3].map((idx) => {
+                      const isCorrect = triviaCorrectIndex === idx;
+                      return (
+                        <div
+                          key={idx}
+                          className={`grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-2.5 rounded-lg border transition-colors ${
+                            isCorrect
+                              ? "bg-emerald-950/25 border-emerald-500/45"
+                              : "bg-[#0D111A] border-white/10"
+                          }`}
+                        >
+                          <div className="sm:col-span-1 flex items-center justify-center">
+                            <button
+                              type="button"
+                              onClick={() => setTriviaCorrectIndex(idx)}
+                              title="تحديد كإجابة صحيحة"
+                              className={`w-7 h-7 rounded-full border text-xs font-mono font-bold flex items-center justify-center transition-colors cursor-pointer ${
+                                isCorrect
+                                  ? "bg-emerald-600 border-emerald-400 text-white"
+                                  : "bg-white/5 border-white/20 text-slate-400 hover:text-white"
+                              }`}
+                            >
+                              {isCorrect ? "✓" : idx + 1}
+                            </button>
+                          </div>
+
+                          <div className="sm:col-span-6">
+                            <input
+                              type="text"
+                              value={triviaOptionsAr[idx] || ""}
+                              onChange={(e) => {
+                                const next = [...triviaOptionsAr];
+                                next[idx] = e.target.value;
+                                setTriviaOptionsAr(next);
+                              }}
+                              placeholder={
+                                idx < 2
+                                  ? `الخيار ${idx + 1} (مطلوب)`
+                                  : `الخيار ${idx + 1} (اختياري)`
+                              }
+                              className="w-full bg-[#07090E] border border-white/10 focus:border-red-500 rounded-lg px-3 py-2 text-xs text-white outline-none"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-5">
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={triviaOptionsEn[idx] || ""}
+                              onChange={(e) => {
+                                const next = [...triviaOptionsEn];
+                                next[idx] = e.target.value;
+                                setTriviaOptionsEn(next);
+                              }}
+                              placeholder={`Option ${idx + 1} (English optional)`}
+                              className="w-full bg-[#07090E] border border-white/10 focus:border-red-500 rounded-lg px-3 py-2 text-xs text-white outline-none"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      مستوى الصعوبة
+                    </label>
+                    <select
+                      value={triviaDifficulty}
+                      onChange={(e) => setTriviaDifficulty(e.target.value as TriviaDifficulty)}
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2.5 text-white text-xs outline-none"
+                    >
+                      <option value="easy">سهل (Easy)</option>
+                      <option value="medium">متوسط (Medium)</option>
+                      <option value="hard">صعب (Hard)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      ربط بحلقة أو فيلم محدد (اختياري)
+                    </label>
+                    <select
+                      value={triviaEpisodeId}
+                      onChange={(e) => setTriviaEpisodeId(e.target.value)}
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2.5 text-white text-xs outline-none"
+                    >
+                      <option value="">سؤال عام (يظهر لجميع الحلقات)</option>
+                      {allItems.slice(0, 250).map((ep) => (
+                        <option key={ep.id} value={ep.id}>
+                          {ep.showId === "conan-movies"
+                            ? `فيلم ${ep.episodeNumber}`
+                            : `حلقة ${ep.episodeNumber}`}{" "}
+                          · {ep.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-end pb-1">
+                    <label className="flex items-center gap-2.5 text-xs text-slate-200 cursor-pointer select-none bg-[#07090E] border border-white/15 rounded-lg px-3.5 py-2.5 w-full">
+                      <input
+                        type="checkbox"
+                        checked={triviaIsActive}
+                        onChange={(e) => setTriviaIsActive(e.target.checked)}
+                        className="w-4 h-4 accent-emerald-500 rounded cursor-pointer"
+                      />
+                      <span>تفعيل السؤال في الاختبار العام</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      تفسير الاستنتاج بعد الإجابة (عربي - اختياري)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={triviaExplanationAr}
+                      onChange={(e) => setTriviaExplanationAr(e.target.value)}
+                      placeholder="يظهر للمشاهد بعد اختيار الإجابة لتوضيح الدليل..."
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2 text-white text-xs outline-none resize-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1.5">
+                      Deduction Explanation (English - optional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      dir="ltr"
+                      value={triviaExplanationEn}
+                      onChange={(e) => setTriviaExplanationEn(e.target.value)}
+                      placeholder="Shown after answering to explain the clue..."
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2 text-white text-xs outline-none resize-none"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSavingTrivia}
+                  className="inline-flex items-center gap-2 bg-red-600 hover:bg-red-500 text-white font-semibold px-6 py-2.5 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {isSavingTrivia
+                      ? "جاري الحفظ..."
+                      : editingTriviaId
+                      ? "حفظ تعديلات السؤال"
+                      : "إضافة السؤال إلى البنك"}
+                  </span>
+                </button>
+              </form>
+            </div>
+
+            {/* Existing Trivia Questions Bank */}
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h3 className="text-sm font-bold text-white">
+                  بنك الأسئلة الحالي ({filteredTriviaQuestions.length} / {triviaQuestions.length})
+                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={triviaSearch}
+                      onChange={(e) => setTriviaSearch(e.target.value)}
+                      placeholder="ابحث في الأسئلة..."
+                      className="bg-[#0D111A] border border-white/15 focus:border-red-500 rounded-lg ps-8 pe-3 py-1.5 text-xs text-white outline-none"
+                    />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                  <select
+                    value={triviaDifficultyFilter}
+                    onChange={(e) =>
+                      setTriviaDifficultyFilter(e.target.value as "all" | TriviaDifficulty)
+                    }
+                    className="bg-[#0D111A] border border-white/15 rounded-lg px-3 py-1.5 text-xs text-white outline-none"
+                  >
+                    <option value="all">كل المستويات</option>
+                    <option value="easy">سهل</option>
+                    <option value="medium">متوسط</option>
+                    <option value="hard">صعب</option>
+                  </select>
+                </div>
+              </div>
+
+              {filteredTriviaQuestions.length === 0 ? (
+                <div className="bg-[#0D111A] border border-white/10 rounded-xl p-10 text-center text-xs text-slate-400">
+                  لا توجد أسئلة مطابقة حالياً. أضف سؤالاً جديداً من النموذج أعلاه.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredTriviaQuestions.map((q) => {
+                    const linkedEp = q.episodeId
+                      ? allItems.find((ep) => ep.id === q.episodeId)
+                      : null;
+                    return (
+                      <div
+                        key={q.id}
+                        className={`bg-[#0D111A] border rounded-xl p-4 flex flex-col sm:flex-row items-start justify-between gap-4 ${
+                          q.isActive ? "border-white/10" : "border-amber-500/35 opacity-75"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span
+                              className={`px-2 py-0.5 rounded font-semibold ${
+                                q.difficulty === "easy"
+                                  ? "bg-emerald-500/15 text-emerald-300"
+                                  : q.difficulty === "hard"
+                                  ? "bg-red-500/15 text-red-300"
+                                  : "bg-amber-500/15 text-amber-300"
+                              }`}
+                            >
+                              {q.difficulty === "easy"
+                                ? "سهل"
+                                : q.difficulty === "hard"
+                                ? "صعب"
+                                : "متوسط"}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded font-semibold ${
+                                q.isActive
+                                  ? "bg-emerald-600/15 text-emerald-400"
+                                  : "bg-slate-700/40 text-slate-300"
+                              }`}
+                            >
+                              {q.isActive ? "مفعّل" : "مخفي"}
+                            </span>
+                            {linkedEp && (
+                              <span className="px-2 py-0.5 rounded bg-white/5 text-amber-300 font-mono">
+                                {linkedEp.showId === "conan-movies"
+                                  ? `فيلم ${linkedEp.episodeNumber}`
+                                  : `حلقة ${linkedEp.episodeNumber}`}
+                              </span>
+                            )}
+                          </div>
+
+                          <h4 className="text-sm font-bold text-white leading-snug">
+                            {q.questionAr}
+                          </h4>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {q.optionsAr.map((opt, idx) => (
+                              <span
+                                key={idx}
+                                className={`px-2.5 py-1 rounded-md text-[11px] border ${
+                                  idx === q.correctIndex
+                                    ? "bg-emerald-600/15 border-emerald-500/45 text-emerald-300 font-semibold"
+                                    : "bg-[#07090E] border-white/10 text-slate-400"
+                                }`}
+                              >
+                                {idx === q.correctIndex ? "✓ " : ""}
+                                {opt}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await onToggleTriviaQuestionActive(q);
+                              if (res.ok) {
+                                showToast(q.isActive ? "تم إخفاء السؤال مؤقتاً." : "تم تفعيل السؤال في الاختبار.");
+                              } else {
+                                showToast(res.error || "تعذر تغيير حالة السؤال.", "error");
+                              }
+                            }}
+                            title={q.isActive ? "إخفاء من الاختبار" : "تفعيل في الاختبار"}
+                            className="p-2 bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white rounded-lg transition-colors cursor-pointer"
+                          >
+                            {q.isActive ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4 text-amber-400" />}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTriviaId(q.id);
+                              setTriviaQuestionAr(q.questionAr);
+                              setTriviaQuestionEn(q.questionEn);
+                              const optsAr = [
+                                q.optionsAr[0] || "",
+                                q.optionsAr[1] || "",
+                                q.optionsAr[2] || "",
+                                q.optionsAr[3] || "",
+                              ];
+                              const optsEn = [
+                                q.optionsEn[0] || "",
+                                q.optionsEn[1] || "",
+                                q.optionsEn[2] || "",
+                                q.optionsEn[3] || "",
+                              ];
+                              setTriviaOptionsAr(optsAr);
+                              setTriviaOptionsEn(optsEn);
+                              setTriviaCorrectIndex(Math.min(3, Math.max(0, q.correctIndex)));
+                              setTriviaExplanationAr(q.explanationAr || "");
+                              setTriviaExplanationEn(q.explanationEn || "");
+                              setTriviaDifficulty(q.difficulty || "medium");
+                              setTriviaEpisodeId(q.episodeId || "");
+                              setTriviaIsActive(q.isActive);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-amber-600 text-slate-200 hover:text-white rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>تعديل</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (confirm(`حذف هذا السؤال؟\n"${q.questionAr}"`)) {
+                                const res = await onDeleteTriviaQuestion(q.id);
+                                if (res.ok) {
+                                  if (editingTriviaId === q.id) resetTriviaForm();
+                                  showToast("تم حذف السؤال بنجاح.");
+                                } else {
+                                  showToast(res.error || "تعذر حذف السؤال.", "error");
+                                }
+                              }
+                            }}
+                            className="p-2 bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white rounded-lg transition-colors cursor-pointer"
+                            title="حذف السؤال"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {activeTab === "images" && (
           <div className="space-y-6">
             {/* Add / Edit Image Card */}
@@ -1751,6 +3934,237 @@ export default function AdminPanel({
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "users_stats" && (
+          <div className="space-y-6">
+            {/* Header & Live Refresh */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-red-500" />
+                  <span>مركز إحصائيات المستخدمين والزوار</span>
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  بيانات زوار الموقع، الحسابات المسجلة بـ Google، تفضيل العرض (هاتف / حاسوب)، وتقييمات المجتمع — متاحة داخل غرفة المشرفين والإدارة فقط.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={isRefreshingUsersStats}
+                onClick={() => {
+                  setIsRefreshingUsersStats(true);
+                  void onRefreshCommunityStats()
+                    .then((res) => {
+                      if (res) showToast("تم تحديث إحصائيات المستخدمين بنجاح.");
+                    })
+                    .finally(() => setIsRefreshingUsersStats(false));
+                }}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-4 h-4 ${isRefreshingUsersStats ? "animate-spin" : ""}`} />
+                <span>تحديث الإحصائيات</span>
+              </button>
+            </div>
+
+            {/* Primary Visitor & Engagement KPIs */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4 sm:p-5">
+                <span className="text-xs text-slate-400 block">إجمالي الزوار الفريدين</span>
+                <p className="text-2xl sm:text-3xl font-bold font-mono text-white mt-1.5 tabular-nums">
+                  {communityStats?.totalVisitors ?? "—"}
+                </p>
+                <span className="text-[11px] font-mono text-slate-500 mt-1 block tabular-nums">
+                  إجمالي الزيارات: {communityStats?.totalSessions ?? "—"}
+                </span>
+              </div>
+
+              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4 sm:p-5">
+                <span className="text-xs text-slate-400 block">الزوار النشطون خلال 24 ساعة</span>
+                <p className="text-2xl sm:text-3xl font-bold font-mono text-emerald-400 mt-1.5 tabular-nums">
+                  {communityStats?.activeToday ?? "—"}
+                </p>
+                <span className="text-[11px] text-slate-500 mt-1 block">آخر 24 ساعة</span>
+              </div>
+
+              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4 sm:p-5">
+                <span className="text-xs text-slate-400 block">إجمالي تقييمات المستخدمين</span>
+                <p className="text-2xl sm:text-3xl font-bold font-mono text-white mt-1.5 tabular-nums">
+                  {communityStats?.totalRatings ?? 0}
+                </p>
+                <span className="text-[11px] text-slate-500 mt-1 block">تصويت مسجل</span>
+              </div>
+
+              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4 sm:p-5">
+                <span className="text-xs text-slate-400 block">المتوسط العام لتقييم المجتمع</span>
+                <div className="flex items-center gap-2 mt-1.5">
+                  <Star className="w-5 h-5 text-amber-400 fill-current shrink-0" />
+                  <p className="text-2xl sm:text-3xl font-bold font-mono text-amber-300 tabular-nums">
+                    {communityStats && communityStats.totalRatings > 0
+                      ? communityStats.globalAverage.toFixed(1)
+                      : "—"}
+                  </p>
+                </div>
+                <span className="text-[11px] text-slate-500 mt-1 block">من 5 نجوم</span>
+              </div>
+            </div>
+
+            {/* Accounts & Device Mode Breakdown */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>حسابات Google</span>
+                  <Users className="w-4 h-4 text-red-400" />
+                </div>
+                <p className="text-xl font-bold font-mono text-white mt-1.5 tabular-nums">
+                  {communityStats?.googleVisitors ?? 0}
+                </p>
+              </div>
+
+              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>الزوار كضيف</span>
+                  <Users className="w-4 h-4 text-slate-400" />
+                </div>
+                <p className="text-xl font-bold font-mono text-white mt-1.5 tabular-nums">
+                  {communityStats?.guestVisitors ?? 0}
+                </p>
+              </div>
+
+              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>مستخدمو وضع الهاتف</span>
+                  <Smartphone className="w-4 h-4 text-red-400" />
+                </div>
+                <p className="text-xl font-bold font-mono text-white mt-1.5 tabular-nums">
+                  {communityStats?.phoneModeUsers ?? 0}
+                </p>
+              </div>
+
+              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>مستخدمو وضع الحاسوب</span>
+                  <Monitor className="w-4 h-4 text-emerald-400" />
+                </div>
+                <p className="text-xl font-bold font-mono text-white mt-1.5 tabular-nums">
+                  {communityStats?.desktopModeUsers ?? 0}
+                </p>
+              </div>
+            </div>
+
+            {/* Published Content Inventory */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-5 sm:p-6 space-y-4">
+              <h3 className="text-sm font-bold text-white">جرد محتويات المنصة</h3>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
+                  <span className="text-slate-400 flex items-center gap-1.5">
+                    <Tv className="w-3.5 h-3.5 text-red-400" />
+                    <span>الحلقات</span>
+                  </span>
+                  <strong className="font-mono text-white tabular-nums">{stats.publishedEpisodes}</strong>
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
+                  <span className="text-slate-400 flex items-center gap-1.5">
+                    <Film className="w-3.5 h-3.5 text-red-400" />
+                    <span>الأفلام</span>
+                  </span>
+                  <strong className="font-mono text-white tabular-nums">{stats.publishedMovies}</strong>
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
+                  <span className="text-slate-400 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-amber-400" />
+                    <span>المسودات</span>
+                  </span>
+                  <strong className="font-mono text-amber-300 tabular-nums">{stats.drafts}</strong>
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
+                  <span className="text-slate-400 flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-red-400" />
+                    <span>الشخصيات</span>
+                  </span>
+                  <strong className="font-mono text-white tabular-nums">
+                    {communityStats?.totalCharacters ?? characters.length}
+                  </strong>
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
+                  <span className="text-slate-400 flex items-center gap-1.5">
+                    <Brain className="w-3.5 h-3.5 text-red-400" />
+                    <span>الأسئلة</span>
+                  </span>
+                  <strong className="font-mono text-white tabular-nums">
+                    {communityStats?.totalTriviaQuestions ?? triviaQuestions.length}
+                  </strong>
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
+                  <span className="text-slate-400 flex items-center gap-1.5">
+                    <Newspaper className="w-3.5 h-3.5 text-red-400" />
+                    <span>الأخبار</span>
+                  </span>
+                  <strong className="font-mono text-white tabular-nums">
+                    {communityStats?.totalNews ?? news.length}
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Community Top Rated Works */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-5 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                  <Star className="w-4 h-4 text-amber-400 fill-current" />
+                  <span>ترتيب الأعمال الأعلى تقييماً من جميع المستخدمين</span>
+                </h3>
+                <span className="text-xs font-mono text-slate-400 tabular-nums">
+                  {topCommunityRatedWorks.length}
+                </span>
+              </div>
+
+              {topCommunityRatedWorks.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-white/10 rounded-xl">
+                  لا توجد تقييمات مسجلة من المستخدمين بعد.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {topCommunityRatedWorks.map((entry, idx) => (
+                    <div
+                      key={`admin-top-rated-${entry.id}`}
+                      className="p-3.5 rounded-xl bg-[#07090E] border border-white/10 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-7 h-7 rounded-lg bg-red-600/15 border border-red-500/30 text-red-400 font-mono text-xs font-bold flex items-center justify-center shrink-0 tabular-nums">
+                          #{idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-mono text-red-400 block">
+                            {entry.isMovie ? `فيلم ${entry.episodeNumber}` : `حلقة ${entry.episodeNumber}`}
+                          </span>
+                          <span className="text-xs sm:text-sm font-bold text-white truncate block">
+                            {entry.title}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-end font-mono tabular-nums shrink-0">
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-300">
+                          <Star className="w-3.5 h-3.5 fill-current" />
+                          <span>{entry.average.toFixed(1)}</span>
+                        </span>
+                        <span className="text-[10px] text-slate-500 block">
+                          ({entry.count} صوت)
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

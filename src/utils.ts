@@ -28,7 +28,11 @@ export function isGoogleDriveUrl(url: string): boolean {
 
 export function isDirectVideoUrl(url: string): boolean {
   if (!url) return false;
-  return /\.(mp4|webm|ogg|m3u8)(\?.*)?$/i.test(url.trim());
+  const trimmed = url.trim();
+  if (trimmed.startsWith("/api/media/") || trimmed.startsWith("idb-media://")) {
+    return true;
+  }
+  return /\.(mp4|webm|mkv|mov|m4v|ogg|m3u8)(\?.*)?$/i.test(trimmed);
 }
 
 export function getDriveDirectLink(url: string): string {
@@ -72,8 +76,12 @@ const EXPLICIT_IMAGE_KEY_MAP: Record<string, string> = {
   "image_d6cf86e0": "/assets/aistudio/image_d6cf86e0.png",
   "conan-closeup": "/assets/aistudio/image_3b0568f4.png",
   "image_3b0568f4": "/assets/aistudio/image_3b0568f4.png",
+  "conan-portrait": "/assets/aistudio/image_d765ba86.png",
+  "image_d765ba86": "/assets/aistudio/image_d765ba86.png",
   "kaito-kid": "/assets/aistudio/image_c847637f.png",
   "image_c847637f": "/assets/aistudio/image_c847637f.png",
+  "mothari-logo": "/assets/aistudio/image_71736792.png",
+  "image_71736792": "/assets/aistudio/image_71736792.png",
 };
 
 export function sanitizeImageRef(url?: string): string {
