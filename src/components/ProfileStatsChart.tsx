@@ -13,7 +13,8 @@ import {
 } from "recharts";
 import { Show } from "../types";
 import { Language } from "../lib/i18n";
-import { WatchLogMap, getLocalDateKey, parseDurationMinutes } from "../lib/useLibrary";
+import { EpisodeProgressMap, WatchLogMap, getLocalDateKey } from "../lib/useLibrary";
+import { getEpisodeWatchState } from "../lib/watchProgress";
 import { Clock, CheckCircle2, Heart, BarChart3, TrendingUp } from "lucide-react";
 
 interface ProfileStatsChartProps {
@@ -21,6 +22,7 @@ interface ProfileStatsChartProps {
   watched: string[];
   favorites: string[];
   watchLog: WatchLogMap;
+  progressMap?: EpisodeProgressMap;
   language: Language;
 }
 
@@ -41,6 +43,7 @@ export default function ProfileStatsChart({
   watched,
   favorites,
   watchLog,
+  progressMap = {},
   language,
 }: ProfileStatsChartProps) {
   const [chartTab, setChartTab] = useState<"time" | "progress">("time");
@@ -61,12 +64,13 @@ export default function ProfileStatsChart({
     const allItems = [...allEpisodes, ...allMovies];
 
     const watchedSet = new Set(watched);
-    const watchedList = allItems.filter((item) => watchedSet.has(item.id));
+    const states = allItems.map((item) => ({
+      item,
+      state: getEpisodeWatchState(item, watchedSet, progressMap),
+    }));
 
-    const computedMinutes = watchedList.reduce((sum, ep) => {
-      const isMovie = ep.type === "movie" || ep.showId === "conan-movies";
-      return sum + parseDurationMinutes(ep.duration, isMovie);
-    }, 0);
+    const watchedList = states.filter((s) => s.state.completed);
+    const computedMinutes = states.reduce((sum, s) => sum + s.state.watchedMinutes, 0);
 
     const logTotal = Object.values(watchLog).reduce((sum, val) => sum + (Number(val) || 0), 0);
     const effectiveTotalMinutes = Math.max(computedMinutes, logTotal);
@@ -101,9 +105,19 @@ export default function ProfileStatsChart({
     const specialsList = allEpisodes.filter((e) => e.type === "special");
 
     const makeCat = (name: string, list: typeof allItems, color: string) => {
-      const done = list.filter((e) => watchedSet.has(e.id)).length;
+      let done = 0;
+      let weighted = 0;
+      for (const e of list) {
+        const st = getEpisodeWatchState(e, watchedSet, progressMap);
+        if (st.completed) {
+          done += 1;
+          weighted += 1;
+        } else {
+          weighted += st.progressPct / 100;
+        }
+      }
       const total = list.length;
-      const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+      const pct = total > 0 ? Math.min(100, Math.round((weighted / total) * 100)) : 0;
       return { name, done, total, pct, color };
     };
 
@@ -116,7 +130,11 @@ export default function ProfileStatsChart({
 
     const total = allItems.length;
     const doneTotal = watchedList.length;
-    const pct = total > 0 ? Math.round((doneTotal / total) * 100) : 0;
+    const totalWeighted = states.reduce(
+      (sum, s) => sum + (s.state.completed ? 1 : s.state.progressPct / 100),
+      0
+    );
+    const pct = total > 0 ? Math.min(100, Math.round((totalWeighted / total) * 100)) : 0;
 
     return {
       totalItems: total,
@@ -126,7 +144,7 @@ export default function ProfileStatsChart({
       dailyChartData: days,
       categoryChartData: categories,
     };
-  }, [shows, watched, watchLog, language]);
+  }, [shows, watched, watchLog, progressMap, language]);
 
   return (
     <div className="space-y-4 mb-5">

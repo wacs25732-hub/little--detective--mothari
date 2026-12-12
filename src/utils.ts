@@ -26,13 +26,125 @@ export function isGoogleDriveUrl(url: string): boolean {
   return Boolean(extractDriveFileId(url));
 }
 
-export function isDirectVideoUrl(url: string): boolean {
-  if (!url) return false;
+export interface MegaUrlInfo {
+  kind: "file" | "folder";
+  id: string;
+  key: string;
+  subFileId?: string;
+  legacyBang?: boolean;
+}
+
+export function extractMegaUrlInfo(url: string): MegaUrlInfo | null {
+  if (!url) return null;
   const trimmed = url.trim();
-  if (trimmed.startsWith("/api/media/") || trimmed.startsWith("idb-media://")) {
-    return true;
+  if (!/^https?:\/\/(?:www\.)?(?:mega\.nz|mega\.co\.nz)\//i.test(trimmed)) {
+    return null;
   }
-  return /\.(mp4|webm|mkv|mov|m4v|ogg|m3u8)(\?.*)?$/i.test(trimmed);
+
+  // Folder + nested file: https://mega.nz/folder/<FID>#<FKEY>/file/<ID>
+  const folderFileMatch = trimmed.match(
+    /^https?:\/\/(?:www\.)?mega(?:\.co)?\.nz\/folder\/([a-zA-Z0-9_-]{4,32})#([a-zA-Z0-9_-]{8,96})\/file\/([a-zA-Z0-9_-]{4,32})/i
+  );
+  if (folderFileMatch) {
+    return {
+      kind: "folder",
+      id: folderFileMatch[1],
+      key: folderFileMatch[2],
+      subFileId: folderFileMatch[3],
+    };
+  }
+
+  // Folder: https://mega.nz/folder/<FID>#<FKEY>
+  const folderMatch = trimmed.match(
+    /^https?:\/\/(?:www\.)?mega(?:\.co)?\.nz\/folder\/([a-zA-Z0-9_-]{4,32})#([a-zA-Z0-9_-]{8,96})/i
+  );
+  if (folderMatch) {
+    return {
+      kind: "folder",
+      id: folderMatch[1],
+      key: folderMatch[2],
+    };
+  }
+
+  // Modern file or embed: https://mega.nz/file/<ID>#<KEY> or https://mega.nz/embed/<ID>#<KEY>
+  const modernFileMatch = trimmed.match(
+    /^https?:\/\/(?:www\.)?mega(?:\.co)?\.nz\/(?:file|embed)\/([a-zA-Z0-9_-]{4,32})#([a-zA-Z0-9_-]{8,96})/i
+  );
+  if (modernFileMatch) {
+    return {
+      kind: "file",
+      id: modernFileMatch[1],
+      key: modernFileMatch[2],
+    };
+  }
+
+  // Legacy bang file or embed: https://mega.nz/#!<ID>!<KEY> or https://mega.nz/embed#!<ID>!<KEY>
+  const legacyFileMatch = trimmed.match(
+    /^https?:\/\/(?:www\.)?mega(?:\.co)?\.nz\/(?:embed)?#!([a-zA-Z0-9_-]{4,32})!([a-zA-Z0-9_-]{8,96})/i
+  );
+  if (legacyFileMatch) {
+    return {
+      kind: "file",
+      id: legacyFileMatch[1],
+      key: legacyFileMatch[2],
+      legacyBang: true,
+    };
+  }
+
+  // Legacy folder: https://mega.nz/#F!<FID>!<FKEY>
+  const legacyFolderMatch = trimmed.match(
+    /^https?:\/\/(?:www\.)?mega(?:\.co)?\.nz\/#F!([a-zA-Z0-9_-]{4,32})!([a-zA-Z0-9_-]{8,96})/i
+  );
+  if (legacyFolderMatch) {
+    return {
+      kind: "folder",
+      id: legacyFolderMatch[1],
+      key: legacyFolderMatch[2],
+      legacyBang: true,
+    };
+  }
+
+  return null;
+}
+
+export function isMegaUrl(url: string): boolean {
+  return Boolean(extractMegaUrlInfo(url));
+}
+
+export function isSupportedPlayerUrl(url: string): boolean {
+  return isGoogleDriveUrl(url) || isMegaUrl(url);
+}
+
+export function getMegaEmbedLink(url: string): string {
+  if (!url) return "";
+  const info = extractMegaUrlInfo(url);
+  if (!info) return "";
+  if (info.kind === "folder") {
+    if (info.subFileId) {
+      return `https://mega.nz/embed/${info.subFileId}#${info.key}`;
+    }
+    return `https://mega.nz/embed/${info.id}#${info.key}`;
+  }
+  if (info.legacyBang) {
+    return `https://mega.nz/embed#!${info.id}!${info.key}`;
+  }
+  return `https://mega.nz/embed/${info.id}#${info.key}`;
+}
+
+export function getMegaViewLink(url: string): string {
+  if (!url) return url;
+  const info = extractMegaUrlInfo(url);
+  if (!info) return url;
+  if (info.kind === "folder") {
+    if (info.subFileId) {
+      return `https://mega.nz/folder/${info.id}#${info.key}/file/${info.subFileId}`;
+    }
+    return `https://mega.nz/folder/${info.id}#${info.key}`;
+  }
+  if (info.legacyBang) {
+    return `https://mega.nz/#!${info.id}!${info.key}`;
+  }
+  return `https://mega.nz/file/${info.id}#${info.key}`;
 }
 
 export function getDriveDirectLink(url: string): string {

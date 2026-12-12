@@ -1,10 +1,16 @@
 import { ConanCharacter } from "../types";
 import {
   AGASA_PORTRAIT_IMAGE,
+  AKAI_IMAGE,
+  AMURO_IMAGE,
   CONAN_CLOSEUP_IMAGE,
+  CONAN_IMAGE,
   CONAN_PORTRAIT_IMAGE,
-  HERO_FEATURE_IMAGE,
+  GIN_IMAGE,
+  HAIBARA_IMAGE,
   KAITO_KID_IMAGE,
+  KOGORO_IMAGE,
+  RAN_IMAGE,
 } from "./initialData";
 
 export const CONAN_CHARACTERS: ConanCharacter[] = [
@@ -37,8 +43,8 @@ export const CONAN_CHARACTERS: ConanCharacter[] = [
       "Power-Enhancing Kick Shoes",
       "Criminal Tracking Glasses",
     ],
-    portraitImage: CONAN_PORTRAIT_IMAGE,
-    portraitVariant: "studio",
+    portraitImage: CONAN_IMAGE,
+    portraitVariant: "cinematic",
     accentColor: "#dc2626",
     featured: true,
     notableEpisodes: [
@@ -159,6 +165,8 @@ export const CONAN_CHARACTERS: ConanCharacter[] = [
       "Temporary Antidote Research",
       "Dry Wit & Forensics",
     ],
+    portraitImage: HAIBARA_IMAGE,
+    portraitVariant: "cinematic",
     accentColor: "#9333ea",
     notableEpisodes: [
       {
@@ -214,6 +222,8 @@ export const CONAN_CHARACTERS: ConanCharacter[] = [
       "Unwavering Loyalty",
       "Sharp Emotional Intuition",
     ],
+    portraitImage: RAN_IMAGE,
+    portraitVariant: "cinematic",
     accentColor: "#e11d48",
     notableEpisodes: [
       {
@@ -270,6 +280,8 @@ export const CONAN_CHARACTERS: ConanCharacter[] = [
       "Judo Throw Specialist",
       "Former Division 1 Instincts",
     ],
+    portraitImage: KOGORO_IMAGE,
+    portraitVariant: "cinematic",
     accentColor: "#475569",
     notableEpisodes: [
       {
@@ -419,6 +431,8 @@ export const CONAN_CHARACTERS: ConanCharacter[] = [
       "Jeet Kune Do Combat",
       "Deep Cover Counter-Intelligence",
     ],
+    portraitImage: AKAI_IMAGE,
+    portraitVariant: "cinematic",
     accentColor: "#be123c",
     notableEpisodes: [
       {
@@ -474,6 +488,8 @@ export const CONAN_CHARACTERS: ConanCharacter[] = [
       "Boxing & Pursuit Driving",
       "Triple-Cover Infiltration",
     ],
+    portraitImage: AMURO_IMAGE,
+    portraitVariant: "cinematic",
     accentColor: "#d97706",
     notableEpisodes: [
       {
@@ -568,7 +584,7 @@ export const CONAN_CHARACTERS: ConanCharacter[] = [
       "Black Porsche 356A",
       "Relentless Counter-Deduction",
     ],
-    portraitImage: HERO_FEATURE_IMAGE,
+    portraitImage: GIN_IMAGE,
     portraitVariant: "cinematic",
     accentColor: "#991b1b",
     notableEpisodes: [

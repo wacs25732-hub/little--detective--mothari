@@ -5,5 +5,7 @@
   "authDomain": "ivory-apparatus-g07pf.firebaseapp.com",
   "storageBucket": "ivory-apparatus-g07pf.firebasestorage.app",
   "messagingSenderId": "143659316433",
-  "measurementId": ""
+  "measurementId": "",
+  "oAuthClientId": "143659316433-n1qh42dpbed4ld0g89alcolp0utpd74u.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

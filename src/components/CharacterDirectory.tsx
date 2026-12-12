@@ -35,9 +35,11 @@ interface CharacterDirectoryProps {
   moviesCollectionTitle: string;
   onPlayEpisode: (episode: Episode, collectionTitle: string) => void;
   onJumpToArchiveSearch: (query: string, isMovie: boolean) => void;
+  initialCharacterId?: string | null;
+  onClearInitialCharacter?: () => void;
 }
 
-function CharacterEmblem({
+export function CharacterEmblem({
   character,
   imageLibrary,
   language,
@@ -63,35 +65,37 @@ function CharacterEmblem({
   }, [character.id, resolvedPortrait]);
 
   if (resolvedPortrait && !imgFailed) {
-    if (character.portraitVariant === "studio") {
-      return (
-        <div
-          className={`relative w-full h-full flex items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_40%,#f8fafc_0%,#e2e8f0_68%,#cbd5e1_100%)] ${
-            size === "spotlight" ? "p-4 sm:p-6" : "p-3"
-          }`}
-        >
-          <img
-            src={resolvedPortrait}
-            alt={name}
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="w-full h-full object-contain drop-shadow-[0_12px_20px_rgba(15,23,42,0.22)] transition-transform duration-300 group-hover:scale-[1.04]"
-          />
-          <div className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-slate-900/20 to-transparent pointer-events-none" />
-        </div>
-      );
-    }
-
     return (
-      <div className="relative w-full h-full overflow-hidden bg-[#090D16]">
+      <div
+        className="relative w-full h-full overflow-hidden bg-[#04060d]"
+        style={{
+          backgroundImage: `radial-gradient(circle at 50% 38%, ${character.accentColor}38 0%, rgba(4,6,13,0.96) 72%)`,
+        }}
+      >
         <img
           src={resolvedPortrait}
           alt={name}
           referrerPolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
           onError={() => setImgFailed(true)}
-          className="w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.04]"
+          className={`w-full h-full object-cover object-[50%_18%] transition-transform duration-500 group-hover:scale-105 ${
+            size === "spotlight" ? "brightness-105" : ""
+          }`}
+          style={{
+            WebkitMaskImage:
+              "radial-gradient(ellipse 92% 92% at 50% 46%, rgba(0,0,0,1) 62%, rgba(0,0,0,0.85) 84%, transparent 100%)",
+            maskImage:
+              "radial-gradient(ellipse 92% 92% at 50% 46%, rgba(0,0,0,1) 62%, rgba(0,0,0,0.85) 84%, transparent 100%)",
+          }}
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#0D111A] via-[#0D111A]/20 to-transparent pointer-events-none" />
+        <div
+          className="absolute inset-0 pointer-events-none opacity-45"
+          style={{
+            background: `radial-gradient(circle at 50% 15%, ${character.accentColor}26 0%, transparent 65%)`,
+          }}
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#090D16] via-[#090D16]/20 to-transparent pointer-events-none" />
       </div>
     );
   }
@@ -146,10 +150,21 @@ export default function CharacterDirectory({
   moviesCollectionTitle,
   onPlayEpisode,
   onJumpToArchiveSearch,
+  initialCharacterId,
+  onClearInitialCharacter,
 }: CharacterDirectoryProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [affiliationFilter, setAffiliationFilter] = useState<"all" | CharacterAffiliation>("all");
   const [selectedCharacter, setSelectedCharacter] = useState<ConanCharacter | null>(null);
+
+  useEffect(() => {
+    if (!initialCharacterId) return;
+    const match = characters.find((c) => c.id === initialCharacterId);
+    if (match) {
+      setSelectedCharacter(match);
+    }
+    onClearInitialCharacter?.();
+  }, [initialCharacterId, characters, onClearInitialCharacter]);
 
   useEffect(() => {
     if (!selectedCharacter) return;
@@ -176,6 +191,52 @@ export default function CharacterDirectory({
     if (byNum) return { episode: byNum, collectionTitle: colTitle };
     return null;
   };
+
+  const factionCards = useMemo(() => {
+    const defs: Array<{
+      key: CharacterAffiliation;
+      label: string;
+      icon: typeof UserCheck;
+      glow: string;
+    }> = [
+      {
+        key: "detective",
+        label: t(language, "characterFilterDetective"),
+        icon: UserCheck,
+        glow: "rgba(220, 38, 38, 0.28)",
+      },
+      {
+        key: "police_fbi",
+        label: t(language, "characterFilterPolice"),
+        icon: Shield,
+        glow: "rgba(37, 99, 235, 0.28)",
+      },
+      {
+        key: "black_org",
+        label: t(language, "characterFilterBlackOrg"),
+        icon: Skull,
+        glow: "rgba(153, 27, 27, 0.34)",
+      },
+      {
+        key: "rivals_allies",
+        label: t(language, "characterFilterRivals"),
+        icon: Sparkles,
+        glow: "rgba(14, 165, 233, 0.28)",
+      },
+    ];
+
+    return defs.map((def) => {
+      const members = characters.filter((c) => c.affiliation === def.key);
+      const previewAvatars = members
+        .filter((c) => resolveImageKey(c.portraitImage, imageLibrary))
+        .slice(0, 3);
+      return {
+        ...def,
+        count: members.length,
+        previewAvatars,
+      };
+    });
+  }, [characters, imageLibrary, language]);
 
   const filteredCharacters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -251,7 +312,7 @@ export default function CharacterDirectory({
   };
 
   return (
-    <section className="space-y-8">
+    <section className="space-y-8 fade-up">
       {/* Directory Header */}
       <div
         className={`flex justify-between gap-4 pb-6 border-b border-white/10 ${
@@ -278,15 +339,15 @@ export default function CharacterDirectory({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t(language, "characterSearchPlaceholder")}
-              className="w-full bg-[#0D111A] border border-white/10 focus:border-red-500/70 rounded-lg ps-10 pe-9 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none transition-colors"
+              className="w-full glass-surface border border-white/15 focus:border-red-500/70 rounded-xl ps-10 pe-9 py-2.5 text-sm text-white placeholder:text-slate-400 outline-none transition-colors"
             />
-            <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
                 aria-label={t(language, "clearSearch")}
-                className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white cursor-pointer"
+                className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -296,16 +357,94 @@ export default function CharacterDirectory({
           <button
             type="button"
             onClick={onToggleLanguage}
-            className="inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-slate-200 bg-[#0D111A] hover:bg-white/5 border border-white/10 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="glass-btn inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-slate-100 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Globe className="w-3.5 h-3.5 text-slate-400" />
+            <Globe className="w-3.5 h-3.5 text-red-400" />
             <span>{t(language, "languageToggle")}</span>
           </button>
         </div>
       </div>
 
-      {/* Affiliation Segmented Filter Controls */}
-      <div className="flex items-center gap-1.5 p-1 bg-[#0D111A] border border-white/10 rounded-xl overflow-x-auto hide-scrollbar">
+      {/* Glassmorphic Interactive Faction Cards */}
+      <div
+        className={`grid gap-3.5 ${
+          phoneMode ? "grid-cols-2" : "grid-cols-2 lg:grid-cols-4"
+        }`}
+      >
+        {factionCards.map((faction, idx) => {
+          const Icon = faction.icon;
+          const isSelected = affiliationFilter === faction.key;
+          return (
+            <button
+              key={faction.key}
+              type="button"
+              data-sfx="tab"
+              style={{
+                animationDelay: `${idx * 45}ms`,
+                boxShadow: isSelected
+                  ? `0 0 28px -6px ${faction.glow}, inset 0 1px 0 rgba(255,255,255,0.2)`
+                  : undefined,
+              }}
+              onClick={() =>
+                setAffiliationFilter((prev) => (prev === faction.key ? "all" : faction.key))
+              }
+              className={`group card-in card-lift text-start p-4 rounded-2xl border relative overflow-hidden cursor-pointer ${
+                isSelected
+                  ? "glass-btn-active border-red-400/70"
+                  : "glass-surface border-white/12 hover:border-red-500/50"
+              }`}
+            >
+              <div
+                className="absolute -top-10 -end-10 w-28 h-28 rounded-full opacity-40 group-hover:opacity-75 transition-opacity pointer-events-none"
+                style={{
+                  background: `radial-gradient(circle, ${faction.glow} 0%, transparent 72%)`,
+                }}
+              />
+              <div className="relative z-10 flex items-center justify-between gap-2">
+                <span
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center border transition-colors ${
+                    isSelected
+                      ? "bg-white/15 border-white/25 text-white"
+                      : "bg-white/5 border-white/10 text-red-400 group-hover:text-white group-hover:bg-red-500/20"
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                </span>
+
+                {faction.previewAvatars.length > 0 && (
+                  <div className="flex items-center -space-x-2 rtl:space-x-reverse">
+                    {faction.previewAvatars.map((member) => {
+                      const src = resolveImageKey(member.portraitImage, imageLibrary);
+                      if (!src) return null;
+                      return (
+                        <img
+                          key={member.id}
+                          src={src}
+                          alt={language === "ar" ? member.nameAr : member.nameEn}
+                          referrerPolicy="no-referrer"
+                          className="w-7 h-7 rounded-full object-cover object-top bg-[#050811] border border-white/25 ring-2 ring-[#07090E] transition-transform duration-300 group-hover:scale-105"
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="relative z-10 mt-3.5">
+                <h2 className="text-xs sm:text-sm font-bold text-white line-clamp-1">
+                  {faction.label}
+                </h2>
+                <p className="text-[11px] font-mono text-slate-300/90 mt-0.5 tabular-nums">
+                  {faction.count} {t(language, "characterCountLabel")}
+                </p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Affiliation Segmented Glass Filter Controls */}
+      <div className="glass-surface flex items-center gap-1.5 p-1.5 border border-white/12 rounded-2xl overflow-x-auto hide-scrollbar">
         {filterButtons.map((btn) => {
           const Icon = btn.icon;
           const active = affiliationFilter === btn.key;
@@ -315,10 +454,10 @@ export default function CharacterDirectory({
               type="button"
               data-sfx="tab"
               onClick={() => setAffiliationFilter(btn.key)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
                 active
-                  ? "bg-red-600 text-white"
-                  : "text-slate-300 hover:text-white hover:bg-white/5"
+                  ? "glass-btn-active text-white"
+                  : "glass-btn text-slate-200 hover:text-white"
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -332,7 +471,7 @@ export default function CharacterDirectory({
       {featuredConan && (
         <article
           onClick={() => setSelectedCharacter(featuredConan)}
-          className="group bg-[#0D111A]/90 border border-white/15 hover:border-red-500/60 rounded-2xl overflow-hidden cursor-pointer transition-all"
+          className="group glass-surface card-in card-lift border border-white/15 hover:border-red-500/60 rounded-2xl overflow-hidden cursor-pointer"
         >
           <div
             className={`grid items-stretch ${
@@ -354,7 +493,7 @@ export default function CharacterDirectory({
 
             <div className={`${phoneMode ? "p-5" : "lg:col-span-8 p-6 sm:p-8"} flex flex-col justify-between`}>
               <div>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 font-mono tabular-nums">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 font-mono tabular-nums">
                   <span className="text-red-400 font-semibold">
                     {language === "ar" ? featuredConan.affiliationLabelAr : featuredConan.affiliationLabelEn}
                   </span>
@@ -376,7 +515,7 @@ export default function CharacterDirectory({
                   {language === "ar" ? featuredConan.roleAr : featuredConan.roleEn}
                 </p>
 
-                <p className="text-sm text-slate-300 leading-relaxed mt-4 max-w-3xl">
+                <p className="text-sm text-slate-200 leading-relaxed mt-4 max-w-3xl">
                   {language === "ar" ? featuredConan.bioAr : featuredConan.bioEn}
                 </p>
 
@@ -404,11 +543,15 @@ export default function CharacterDirectory({
                           e.stopPropagation();
                           handleOpenNotable(ne);
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#07090E] hover:bg-red-600 border border-white/10 hover:border-red-500 text-xs text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        className="glass-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-slate-100 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Play className="w-3 h-3 text-red-400 fill-current shrink-0" />
                         <span className="font-mono font-semibold">{label}</span>
-                        {playable && <span className="hidden sm:inline truncate max-w-[140px]">· {language === "ar" ? ne.titleAr : ne.titleEn}</span>}
+                        {playable && (
+                          <span className="hidden sm:inline truncate max-w-[140px]">
+                            · {language === "ar" ? ne.titleAr : ne.titleEn}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -421,7 +564,7 @@ export default function CharacterDirectory({
                     e.stopPropagation();
                     setSelectedCharacter(featuredConan);
                   }}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="glass-btn-active inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <span>{t(language, "characterOpenDossier")}</span>
                   <ArrowUpRight className="w-3.5 h-3.5" />
@@ -434,7 +577,7 @@ export default function CharacterDirectory({
 
       {/* Character Directory Grid */}
       {filteredCharacters.length === 0 ? (
-        <div className="border border-white/10 bg-[#0D111A]/85 rounded-2xl p-12 text-center space-y-4">
+        <div className="glass-surface border border-white/12 rounded-2xl p-12 text-center space-y-4">
           <BookOpen className="w-9 h-9 text-slate-600 mx-auto" />
           <p className="text-sm text-slate-400">{t(language, "characterNoResults")}</p>
           <button
@@ -443,7 +586,7 @@ export default function CharacterDirectory({
               setSearchQuery("");
               setAffiliationFilter("all");
             }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/5 hover:bg-red-600 border border-white/15 hover:border-red-500 text-xs font-semibold text-white transition-colors cursor-pointer"
+            className="glass-btn inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
           >
             {t(language, "characterClearFilters")}
           </button>
@@ -468,7 +611,7 @@ export default function CharacterDirectory({
                 key={character.id}
                 style={{ animationDelay: `${(idx % 9) * 35}ms` }}
                 onClick={() => setSelectedCharacter(character)}
-                className="group card-in card-lift bg-[#0D111A]/85 backdrop-blur-sm border border-white/10 hover:border-red-500/60 rounded-xl overflow-hidden flex flex-col justify-between cursor-pointer"
+                className="group card-in card-lift glass-surface border border-white/12 hover:border-red-500/60 rounded-2xl overflow-hidden flex flex-col justify-between cursor-pointer"
               >
                 <div>
                   <div className="aspect-[4/3] w-full overflow-hidden relative border-b border-white/5">
@@ -505,7 +648,7 @@ export default function CharacterDirectory({
                   </span>
                   <span className="inline-flex items-center gap-1 font-semibold text-red-400 group-hover:text-red-300 whitespace-nowrap shrink-0">
                     <span>{t(language, "characterOpenDossier")}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
+                    <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                   </span>
                 </div>
               </article>
@@ -517,15 +660,26 @@ export default function CharacterDirectory({
       {/* Character Full Bio & Notable Episodes Modal */}
       {selectedCharacter && (
         <div
-          className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md"
+          className={`fixed inset-0 z-[105] flex bg-black/80 backdrop-blur-md modal-fade ${
+            phoneMode ? "items-end justify-center p-0" : "items-center justify-center p-4"
+          }`}
           onClick={() => setSelectedCharacter(null)}
         >
           <div
-            className="w-full max-w-3xl max-h-[88vh] bg-[#0B0F18] border border-white/15 rounded-2xl shadow-2xl overflow-y-auto"
+            className={`w-full glass-surface border border-white/15 shadow-2xl overflow-y-auto ${
+              phoneMode
+                ? "max-w-[430px] max-h-[90vh] rounded-t-3xl rounded-b-none mobile-sheet-up"
+                : "max-w-3xl max-h-[88vh] rounded-2xl modal-pop"
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
+            {phoneMode && (
+              <div className="pt-2.5 pb-1 bg-[#0D121D]/90 flex justify-center">
+                <span className="w-10 h-1 rounded-full bg-white/25" aria-hidden="true" />
+              </div>
+            )}
             {/* Header Bar */}
-            <div className="sticky top-0 z-20 px-5 sm:px-6 py-4 bg-[#0D121D]/95 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-4">
+            <div className="sticky top-0 z-20 px-5 sm:px-6 py-4 bg-[#0D121D]/90 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-400 tabular-nums">
                   <span className="text-red-400 font-semibold">
@@ -547,7 +701,7 @@ export default function CharacterDirectory({
                 type="button"
                 onClick={() => setSelectedCharacter(null)}
                 aria-label={t(language, "close")}
-                className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                className="glass-btn p-2 rounded-xl text-slate-300 hover:text-white cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -556,7 +710,7 @@ export default function CharacterDirectory({
             <div className="p-5 sm:p-7 space-y-6">
               {/* Top Portrait + Bio Split */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-                <div className="md:col-span-5 aspect-[4/3] md:aspect-square rounded-xl overflow-hidden border border-white/10 bg-[#07090E]">
+                <div className="md:col-span-5 aspect-[4/3] md:aspect-square rounded-2xl overflow-hidden border border-white/15 bg-[#04060d] shadow-xl">
                   <CharacterEmblem
                     character={selectedCharacter}
                     imageLibrary={imageLibrary}
@@ -578,7 +732,7 @@ export default function CharacterDirectory({
                     </p>
                   </div>
 
-                  <p className="text-sm text-slate-300 leading-relaxed">
+                  <p className="text-sm text-slate-200 leading-relaxed">
                     {language === "ar" ? selectedCharacter.bioAr : selectedCharacter.bioEn}
                   </p>
 
@@ -620,7 +774,7 @@ export default function CharacterDirectory({
                     return (
                       <div
                         key={`${selectedCharacter.id}-${notable.isMovie ? "m" : "e"}-${notable.episodeNumber}`}
-                        className="p-3.5 sm:p-4 rounded-xl bg-[#07090E] border border-white/10 hover:border-red-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
+                        className="glass-surface p-3.5 sm:p-4 rounded-xl border border-white/10 hover:border-red-500/45 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
                       >
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
@@ -635,10 +789,10 @@ export default function CharacterDirectory({
                           type="button"
                           data-sfx={playable ? "deduction" : "tab"}
                           onClick={() => handleOpenNotable(notable)}
-                          className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                             playable
-                              ? "bg-red-600 hover:bg-red-500 text-white"
-                              : "bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 hover:text-white"
+                              ? "glass-btn-active text-white"
+                              : "glass-btn text-slate-200 hover:text-white"
                           }`}
                         >
                           {playable ? (

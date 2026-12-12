@@ -2,7 +2,6 @@ import express, { Request, Response, NextFunction } from "express";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
-import { Readable } from "stream";
 import Database from "better-sqlite3";
 import nodemailer from "nodemailer";
 import Papa from "papaparse";
@@ -10,6 +9,7 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { INITIAL_TRIVIA_QUESTIONS } from "./src/lib/initialTrivia";
 import { CONAN_CHARACTERS } from "./src/lib/charactersData";
+import { INITIAL_SHOWS } from "./src/lib/initialData";
 import type {
   CharacterAffiliation,
   CharacterNotableEpisode,
@@ -59,14 +59,23 @@ function rateLimit(maxAttempts: number, windowMs: number) {
 const authLimiter = rateLimit(8, 15 * 60 * 1000);
 
 // Initialize SQLite Database
-// Set DATABASE_PATH to a persistent volume in production, otherwise data is lost on restart (/tmp is ephemeral).
-const dbPath =
-  process.env.DATABASE_PATH ||
-  (process.env.NODE_ENV === "production"
-    ? path.join("/tmp", "database.sqlite")
-    : path.join(process.cwd(), "database.sqlite"));
+// Use DATABASE_PATH when configured; otherwise prefer writable workspace disk before falling back to /tmp.
+function resolveDatabasePath(): string {
+  const configured = (process.env.DATABASE_PATH || "").trim();
+  if (configured) {
+    return path.resolve(configured);
+  }
+  const cwdDbPath = path.join(process.cwd(), "database.sqlite");
+  try {
+    fs.accessSync(process.cwd(), fs.constants.W_OK);
+    return cwdDbPath;
+  } catch {
+    return path.join("/tmp", "database.sqlite");
+  }
+}
 
-if (process.env.NODE_ENV === "production" && !fs.existsSync(dbPath)) {
+const dbPath = resolveDatabasePath();
+if (dbPath === path.join("/tmp", "database.sqlite") && !fs.existsSync(dbPath)) {
   const sourceDbPath = path.join(process.cwd(), "database.sqlite");
   if (fs.existsSync(sourceDbPath)) {
     fs.copyFileSync(sourceDbPath, dbPath);
@@ -87,29 +96,6 @@ db.pragma("synchronous = NORMAL");
 db.pragma("cache_size = -16000");
 db.pragma("temp_store = MEMORY");
 db.pragma("foreign_keys = ON");
-
-const uploadsDir = path.resolve(path.dirname(dbPath), "uploads");
-const tempChunksDir = path.resolve(uploadsDir, "_chunks");
-fs.mkdirSync(uploadsDir, { recursive: true });
-fs.mkdirSync(tempChunksDir, { recursive: true });
-
-const ALLOWED_VIDEO_EXTENSIONS = new Map<string, string>([
-  [".mp4", "video/mp4"],
-  [".m4v", "video/mp4"],
-  [".webm", "video/webm"],
-  [".mkv", "video/x-matroska"],
-  [".mov", "video/quicktime"],
-  [".ogg", "video/ogg"],
-]);
-
-const VIDEO_MIME_TO_EXT: Record<string, string> = {
-  "video/mp4": ".mp4",
-  "video/x-m4v": ".m4v",
-  "video/webm": ".webm",
-  "video/x-matroska": ".mkv",
-  "video/quicktime": ".mov",
-  "video/ogg": ".ogg",
-};
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS shows (
@@ -232,6 +218,33 @@ db.exec(`
     layoutMode TEXT DEFAULT 'desktop',
     accountType TEXT DEFAULT 'guest'
   );
+
+  CREATE TABLE IF NOT EXISTS platform_config (
+    id TEXT PRIMARY KEY,
+    heroTitleAr TEXT NOT NULL DEFAULT '',
+    heroTitleEn TEXT NOT NULL DEFAULT '',
+    heroDescAr TEXT NOT NULL DEFAULT '',
+    heroDescEn TEXT NOT NULL DEFAULT '',
+    heroImage TEXT DEFAULT '',
+    updatedAt INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS email_alert_subscriptions (
+    email TEXT PRIMARY KEY,
+    uid TEXT DEFAULT '',
+    displayName TEXT DEFAULT '',
+    emailAlertsEnabled INTEGER NOT NULL DEFAULT 1,
+    browserNotifications INTEGER NOT NULL DEFAULT 0,
+    notifyEpisodes INTEGER NOT NULL DEFAULT 1,
+    notifyMovies INTEGER NOT NULL DEFAULT 1,
+    notifySpecials INTEGER NOT NULL DEFAULT 1,
+    notifyCanonOnly INTEGER NOT NULL DEFAULT 0,
+    alertFrequency TEXT NOT NULL DEFAULT 'instant',
+    language TEXT NOT NULL DEFAULT 'ar',
+    lastNotifiedAt INTEGER,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL
+  );
 `);
 
 const alterStatements = [
@@ -310,65 +323,188 @@ function seedInitialCharactersIfNeeded() {
   const seededFlag = db
     .prepare("SELECT id FROM security_settings WHERE id = 'characters_seeded'")
     .get();
-  if (seededFlag) return;
 
-  const countRow = db
-    .prepare("SELECT COUNT(*) as total FROM characters")
-    .get() as { total: number };
-  if (countRow.total === 0) {
-    const insertStmt = db.prepare(
-      `INSERT INTO characters (
-        id, nameAr, nameEn, aliasAr, aliasEn, roleAr, roleEn,
-        affiliation, affiliationLabelAr, affiliationLabelEn,
-        firstAppearanceAr, firstAppearanceEn, bioAr, bioEn,
-        traitsAr, traitsEn, portraitImage, portraitVariant, accentColor,
-        featured, notableEpisodes, sortOrder, createdAt, updatedAt
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  if (!seededFlag) {
+    const countRow = db
+      .prepare("SELECT COUNT(*) as total FROM characters")
+      .get() as { total: number };
+    if (countRow.total === 0) {
+      const insertStmt = db.prepare(
+        `INSERT INTO characters (
+          id, nameAr, nameEn, aliasAr, aliasEn, roleAr, roleEn,
+          affiliation, affiliationLabelAr, affiliationLabelEn,
+          firstAppearanceAr, firstAppearanceEn, bioAr, bioEn,
+          traitsAr, traitsEn, portraitImage, portraitVariant, accentColor,
+          featured, notableEpisodes, sortOrder, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      const now = Date.now();
+      db.transaction(() => {
+        CONAN_CHARACTERS.forEach((c, idx) => {
+          insertStmt.run(
+            c.id,
+            c.nameAr,
+            c.nameEn,
+            c.aliasAr || "",
+            c.aliasEn || "",
+            c.roleAr || "",
+            c.roleEn || "",
+            c.affiliation,
+            c.affiliationLabelAr || "",
+            c.affiliationLabelEn || "",
+            c.firstAppearanceAr || "",
+            c.firstAppearanceEn || "",
+            c.bioAr,
+            c.bioEn,
+            JSON.stringify(c.traitsAr || []),
+            JSON.stringify(c.traitsEn || []),
+            c.portraitImage || "",
+            c.portraitVariant || "cinematic",
+            c.accentColor || "#dc2626",
+            c.featured ? 1 : 0,
+            JSON.stringify(c.notableEpisodes || []),
+            idx,
+            now + idx,
+            now + idx
+          );
+        });
+        db.prepare(
+          "INSERT OR REPLACE INTO security_settings (id, lastRotatedAt) VALUES ('characters_seeded', ?)"
+        ).run(now);
+      })();
+    } else {
+      db.prepare(
+        "INSERT OR REPLACE INTO security_settings (id, lastRotatedAt) VALUES ('characters_seeded', ?)"
+      ).run(Date.now());
+    }
+  }
+
+  const portraitsSyncedFlag = db
+    .prepare("SELECT id FROM security_settings WHERE id = 'characters_portraits_v2'")
+    .get();
+  if (!portraitsSyncedFlag) {
+    const updatePortrait = db.prepare(
+      "UPDATE characters SET portraitImage = ?, portraitVariant = ?, updatedAt = ? WHERE id = ?"
     );
     const now = Date.now();
     db.transaction(() => {
-      CONAN_CHARACTERS.forEach((c, idx) => {
-        insertStmt.run(
-          c.id,
-          c.nameAr,
-          c.nameEn,
-          c.aliasAr || "",
-          c.aliasEn || "",
-          c.roleAr || "",
-          c.roleEn || "",
-          c.affiliation,
-          c.affiliationLabelAr || "",
-          c.affiliationLabelEn || "",
-          c.firstAppearanceAr || "",
-          c.firstAppearanceEn || "",
-          c.bioAr,
-          c.bioEn,
-          JSON.stringify(c.traitsAr || []),
-          JSON.stringify(c.traitsEn || []),
-          c.portraitImage || "",
-          c.portraitVariant || "cinematic",
-          c.accentColor || "#dc2626",
-          c.featured ? 1 : 0,
-          JSON.stringify(c.notableEpisodes || []),
-          idx,
-          now + idx,
-          now + idx
-        );
-      });
+      for (const c of CONAN_CHARACTERS) {
+        if (c.portraitImage) {
+          updatePortrait.run(c.portraitImage, c.portraitVariant || "cinematic", now, c.id);
+        }
+      }
       db.prepare(
-        "INSERT OR REPLACE INTO security_settings (id, lastRotatedAt) VALUES ('characters_seeded', ?)"
+        "INSERT OR REPLACE INTO security_settings (id, lastRotatedAt) VALUES ('characters_portraits_v2', ?)"
       ).run(now);
     })();
-  } else {
-    db.prepare(
-      "UPDATE characters SET portraitImage = ?, portraitVariant = ? WHERE id = 'hiroshi-agasa' AND (portraitImage IS NULL OR portraitImage = '')"
-    ).run("/assets/aistudio/image_869f36a1.png", "studio");
-    db.prepare(
-      "INSERT OR REPLACE INTO security_settings (id, lastRotatedAt) VALUES ('characters_seeded', ?)"
-    ).run(Date.now());
   }
 }
 seedInitialCharactersIfNeeded();
+
+function seedInitialShowsIfNeeded() {
+  const countRow = db.prepare("SELECT COUNT(*) as total FROM shows").get() as { total: number };
+  const epCountRow = db.prepare("SELECT COUNT(*) as total FROM episodes").get() as { total: number };
+
+  if (countRow.total === 0 || epCountRow.total === 0) {
+    const insertShow = db.prepare(
+      "INSERT OR REPLACE INTO shows (id, title, description, coverImage, releaseYear, status, genres, imdbRating) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    );
+    const insertEpisode = db.prepare(
+      "INSERT OR REPLACE INTO episodes (id, showId, title, videoUrl, seasonNumber, episodeNumber, watchLinks, downloadLinks, staff, description, type, coverImage, duration, releaseDate, status, adminNotes, orderIndex, arc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    );
+
+    db.transaction(() => {
+      for (const s of INITIAL_SHOWS) {
+        insertShow.run(
+          s.id,
+          s.title,
+          s.description,
+          s.coverImage || "",
+          s.releaseYear || "",
+          s.status || "ongoing",
+          (s.genres || []).join(","),
+          s.imdbRating || "8.5"
+        );
+        for (const ep of s.episodes || []) {
+          insertEpisode.run(
+            ep.id,
+            s.id,
+            ep.title,
+            ep.link || "",
+            ep.seasonNumber,
+            ep.episodeNumber,
+            JSON.stringify(ep.watchLinks || []),
+            JSON.stringify(ep.downloadLinks || []),
+            ep.staff || "",
+            ep.description || "",
+            ep.type || "",
+            ep.coverImage || "",
+            ep.duration || "",
+            ep.releaseDate || "",
+            ep.status || "published",
+            ep.adminNotes || "",
+            ep.orderIndex || 0,
+            ep.arc || ""
+          );
+        }
+      }
+    })();
+  } else {
+    try {
+      const isLegacyMediaUrl = (url?: string) => {
+        if (!url) return false;
+        const lower = url.trim().toLowerCase();
+        return (
+          lower.includes("commondatastorage.googleapis.com") ||
+          lower.includes("oceans.mp4") ||
+          lower.startsWith("/assets/videos/") ||
+          lower.startsWith("/api/media/") ||
+          lower.startsWith("idb-media://")
+        );
+      };
+
+      const dirtyEpisodes = db
+        .prepare(
+          `SELECT id, videoUrl, watchLinks FROM episodes
+           WHERE videoUrl LIKE '%commondatastorage.googleapis.com%'
+              OR videoUrl LIKE '%oceans.mp4%'
+              OR videoUrl LIKE '/assets/videos/%'
+              OR videoUrl LIKE '/api/media/%'
+              OR videoUrl LIKE 'idb-media://%'
+              OR watchLinks LIKE '%commondatastorage.googleapis.com%'
+              OR watchLinks LIKE '%oceans.mp4%'
+              OR watchLinks LIKE '%/assets/videos/%'
+              OR watchLinks LIKE '%/api/media/%'
+              OR watchLinks LIKE '%idb-media://%'`
+        )
+        .all() as any[];
+
+      if (dirtyEpisodes.length > 0) {
+        const updateStmt = db.prepare("UPDATE episodes SET videoUrl = ?, watchLinks = ? WHERE id = ?");
+        db.transaction(() => {
+          for (const ep of dirtyEpisodes) {
+            let watchLinks: any[] = [];
+            try {
+              watchLinks = JSON.parse(ep.watchLinks || "[]");
+            } catch {
+              watchLinks = [];
+            }
+            const cleanWatchLinks = Array.isArray(watchLinks)
+              ? watchLinks.filter((w: any) => w && typeof w.url === "string" && !isLegacyMediaUrl(w.url))
+              : [];
+            const cleanPrimaryUrl = isLegacyMediaUrl(ep.videoUrl)
+              ? cleanWatchLinks[0]?.url || ""
+              : ep.videoUrl || "";
+            updateStmt.run(cleanPrimaryUrl, JSON.stringify(cleanWatchLinks), ep.id);
+          }
+        })();
+      }
+    } catch (e) {
+      console.warn("Could not migrate legacy URLs in SQLite:", e);
+    }
+  }
+}
+seedInitialShowsIfNeeded();
 
 // ============================================================================
 // Security, Session Signing & Periodic Code Rotation Helpers
@@ -1897,7 +2033,7 @@ function buildAgasaSiteContext(): string {
       `- عدد الحلقات المسجلة: ${Number(epCountRow?.cnt) || 0}، عدد الأفلام المسجلة: ${Number(movieCountRow?.cnt) || 0}.`,
       worksSummary ? `- نماذج من الأعمال المتوفرة: ${worksSummary}` : "",
       charsSummary ? `- شخصيات في دليل الشخصيات بالموقع: ${charsSummary}` : "",
-      `- مزايا المنصة المتوفرة للمتابعين: المشاهدة عبر مشغل Google Drive أو مشغل moktada المباشر، وضع الهاتف/الحاسوب، حفظ المشاهد المفضلة بالطابع الزمني، اختبار المحقق (أسئلة استنتاج)، دليل الشخصيات، وتقييم الحلقات.`,
+      `- مزايا المنصة المتوفرة للمتابعين: المشاهدة عبر مشغل Google Drive أو مشغل MEGA، وضع الهاتف/الحاسوب، حفظ المشاهد المفضلة بالطابع الزمني، اختبار المحقق (أسئلة استنتاج)، دليل الشخصيات، وتقييم الحلقات.`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -2119,6 +2255,742 @@ app.get("/api/config", (_req, res) => {
   res.json({
     spreadsheetId: process.env.VITE_SPREADSHEET_ID || "",
     lastSyncError,
+  });
+});
+
+app.get("/api/platform-config", (_req, res) => {
+  try {
+    const row = db
+      .prepare(
+        "SELECT heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage, updatedAt FROM platform_config WHERE id = 'default'"
+      )
+      .get() as
+      | {
+          heroTitleAr: string;
+          heroTitleEn: string;
+          heroDescAr: string;
+          heroDescEn: string;
+          heroImage: string;
+          updatedAt: number;
+        }
+      | undefined;
+
+    if (!row) {
+      return res.json({ config: null });
+    }
+    res.json({
+      config: {
+        heroTitleAr: row.heroTitleAr,
+        heroTitleEn: row.heroTitleEn,
+        heroDescAr: row.heroDescAr,
+        heroDescEn: row.heroDescEn,
+        heroImage: sanitizeUrlInput(row.heroImage),
+      },
+      updatedAt: row.updatedAt,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Failed to load platform config" });
+  }
+});
+
+app.put("/api/platform-config", requireRole(["admin", "moderator"]), (req, res) => {
+  const existing = db
+    .prepare(
+      "SELECT heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage FROM platform_config WHERE id = 'default'"
+    )
+    .get() as
+    | {
+        heroTitleAr: string;
+        heroTitleEn: string;
+        heroDescAr: string;
+        heroDescEn: string;
+        heroImage: string;
+      }
+    | undefined;
+
+  const heroTitleAr =
+    typeof req.body?.heroTitleAr === "string"
+      ? req.body.heroTitleAr.trim().slice(0, 300)
+      : existing?.heroTitleAr || "";
+  const heroTitleEn =
+    typeof req.body?.heroTitleEn === "string"
+      ? req.body.heroTitleEn.trim().slice(0, 300)
+      : existing?.heroTitleEn || "";
+  const heroDescAr =
+    typeof req.body?.heroDescAr === "string"
+      ? req.body.heroDescAr.trim().slice(0, 1200)
+      : existing?.heroDescAr || "";
+  const heroDescEn =
+    typeof req.body?.heroDescEn === "string"
+      ? req.body.heroDescEn.trim().slice(0, 1200)
+      : existing?.heroDescEn || "";
+  const heroImage =
+    typeof req.body?.heroImage === "string"
+      ? sanitizeUrlInput(req.body.heroImage)
+      : existing?.heroImage || "";
+
+  const updatedAt = Date.now();
+  db.prepare(
+    `INSERT OR REPLACE INTO platform_config (id, heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage, updatedAt)
+     VALUES ('default', ?, ?, ?, ?, ?, ?)`
+  ).run(heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage, updatedAt);
+
+  res.json({
+    success: true,
+    config: { heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage },
+    updatedAt,
+  });
+});
+
+// ============================================================================
+// Notification & Email Alert Subscriptions API
+// ============================================================================
+const alertsLimiter = rateLimit(20, 15 * 60 * 1000);
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+interface EmailAlertSubscriptionRow {
+  email: string;
+  uid: string;
+  displayName: string;
+  emailAlertsEnabled: number;
+  browserNotifications: number;
+  notifyEpisodes: number;
+  notifyMovies: number;
+  notifySpecials: number;
+  notifyCanonOnly: number;
+  alertFrequency: "instant" | "daily" | "weekly";
+  language: "ar" | "en";
+  lastNotifiedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function escapeHtml(raw: string): string {
+  return String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function buildMailer() {
+  const port = Number(process.env.SMTP_PORT || 587);
+  return nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port,
+    secure: port === 465,
+    auth: {
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS,
+    },
+  });
+}
+
+function formatSubscriptionResponse(row: EmailAlertSubscriptionRow) {
+  return {
+    email: row.email,
+    emailAlertsEnabled: Boolean(row.emailAlertsEnabled),
+    browserNotifications: Boolean(row.browserNotifications),
+    notifyEpisodes: Boolean(row.notifyEpisodes),
+    notifyMovies: Boolean(row.notifyMovies),
+    notifySpecials: Boolean(row.notifySpecials),
+    notifyCanonOnly: Boolean(row.notifyCanonOnly),
+    alertFrequency: row.alertFrequency === "daily" || row.alertFrequency === "weekly" ? row.alertFrequency : "instant",
+    language: row.language === "en" ? "en" : "ar",
+    lastNotifiedAt: row.lastNotifiedAt || null,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function doesEpisodeMatchSubscription(
+  ep: { showId?: string; type?: string },
+  sub: EmailAlertSubscriptionRow
+): boolean {
+  const isMovie = ep.showId === "conan-movies" || ep.type === "movie";
+  const isSpecial = ep.type === "special";
+  if (isMovie) return Boolean(sub.notifyMovies);
+  if (isSpecial) return Boolean(sub.notifySpecials);
+  if (!sub.notifyEpisodes) return false;
+  if (sub.notifyCanonOnly && ep.type && ep.type !== "manga") return false;
+  return true;
+}
+
+function buildReleaseAlertEmailPayload(
+  matched: Array<{
+    id: string;
+    showId?: string;
+    title: string;
+    episodeNumber: number;
+    type?: string;
+    description?: string;
+  }>,
+  appBaseUrl: string,
+  isAr: boolean
+) {
+  const first = matched[0];
+  const isMovie = first.showId === "conan-movies" || first.type === "movie";
+  const watchUrl = appBaseUrl ? `${appBaseUrl}/?ep=${encodeURIComponent(first.id)}` : "#";
+
+  const subject = isAr
+    ? matched.length === 1
+      ? `[المحقق كونان] عمل جديد متاح الآن: ${isMovie ? "فيلم" : "حلقة"} ${first.episodeNumber} — ${first.title}`
+      : `[المحقق كونان] ${matched.length} إصدارات جديدة متاحة الآن`
+    : matched.length === 1
+    ? `[Detective Conan] New Release: ${isMovie ? "Movie" : "Episode"} ${first.episodeNumber} — ${first.title}`
+    : `[Detective Conan] ${matched.length} New Releases Available`;
+
+  const itemsListHtml = matched
+    .slice(0, 6)
+    .map((item) => {
+      const itemMovie = item.showId === "conan-movies" || item.type === "movie";
+      const label = isAr
+        ? `${itemMovie ? "فيلم" : "حلقة"} ${item.episodeNumber}`
+        : `${itemMovie ? "Movie" : "Episode"} ${item.episodeNumber}`;
+      const link = appBaseUrl ? `${appBaseUrl}/?ep=${encodeURIComponent(item.id)}` : "#";
+      return `
+        <div style="background:#0D111A; border:1px solid rgba(255,255,255,0.12); border-radius:10px; padding:14px; margin-bottom:10px;">
+          <div style="font-size:12px; color:#F87171; font-family:monospace; margin-bottom:4px;">${escapeHtml(label)}</div>
+          <div style="font-size:15px; color:#FFFFFF; font-weight:bold;">${escapeHtml(item.title)}</div>
+          ${
+            item.description
+              ? `<p style="font-size:12px; color:#94A3B8; margin:6px 0 0; line-height:1.5;">${escapeHtml(item.description.slice(0, 180))}</p>`
+              : ""
+          }
+          ${
+            appBaseUrl
+              ? `<a href="${escapeHtml(link)}" style="display:inline-block; margin-top:10px; background:#DC2626; color:#FFFFFF; text-decoration:none; padding:7px 14px; border-radius:8px; font-size:12px; font-weight:bold;">${
+                  isAr ? "مشاهدة الآن" : "Watch Now"
+                }</a>`
+              : ""
+          }
+        </div>
+      `;
+    })
+    .join("");
+
+  const html = `
+    <div dir="${isAr ? "rtl" : "ltr"}" style="font-family: Arial, sans-serif; background:#07090E; color:#E2E8F0; padding:24px; border-radius:14px; max-width:560px; margin:auto;">
+      <h2 style="color:#FFFFFF; margin:0 0 8px;">${
+        isAr ? "المتحري الصغير · تنبيه إصدار جديد" : "Detective Conan Archive · New Release Alert"
+      }</h2>
+      <p style="color:#94A3B8; font-size:13px; margin:0 0 18px;">
+        ${
+          isAr
+            ? "أهلاً بك! نُعلمك بنشر حلقة أو فيلم جديد وفقاً لتفضيلات الإشعارات الخاصة بك:"
+            : "Hello! A new release matching your alert preferences is now available:"
+        }
+      </p>
+      ${itemsListHtml}
+      ${
+        appBaseUrl
+          ? `<p style="font-size:11px; color:#64748B; margin-top:16px;">${
+              isAr ? "رابط المنصة:" : "Platform link:"
+            } <a href="${escapeHtml(watchUrl)}" style="color:#F87171;">${escapeHtml(appBaseUrl)}</a></p>`
+          : ""
+      }
+    </div>
+  `;
+
+  const text = matched.map((item) => `#${item.episodeNumber} - ${item.title}`).join("\n");
+  return { subject, html, text };
+}
+
+function sanitizeHeaderValue(value: string): string {
+  return String(value || "").replace(/[\r\n]+/g, " ").trim();
+}
+
+async function verifyGmailAccessToken(
+  authHeader: string | undefined
+): Promise<{ ok: true; accessToken: string; emailAddress: string } | { ok: false; status: number; error: string }> {
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return { ok: false, status: 401, error: "Gmail authorization token is required." };
+  }
+  const accessToken = authHeader.slice(7).trim();
+  if (!accessToken || accessToken.length > 4096) {
+    return { ok: false, status: 401, error: "Invalid Gmail authorization token." };
+  }
+
+  try {
+    const profileRes = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!profileRes.ok) {
+      return {
+        ok: false,
+        status: 401,
+        error: "Gmail session expired or lacks send permission. Please reconnect Gmail.",
+      };
+    }
+    const profileData = (await profileRes.json()) as { emailAddress?: string };
+    const emailAddress = typeof profileData?.emailAddress === "string"
+      ? profileData.emailAddress.trim().toLowerCase()
+      : "";
+    if (!emailAddress || !EMAIL_REGEX.test(emailAddress)) {
+      return { ok: false, status: 401, error: "Could not verify Gmail account address." };
+    }
+    return { ok: true, accessToken, emailAddress };
+  } catch {
+    return { ok: false, status: 502, error: "Unable to verify Gmail connection with Google." };
+  }
+}
+
+function encodeRfc2822MimeMessage(params: {
+  from: string;
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): string {
+  const boundary = `conan_alert_${crypto.randomBytes(8).toString("hex")}`;
+  const cleanFrom = sanitizeHeaderValue(params.from);
+  const cleanTo = sanitizeHeaderValue(params.to);
+  const encodedSubject = `=?UTF-8?B?${Buffer.from(sanitizeHeaderValue(params.subject), "utf8").toString("base64")}?=`;
+
+  const lines = [
+    `From: ${cleanFrom}`,
+    `To: ${cleanTo}`,
+    `Subject: ${encodedSubject}`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from(params.text, "utf8").toString("base64"),
+    "",
+    `--${boundary}`,
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from(params.html, "utf8").toString("base64"),
+    "",
+    `--${boundary}--`,
+  ];
+
+  return Buffer.from(lines.join("\r\n"), "utf8").toString("base64url");
+}
+
+async function sendEmailViaGmailApi(
+  accessToken: string,
+  params: { from: string; to: string; subject: string; text: string; html: string }
+): Promise<{ ok: true; messageId?: string } | { ok: false; error: string }> {
+  const raw = encodeRfc2822MimeMessage(params);
+  const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ raw }),
+  });
+
+  if (!res.ok) {
+    let errDetail = `Gmail API error (${res.status})`;
+    try {
+      const errJson = (await res.json()) as { error?: { message?: string } };
+      if (errJson?.error?.message) errDetail = errJson.error.message;
+    } catch {
+      /* ignore JSON parse error */
+    }
+    return { ok: false, error: errDetail };
+  }
+
+  const data = (await res.json()) as { id?: string };
+  return { ok: true, messageId: data?.id };
+}
+
+function maskEmailForPreview(email: string): string {
+  const [local, domain] = email.split("@");
+  if (!local || !domain) return email;
+  const visible = local.slice(0, 2);
+  return `${visible}${"*".repeat(Math.max(2, Math.min(6, local.length - 2)))}@${domain}`;
+}
+
+async function dispatchNewEpisodeEmailAlerts(
+  newItems: Array<{
+    id: string;
+    showId?: string;
+    title: string;
+    episodeNumber: number;
+    type?: string;
+    description?: string;
+  }>
+) {
+  if (!isSmtpConfigured() || newItems.length === 0) return;
+
+  const subscribers = db
+    .prepare(
+      `SELECT * FROM email_alert_subscriptions
+       WHERE emailAlertsEnabled = 1 AND alertFrequency = 'instant'`
+    )
+    .all() as EmailAlertSubscriptionRow[];
+
+  if (subscribers.length === 0) return;
+
+  const transporter = buildMailer();
+  const fromAddress = process.env.SMTP_FROM || process.env.SMTP_USER;
+  const appBaseUrl = (process.env.APP_URL || "").replace(/\/$/, "");
+  const updateNotifiedStmt = db.prepare(
+    "UPDATE email_alert_subscriptions SET lastNotifiedAt = ? WHERE email = ?"
+  );
+
+  for (const sub of subscribers) {
+    const matched = newItems.filter((item) => doesEpisodeMatchSubscription(item, sub));
+    if (matched.length === 0) continue;
+
+    const isAr = sub.language !== "en";
+    const payload = buildReleaseAlertEmailPayload(matched, appBaseUrl, isAr);
+
+    try {
+      await transporter.sendMail({
+        from: fromAddress,
+        to: sub.email,
+        subject: payload.subject,
+        text: payload.text,
+        html: payload.html,
+      });
+      updateNotifiedStmt.run(Date.now(), sub.email);
+    } catch (err) {
+      console.warn(`Episode alert email dispatch failed for ${sub.email}:`, err);
+    }
+  }
+}
+
+app.get("/api/notifications/subscription", (req, res) => {
+  const emailRaw = typeof req.query?.email === "string" ? req.query.email.trim().toLowerCase() : "";
+  const smtpConfigured = isSmtpConfigured();
+
+  if (!emailRaw) {
+    return res.json({ subscription: null, smtpConfigured });
+  }
+  if (!EMAIL_REGEX.test(emailRaw) || emailRaw.length > 254) {
+    return res.status(400).json({ error: "Invalid email address." });
+  }
+
+  const row = db
+    .prepare("SELECT * FROM email_alert_subscriptions WHERE email = ?")
+    .get(emailRaw) as EmailAlertSubscriptionRow | undefined;
+
+  return res.json({
+    subscription: row ? formatSubscriptionResponse(row) : null,
+    smtpConfigured,
+  });
+});
+
+app.put("/api/notifications/subscription", alertsLimiter, (req, res) => {
+  const emailRaw = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (!emailRaw || !EMAIL_REGEX.test(emailRaw) || emailRaw.length > 254) {
+    return res.status(400).json({ error: "Please enter a valid email address." });
+  }
+
+  const uid = typeof req.body?.uid === "string" ? req.body.uid.trim().slice(0, 128) : "";
+  const displayName =
+    typeof req.body?.displayName === "string" ? req.body.displayName.trim().slice(0, 120) : "";
+  const emailAlertsEnabled = req.body?.emailAlertsEnabled !== false ? 1 : 0;
+  const browserNotifications = Boolean(req.body?.browserNotifications) ? 1 : 0;
+  const notifyEpisodes = req.body?.notifyEpisodes !== false ? 1 : 0;
+  const notifyMovies = req.body?.notifyMovies !== false ? 1 : 0;
+  const notifySpecials = req.body?.notifySpecials !== false ? 1 : 0;
+  const notifyCanonOnly = Boolean(req.body?.notifyCanonOnly) ? 1 : 0;
+  const rawFreq = req.body?.alertFrequency;
+  const alertFrequency: "instant" | "daily" | "weekly" =
+    rawFreq === "daily" || rawFreq === "weekly" ? rawFreq : "instant";
+  const language: "ar" | "en" = req.body?.language === "en" ? "en" : "ar";
+  const now = Date.now();
+
+  const existing = db
+    .prepare("SELECT createdAt, lastNotifiedAt FROM email_alert_subscriptions WHERE email = ?")
+    .get(emailRaw) as { createdAt: number; lastNotifiedAt: number | null } | undefined;
+
+  if (existing) {
+    db.prepare(
+      `UPDATE email_alert_subscriptions
+       SET uid = ?, displayName = ?, emailAlertsEnabled = ?, browserNotifications = ?,
+           notifyEpisodes = ?, notifyMovies = ?, notifySpecials = ?, notifyCanonOnly = ?,
+           alertFrequency = ?, language = ?, updatedAt = ?
+       WHERE email = ?`
+    ).run(
+      uid,
+      displayName,
+      emailAlertsEnabled,
+      browserNotifications,
+      notifyEpisodes,
+      notifyMovies,
+      notifySpecials,
+      notifyCanonOnly,
+      alertFrequency,
+      language,
+      now,
+      emailRaw
+    );
+  } else {
+    db.prepare(
+      `INSERT INTO email_alert_subscriptions
+       (email, uid, displayName, emailAlertsEnabled, browserNotifications, notifyEpisodes, notifyMovies, notifySpecials, notifyCanonOnly, alertFrequency, language, lastNotifiedAt, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      emailRaw,
+      uid,
+      displayName,
+      emailAlertsEnabled,
+      browserNotifications,
+      notifyEpisodes,
+      notifyMovies,
+      notifySpecials,
+      notifyCanonOnly,
+      alertFrequency,
+      language,
+      null,
+      now,
+      now
+    );
+  }
+
+  const saved = db
+    .prepare("SELECT * FROM email_alert_subscriptions WHERE email = ?")
+    .get(emailRaw) as EmailAlertSubscriptionRow;
+
+  res.json({
+    success: true,
+    subscription: formatSubscriptionResponse(saved),
+    smtpConfigured: isSmtpConfigured(),
+  });
+});
+
+app.post("/api/notifications/test-email", alertsLimiter, async (req, res) => {
+  const emailRaw = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const language = req.body?.language === "en" ? "en" : "ar";
+
+  if (!emailRaw || !EMAIL_REGEX.test(emailRaw) || emailRaw.length > 254) {
+    return res.status(400).json({ error: "Please provide a valid email address." });
+  }
+
+  if (!isSmtpConfigured()) {
+    return res.json({
+      sent: false,
+      status: "smtp_not_configured",
+      smtpConfigured: false,
+    });
+  }
+
+  try {
+    const transporter = buildMailer();
+    const fromAddress = process.env.SMTP_FROM || process.env.SMTP_USER;
+    const isAr = language === "ar";
+
+    await transporter.sendMail({
+      from: fromAddress,
+      to: emailRaw,
+      subject: isAr
+        ? "[المحقق كونان] رسالة اختبار لتنبيهات الحلقات الجديدة"
+        : "[Detective Conan Archive] Episode Alert Test Email",
+      text: isAr
+        ? "تم تفعيل تنبيهات البريد الإلكتروني بنجاح على منصة المتحري الصغير. ستصلك رسالة فور نزول حلقات أو أفلام جديدة مطابقة لاختياراتك."
+        : "Your email alerts are active on Detective Conan Archive. You will receive updates when new episodes or movies match your preferences.",
+      html: `
+        <div dir="${isAr ? "rtl" : "ltr"}" style="font-family: Arial, sans-serif; background:#07090E; color:#E2E8F0; padding:24px; border-radius:14px; max-width:520px; margin:auto;">
+          <h2 style="color:#FFFFFF; margin:0 0 10px;">${
+            isAr ? "المتحري الصغير · اختبار التنبيهات" : "Detective Conan Archive · Alert Test"
+          }</h2>
+          <p style="color:#CBD5E1; font-size:14px; line-height:1.6;">
+            ${
+              isAr
+                ? "نجح الاختبار! ستتلقى تنبيهات بريدية منظمة فور نشر حلقات أو أفلام جديدة مطابقة لتفضيلاتك."
+                : "Test succeeded! You will receive email alerts whenever new episodes or movies matching your preferences are published."
+            }
+          </p>
+        </div>
+      `,
+    });
+
+    return res.json({ sent: true, status: "sent", smtpConfigured: true });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    return res.status(500).json({ sent: false, status: "failed", error: message, smtpConfigured: true });
+  }
+});
+
+// Send a verified self-test alert via user's connected Gmail OAuth token
+app.post("/api/notifications/gmail-send-test", alertsLimiter, async (req, res) => {
+  const authCheck = await verifyGmailAccessToken(req.headers.authorization);
+  if (authCheck.ok === false) {
+    return res.status(authCheck.status).json({ error: authCheck.error });
+  }
+
+  const emailRaw =
+    typeof req.body?.email === "string" && req.body.email.trim()
+      ? req.body.email.trim().toLowerCase()
+      : authCheck.emailAddress;
+  const language: "ar" | "en" = req.body?.language === "en" ? "en" : "ar";
+
+  if (!EMAIL_REGEX.test(emailRaw) || emailRaw.length > 254) {
+    return res.status(400).json({ error: "Please provide a valid email address." });
+  }
+
+  // Only allow sending test email to another address if caller also holds an active admin/moderator room token
+  const roomHeader = typeof req.headers["x-room-token"] === "string" ? req.headers["x-room-token"].trim() : "";
+  const roomSession = roomHeader ? verifyToken(roomHeader) : null;
+  const isStaff = Boolean(roomSession && (roomSession.role === "admin" || roomSession.role === "moderator"));
+  if (!isStaff && emailRaw !== authCheck.emailAddress) {
+    return res.status(403).json({
+      error: "Self-test via Gmail can only deliver to your own connected Gmail address.",
+    });
+  }
+
+  const isAr = language === "ar";
+  const subject = isAr
+    ? "[المحقق كونان] رسالة اختبار عبر Gmail لتنبيهات الحلقات الجديدة"
+    : "[Detective Conan Archive] Gmail Alert Test Email";
+  const text = isAr
+    ? "تم ربط حساب Gmail بنجاح على منصة المتحري الصغير! ستصل تنبيهات الحلقات والأفلام الجديدة مباشرة إلى بريدك."
+    : "Your Gmail connection is active on Detective Conan Archive! New episode & movie alerts can now be delivered directly.";
+  const html = `
+    <div dir="${isAr ? "rtl" : "ltr"}" style="font-family: Arial, sans-serif; background:#07090E; color:#E2E8F0; padding:24px; border-radius:14px; max-width:540px; margin:auto;">
+      <h2 style="color:#FFFFFF; margin:0 0 10px;">${
+        isAr ? "المتحري الصغير · اختبار تنبيهات Gmail" : "Detective Conan Archive · Gmail Alert Test"
+      }</h2>
+      <p style="color:#CBD5E1; font-size:14px; line-height:1.6;">
+        ${
+          isAr
+            ? "تم ربط Gmail بنجاح! هذا بريد اختباري يؤكد جاهزية وصول تنبيهات الحلقات والأفلام الجديدة."
+            : "Gmail is connected! This test message confirms your episode & movie alerts are ready."
+        }
+      </p>
+      <p style="font-size:11px; color:#64748B; margin-top:16px;">${
+        isAr ? `مرسل عبر Gmail (${escapeHtml(authCheck.emailAddress)})` : `Sent via Gmail (${escapeHtml(authCheck.emailAddress)})`
+      }</p>
+    </div>
+  `;
+
+  const result = await sendEmailViaGmailApi(authCheck.accessToken, {
+    from: authCheck.emailAddress,
+    to: emailRaw,
+    subject,
+    text,
+    html,
+  });
+
+  if (result.ok === false) {
+    return res.status(502).json({ sent: false, error: result.error });
+  }
+
+  return res.json({
+    sent: true,
+    senderEmail: authCheck.emailAddress,
+    messageId: result.messageId,
+  });
+});
+
+// Admin/Moderator preview of matching email subscribers before Gmail broadcast confirmation
+app.post(
+  "/api/notifications/gmail-subscribers-preview",
+  requireRole(["admin", "moderator"]),
+  (req, res) => {
+    const rawEpisodes = Array.isArray(req.body?.episodes) ? req.body.episodes.slice(0, 12) : [];
+    const subscribers = db
+      .prepare("SELECT * FROM email_alert_subscriptions WHERE emailAlertsEnabled = 1 ORDER BY updatedAt DESC")
+      .all() as EmailAlertSubscriptionRow[];
+
+    const matching =
+      rawEpisodes.length > 0
+        ? subscribers.filter((sub) =>
+            rawEpisodes.some((ep: any) => doesEpisodeMatchSubscription(ep, sub))
+          )
+        : subscribers;
+
+    return res.json({
+      totalEnabled: subscribers.length,
+      matchingCount: matching.length,
+      maskedRecipients: matching.slice(0, 10).map((s) => maskEmailForPreview(s.email)),
+    });
+  }
+);
+
+// Admin/Moderator verified Gmail broadcast to active subscribers
+app.post("/api/notifications/gmail-broadcast", alertsLimiter, async (req, res) => {
+  const roomHeader =
+    typeof req.headers["x-room-token"] === "string" ? req.headers["x-room-token"].trim() : "";
+  const roomSession = roomHeader ? verifyToken(roomHeader) : null;
+  if (!roomSession || (roomSession.role !== "admin" && roomSession.role !== "moderator")) {
+    return res.status(403).json({ error: "Admin or moderator authentication is required." });
+  }
+
+  const authCheck = await verifyGmailAccessToken(req.headers.authorization);
+  if (authCheck.ok === false) {
+    return res.status(authCheck.status).json({ error: authCheck.error });
+  }
+
+  const rawEpisodes = Array.isArray(req.body?.episodes) ? req.body.episodes : [];
+  const cleanEpisodes = rawEpisodes
+    .slice(0, 8)
+    .filter(
+      (ep: any) =>
+        ep &&
+        typeof ep.id === "string" &&
+        typeof ep.title === "string" &&
+        ep.title.trim().length > 0
+    )
+    .map((ep: any) => ({
+      id: ep.id.trim().slice(0, 128),
+      showId: typeof ep.showId === "string" ? ep.showId.trim().slice(0, 64) : undefined,
+      title: ep.title.trim().slice(0, 220),
+      episodeNumber: Number(ep.episodeNumber) || 1,
+      type: typeof ep.type === "string" ? ep.type.trim().slice(0, 32) : undefined,
+      description: typeof ep.description === "string" ? ep.description.trim().slice(0, 300) : undefined,
+    }));
+
+  if (cleanEpisodes.length === 0) {
+    return res.status(400).json({ error: "Please select at least one episode or movie to announce." });
+  }
+
+  const subscribers = db
+    .prepare("SELECT * FROM email_alert_subscriptions WHERE emailAlertsEnabled = 1")
+    .all() as EmailAlertSubscriptionRow[];
+
+  const appBaseUrl = (process.env.APP_URL || "").replace(/\/$/, "");
+  const updateNotifiedStmt = db.prepare(
+    "UPDATE email_alert_subscriptions SET lastNotifiedAt = ? WHERE email = ?"
+  );
+
+  let sentCount = 0;
+  let failedCount = 0;
+  let skippedCount = 0;
+  const errors: string[] = [];
+
+  for (const sub of subscribers) {
+    const matched = cleanEpisodes.filter((ep) => doesEpisodeMatchSubscription(ep, sub));
+    if (matched.length === 0) {
+      skippedCount++;
+      continue;
+    }
+
+    const isAr = sub.language !== "en";
+    const payload = buildReleaseAlertEmailPayload(matched, appBaseUrl, isAr);
+    const sendResult = await sendEmailViaGmailApi(authCheck.accessToken, {
+      from: authCheck.emailAddress,
+      to: sub.email,
+      subject: payload.subject,
+      text: payload.text,
+      html: payload.html,
+    });
+
+    if (sendResult.ok === false) {
+      failedCount++;
+      if (errors.length < 3) errors.push(sendResult.error);
+    } else {
+      sentCount++;
+      updateNotifiedStmt.run(Date.now(), sub.email);
+    }
+  }
+
+  return res.json({
+    sentCount,
+    failedCount,
+    skippedCount,
+    totalSubscribers: subscribers.length,
+    senderEmail: authCheck.emailAddress,
+    ...(errors.length > 0 ? { errors } : {}),
   });
 });
 
@@ -2352,8 +3224,43 @@ app.post("/api/shows/sync", requireRole(["admin", "moderator"]), (req, res) => {
     }
   });
 
+  const existingPublishedIds = new Set(
+    (
+      db.prepare("SELECT id FROM episodes WHERE status IS NULL OR status != 'draft'").all() as Array<{
+        id: string;
+      }>
+    ).map((r) => r.id)
+  );
+
   try {
     transaction(shows);
+    const newlyPublished: Array<{
+      id: string;
+      showId?: string;
+      title: string;
+      episodeNumber: number;
+      type?: string;
+      description?: string;
+    }> = [];
+    for (const s of shows) {
+      if (!Array.isArray(s.episodes)) continue;
+      for (const ep of s.episodes) {
+        if (!ep?.id || ep.status === "draft") continue;
+        if (!existingPublishedIds.has(ep.id)) {
+          newlyPublished.push({
+            id: String(ep.id),
+            showId: String(s.id || ""),
+            title: String(ep.title || ""),
+            episodeNumber: Number(ep.episodeNumber || 1),
+            type: typeof ep.type === "string" ? ep.type : "",
+            description: typeof ep.description === "string" ? ep.description : "",
+          });
+        }
+      }
+    }
+    if (newlyPublished.length > 0 && newlyPublished.length <= 20) {
+      void dispatchNewEpisodeEmailAlerts(newlyPublished);
+    }
     res.json({ success: true, count: shows.length });
   } catch (err: any) {
     console.error("Failed to sync SQLite database:", err);
@@ -2524,12 +3431,13 @@ app.post("/api/episodes", requireRole(["admin", "moderator"]), (req, res) => {
     status,
     adminNotes,
     orderIndex,
+    arc,
   } = req.body;
   const url = sanitizeUrlInput(videoUrl || link);
   const watchLinksStr = watchLinks ? JSON.stringify(watchLinks) : null;
   const downloadLinksStr = downloadLinks ? JSON.stringify(downloadLinks) : null;
   const stmt = db.prepare(
-    "INSERT INTO episodes (id, showId, title, videoUrl, seasonNumber, episodeNumber, watchLinks, downloadLinks, staff, description, type, coverImage, duration, releaseDate, status, adminNotes, orderIndex) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO episodes (id, showId, title, videoUrl, seasonNumber, episodeNumber, watchLinks, downloadLinks, staff, description, type, coverImage, duration, releaseDate, status, adminNotes, orderIndex, arc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   stmt.run(
     id,
@@ -2548,12 +3456,29 @@ app.post("/api/episodes", requireRole(["admin", "moderator"]), (req, res) => {
     releaseDate || "",
     status || "published",
     adminNotes || "",
-    orderIndex || 0
+    orderIndex || 0,
+    arc || ""
   );
+  if (status !== "draft") {
+    void dispatchNewEpisodeEmailAlerts([
+      {
+        id: String(id),
+        showId: String(showId || ""),
+        title: String(title || ""),
+        episodeNumber: Number(episodeNumber || 1),
+        type: typeof type === "string" ? type : "",
+        description: typeof description === "string" ? description : "",
+      },
+    ]);
+  }
   res.json({ success: true, episode: req.body });
 });
 
 app.put("/api/episodes/:id", requireRole(["admin", "moderator"]), (req, res) => {
+  const prevRow = db
+    .prepare("SELECT showId, status FROM episodes WHERE id = ?")
+    .get(req.params.id) as { showId?: string; status?: string } | undefined;
+
   const {
     title,
     videoUrl,
@@ -2571,12 +3496,13 @@ app.put("/api/episodes/:id", requireRole(["admin", "moderator"]), (req, res) => 
     status,
     adminNotes,
     orderIndex,
+    arc,
   } = req.body;
   const url = sanitizeUrlInput(videoUrl || link);
   const watchLinksStr = watchLinks ? JSON.stringify(watchLinks) : null;
   const downloadLinksStr = downloadLinks ? JSON.stringify(downloadLinks) : null;
   const stmt = db.prepare(
-    "UPDATE episodes SET title = ?, videoUrl = ?, seasonNumber = ?, episodeNumber = ?, watchLinks = ?, downloadLinks = ?, staff = ?, description = ?, type = ?, coverImage = ?, duration = ?, releaseDate = ?, status = ?, adminNotes = ?, orderIndex = ? WHERE id = ?"
+    "UPDATE episodes SET title = ?, videoUrl = ?, seasonNumber = ?, episodeNumber = ?, watchLinks = ?, downloadLinks = ?, staff = ?, description = ?, type = ?, coverImage = ?, duration = ?, releaseDate = ?, status = ?, adminNotes = ?, orderIndex = ?, arc = ? WHERE id = ?"
   );
   stmt.run(
     title,
@@ -2594,8 +3520,21 @@ app.put("/api/episodes/:id", requireRole(["admin", "moderator"]), (req, res) => 
     status || "published",
     adminNotes || "",
     orderIndex || 0,
+    arc || "",
     req.params.id
   );
+  if (prevRow?.status === "draft" && (status || "published") !== "draft") {
+    void dispatchNewEpisodeEmailAlerts([
+      {
+        id: String(req.params.id),
+        showId: String(prevRow.showId || ""),
+        title: String(title || ""),
+        episodeNumber: Number(episodeNumber || 1),
+        type: typeof type === "string" ? type : "",
+        description: typeof description === "string" ? description : "",
+      },
+    ]);
+  }
   res.json({ success: true });
 });
 
@@ -2603,216 +3542,6 @@ app.delete("/api/episodes/:id", requireRole(["admin"]), (req, res) => {
   const stmt = db.prepare("DELETE FROM episodes WHERE id = ?");
   stmt.run(req.params.id);
   res.json({ success: true });
-});
-
-// ============================================================================
-// Device Video Import (Chunked Upload & HTTP Range Streaming)
-// ============================================================================
-app.post(
-  "/api/media/chunk",
-  requireRole(["admin", "moderator"]),
-  express.raw({ type: "application/octet-stream", limit: "6mb" }),
-  (req, res) => {
-    const uploadId = String(req.query.uploadId || "");
-    const chunkIndex = Number(req.query.chunkIndex);
-
-    if (!/^[a-zA-Z0-9_-]{8,64}$/.test(uploadId)) {
-      return res.status(400).json({ error: "Invalid uploadId" });
-    }
-    if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex > 2000) {
-      return res.status(400).json({ error: "Invalid chunkIndex" });
-    }
-    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-      return res.status(400).json({ error: "Empty chunk payload" });
-    }
-
-    const sessionDir = path.resolve(tempChunksDir, uploadId);
-    if (!sessionDir.startsWith(tempChunksDir + path.sep)) {
-      return res.status(400).json({ error: "Invalid upload path" });
-    }
-
-    fs.mkdirSync(sessionDir, { recursive: true });
-    const chunkPath = path.resolve(sessionDir, `${String(chunkIndex).padStart(6, "0")}.part`);
-    if (!chunkPath.startsWith(sessionDir + path.sep)) {
-      return res.status(400).json({ error: "Invalid chunk path" });
-    }
-
-    fs.writeFileSync(chunkPath, req.body);
-    res.json({ success: true, chunkIndex });
-  }
-);
-
-app.post("/api/media/complete", requireRole(["admin", "moderator"]), async (req, res) => {
-  const uploadId = String(req.body?.uploadId || "");
-  const totalChunks = Number(req.body?.totalChunks);
-  const rawName = String(req.body?.filename || "video.mp4");
-  const mimeType = String(req.body?.mimeType || "").toLowerCase().trim();
-
-  if (!/^[a-zA-Z0-9_-]{8,64}$/.test(uploadId)) {
-    return res.status(400).json({ error: "Invalid uploadId" });
-  }
-  if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 2000) {
-    return res.status(400).json({ error: "Invalid totalChunks" });
-  }
-
-  const rawExt = path.extname(rawName).toLowerCase();
-  const ext = ALLOWED_VIDEO_EXTENSIONS.has(rawExt)
-    ? rawExt
-    : VIDEO_MIME_TO_EXT[mimeType] || ".mp4";
-
-  if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
-    return res.status(400).json({ error: "Unsupported video file format" });
-  }
-
-  const sessionDir = path.resolve(tempChunksDir, uploadId);
-  if (!sessionDir.startsWith(tempChunksDir + path.sep) || !fs.existsSync(sessionDir)) {
-    return res.status(404).json({ error: "Upload session not found" });
-  }
-
-  const safeFilename = `media-${Date.now()}-${crypto.randomBytes(6).toString("hex")}${ext}`;
-  const targetPath = path.resolve(uploadsDir, safeFilename);
-  if (!targetPath.startsWith(uploadsDir + path.sep)) {
-    return res.status(400).json({ error: "Invalid target path" });
-  }
-
-  try {
-    const out = fs.createWriteStream(targetPath);
-    for (let i = 0; i < totalChunks; i++) {
-      const partPath = path.resolve(sessionDir, `${String(i).padStart(6, "0")}.part`);
-      if (!partPath.startsWith(sessionDir + path.sep) || !fs.existsSync(partPath)) {
-        out.destroy();
-        if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
-        return res.status(400).json({ error: `Missing chunk ${i}` });
-      }
-      const data = fs.readFileSync(partPath);
-      if (!out.write(data)) {
-        await new Promise<void>((resolve) => out.once("drain", resolve));
-      }
-    }
-    await new Promise<void>((resolve, reject) => {
-      out.end();
-      out.on("finish", resolve);
-      out.on("error", reject);
-    });
-    fs.rmSync(sessionDir, { recursive: true, force: true });
-    const stat = fs.statSync(targetPath);
-    res.json({
-      success: true,
-      url: `/api/media/${safeFilename}`,
-      filename: safeFilename,
-      size: stat.size,
-    });
-  } catch (err: any) {
-    console.error("Failed to assemble uploaded video:", err);
-    if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
-    res.status(500).json({ error: "Failed to finalize uploaded video" });
-  }
-});
-
-app.get("/api/media/:filename", (req, res) => {
-  const filename = String(req.params.filename || "");
-  if (!/^media-\d+-[a-f0-9]+\.(mp4|webm|mkv|mov|m4v|ogg)$/i.test(filename)) {
-    return res.status(400).json({ error: "Invalid media filename" });
-  }
-
-  const filePath = path.resolve(uploadsDir, filename);
-  if (!filePath.startsWith(uploadsDir + path.sep) || !fs.existsSync(filePath)) {
-    return res.status(404).json({ error: "Media file not found" });
-  }
-
-  const ext = path.extname(filename).toLowerCase();
-  const contentType = ALLOWED_VIDEO_EXTENSIONS.get(ext) || "video/mp4";
-  const stat = fs.statSync(filePath);
-  const fileSize = stat.size;
-  const range = req.headers.range;
-
-  res.setHeader("Accept-Ranges", "bytes");
-  res.setHeader("Cache-Control", "public, max-age=604800");
-
-  if (range) {
-    const match = range.match(/^bytes=(\d*)-(\d*)$/);
-    if (!match) {
-      res.setHeader("Content-Range", `bytes */${fileSize}`);
-      return res.status(416).end();
-    }
-    const start = match[1] ? Number(match[1]) : 0;
-    const end = match[2] ? Math.min(Number(match[2]), fileSize - 1) : fileSize - 1;
-    if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= fileSize) {
-      res.setHeader("Content-Range", `bytes */${fileSize}`);
-      return res.status(416).end();
-    }
-    res.status(206);
-    res.setHeader("Content-Range", `bytes ${start}-${end}/${fileSize}`);
-    res.setHeader("Content-Length", String(end - start + 1));
-    res.setHeader("Content-Type", contentType);
-    fs.createReadStream(filePath, { start, end }).pipe(res);
-  } else {
-    res.status(200);
-    res.setHeader("Content-Length", String(fileSize));
-    res.setHeader("Content-Type", contentType);
-    fs.createReadStream(filePath).pipe(res);
-  }
-});
-
-app.get("/api/media/drive/:fileId", async (req, res) => {
-  const fileId = String(req.params.fileId || "").trim();
-  if (!/^[a-zA-Z0-9_-]{15,64}$/.test(fileId)) {
-    return res.status(400).json({ error: "Invalid Google Drive file ID" });
-  }
-
-  const upstreamUrl = `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`;
-  const headers: Record<string, string> = {
-    "User-Agent": "Mozilla/5.0",
-  };
-  const incomingRange = typeof req.headers.range === "string" ? req.headers.range.trim() : "";
-  if (incomingRange && /^bytes=\d*-\d*$/.test(incomingRange)) {
-    headers.Range = incomingRange;
-  }
-
-  const controller = new AbortController();
-  const headerTimer = setTimeout(() => controller.abort(), 15_000);
-  req.on("close", () => controller.abort());
-
-  try {
-    const upstreamRes = await fetch(upstreamUrl, {
-      headers,
-      redirect: "follow",
-      signal: controller.signal,
-    });
-    clearTimeout(headerTimer);
-
-    const contentType = (upstreamRes.headers.get("content-type") || "").toLowerCase();
-    const isMediaContent =
-      contentType.startsWith("video/") ||
-      contentType.startsWith("audio/") ||
-      contentType.includes("application/octet-stream");
-
-    if (!upstreamRes.ok || !isMediaContent || !upstreamRes.body) {
-      return res.status(422).json({ error: "drive_stream_unavailable" });
-    }
-
-    res.status(upstreamRes.status === 206 ? 206 : 200);
-    res.setHeader("Content-Type", contentType.startsWith("video/") ? contentType : "video/mp4");
-    res.setHeader("Accept-Ranges", upstreamRes.headers.get("accept-ranges") || "bytes");
-
-    const contentLength = upstreamRes.headers.get("content-length");
-    if (contentLength) res.setHeader("Content-Length", contentLength);
-
-    const contentRange = upstreamRes.headers.get("content-range");
-    if (contentRange) res.setHeader("Content-Range", contentRange);
-
-    const nodeStream = Readable.fromWeb(upstreamRes.body as any);
-    nodeStream.on("error", () => {
-      if (!res.headersSent) res.status(502).end();
-      else res.end();
-    });
-    nodeStream.pipe(res);
-  } catch {
-    clearTimeout(headerTimer);
-    if (!res.headersSent) {
-      res.status(502).json({ error: "drive_stream_unavailable" });
-    }
-  }
 });
 
 async function startServer() {

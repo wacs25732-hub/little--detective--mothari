@@ -6,6 +6,8 @@ import { Language, t } from "../lib/i18n";
 import { formatTimestamp, useLibrary } from "../lib/useLibrary";
 import { exportUserStatsFile } from "../lib/exportStats";
 import ProfileStatsChart from "./ProfileStatsChart";
+import SeasonMovieProgressTracker from "./SeasonMovieProgressTracker";
+import NotificationSettingsSection from "./NotificationSettingsSection";
 import {
   Award,
   BarChart3,
@@ -56,7 +58,7 @@ export default function UserStatsCenter({
   phoneMode,
   onPlayEpisode,
 }: UserStatsCenterProps) {
-  const { favorites, watched, watchLog, bookmarks } = useLibrary();
+  const { favorites, watched, watchLog, bookmarks, progressMap } = useLibrary();
 
   const quizStats = useMemo(() => readQuizStats(), []);
 
@@ -146,6 +148,7 @@ export default function UserStatsCenter({
       watched,
       favorites,
       watchLog,
+      progressMap,
       userName: memberUser?.displayName || (language === "ar" ? "ضيف" : "Guest"),
       userEmail: memberUser?.email || null,
     });
@@ -269,6 +272,7 @@ export default function UserStatsCenter({
           watched={watched}
           favorites={favorites}
           watchLog={watchLog}
+          progressMap={progressMap}
           language={language}
         />
 
@@ -316,6 +320,17 @@ export default function UserStatsCenter({
           </div>
         </div>
       </div>
+
+      {/* Automatic Per-Season & Per-Movie Completion Breakdown */}
+      <SeasonMovieProgressTracker
+        episodes={publishedEpisodes}
+        movies={publishedMovies}
+        episodesCollectionTitle={episodesShow?.title || t(language, "episodes")}
+        moviesCollectionTitle={moviesShow?.title || t(language, "featuredMoviesTitle")}
+        language={language}
+        phoneMode={phoneMode}
+        onPlayEpisode={onPlayEpisode}
+      />
 
       {/* Personal Activity Lists: My Rated Cases & My Saved Scene Bookmarks */}
       <div
@@ -419,6 +434,13 @@ export default function UserStatsCenter({
           )}
         </div>
       </div>
+
+      {/* Notifications & Email Alerts Settings */}
+      <NotificationSettingsSection
+        language={language}
+        phoneMode={phoneMode}
+        memberUser={memberUser}
+      />
     </section>
   );
 }

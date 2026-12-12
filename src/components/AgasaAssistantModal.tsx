@@ -286,16 +286,25 @@ export default function AgasaAssistantModal({
 
   return (
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center p-2.5 sm:p-4 bg-black/80 backdrop-blur-md"
+      className={`fixed inset-0 z-[130] flex bg-black/80 backdrop-blur-md ${
+        phoneMode ? "items-end justify-center p-0" : "items-center justify-center p-2.5 sm:p-4"
+      }`}
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`w-full bg-[#0B0F18] border border-white/15 rounded-2xl shadow-2xl flex flex-col overflow-hidden ${
-          phoneMode ? "max-w-[410px] h-[88vh]" : "max-w-3xl h-[84vh] max-h-[760px]"
+        className={`w-full bg-[#0B0F18] border border-white/15 shadow-2xl flex flex-col overflow-hidden ${
+          phoneMode
+            ? "max-w-[430px] h-[88vh] rounded-t-3xl rounded-b-none mobile-sheet-up"
+            : "max-w-3xl h-[84vh] max-h-[760px] rounded-2xl modal-pop"
         }`}
         dir={language === "ar" ? "rtl" : "ltr"}
       >
+        {phoneMode && (
+          <div className="pt-2.5 pb-1 bg-[#0D111A] flex justify-center shrink-0">
+            <span className="w-10 h-1 rounded-full bg-white/25" aria-hidden="true" />
+          </div>
+        )}
         {/* Top Lab Header */}
         <header className="px-4 sm:px-6 py-3.5 bg-[#0D111A] border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">

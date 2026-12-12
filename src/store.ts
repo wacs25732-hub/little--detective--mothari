@@ -26,7 +26,6 @@ import { HERO_FEATURE_IMAGE, INITIAL_SHOWS } from "./lib/initialData";
 import { INITIAL_TRIVIA_QUESTIONS } from "./lib/initialTrivia";
 import { CONAN_CHARACTERS } from "./lib/charactersData";
 import { sanitizeImageRef } from "./utils";
-import { saveLocalMediaBlob } from "./lib/localMediaStore";
 
 const STORAGE_KEY = "conan_archive_v5";
 const CONFIG_STORAGE_KEY = "conan_platform_config";
@@ -82,20 +81,49 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   heroTitleAr: "كل قضايا وأفلام المحقق كونان في منصة واحدة",
   heroTitleEn: "Every Detective Conan Case and Film in One Cinema Vault",
   heroDescAr:
-    "مشاهدة مباشرة وسريعة لحلقات الأنمي، الحلقات الخاصة، والأفلام السينمائية الكاملة عبر مشغل Google Drive المدمج بجودات متعددة.",
+    "مشاهدة مباشرة وسريعة لحلقات الأنمي، الحلقات الخاصة، والأفلام السينمائية الكاملة عبر مشغل Google Drive ومشغل MEGA المدمجين.",
   heroDescEn:
-    "Stream Detective Conan episodes, multi-hour specials, and theatrical movies directly through our integrated Google Drive video player.",
+    "Stream Detective Conan episodes, multi-hour specials, and theatrical movies directly through our integrated Google Drive and MEGA players.",
   heroImage: HERO_FEATURE_IMAGE,
 };
+
+function isLegacyOrRemovedVideoUrl(url?: string): boolean {
+  if (!url) return false;
+  const lower = url.trim().toLowerCase();
+  return (
+    lower.includes("commondatastorage.googleapis.com") ||
+    lower.includes("oceans.mp4") ||
+    lower.startsWith("/assets/videos/") ||
+    lower.startsWith("/api/media/") ||
+    lower.startsWith("idb-media://")
+  );
+}
+
+function sanitizeEpisodeVideoUrl(ep: Episode): Episode {
+  const cleanWatchLinks = (ep.watchLinks || []).filter(
+    (w) => Boolean(w?.url) && !isLegacyOrRemovedVideoUrl(w.url)
+  );
+  const cleanPrimary = isLegacyOrRemovedVideoUrl(ep.link)
+    ? cleanWatchLinks[0]?.url || ""
+    : ep.link || "";
+
+  return {
+    ...ep,
+    link: cleanPrimary,
+    watchLinks: cleanWatchLinks,
+  };
+}
 
 function sanitizeShowImages(show: Show): Show {
   return {
     ...show,
     coverImage: sanitizeImageRef(show.coverImage),
-    episodes: (show.episodes || []).map((ep) => ({
-      ...ep,
-      coverImage: sanitizeImageRef(ep.coverImage),
-    })),
+    episodes: (show.episodes || []).map((ep) =>
+      sanitizeEpisodeVideoUrl({
+        ...ep,
+        coverImage: sanitizeImageRef(ep.coverImage),
+      })
+    ),
   };
 }
 
@@ -447,6 +475,35 @@ export function useStore() {
         console.error("Failed to load configuration or data:", err);
       });
 
+    const loadPlatformConfigTask = fetch("/api/platform-config")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.config && typeof data.config === "object") {
+          const serverCfg = data.config as Partial<PlatformConfig>;
+          setPlatformConfig((prev) => {
+            const merged: PlatformConfig = {
+              heroTitleAr: serverCfg.heroTitleAr || prev.heroTitleAr,
+              heroTitleEn: serverCfg.heroTitleEn || prev.heroTitleEn,
+              heroDescAr: serverCfg.heroDescAr || prev.heroDescAr,
+              heroDescEn: serverCfg.heroDescEn || prev.heroDescEn,
+              heroImage:
+                serverCfg.heroImage !== undefined
+                  ? sanitizeImageRef(serverCfg.heroImage) || DEFAULT_PLATFORM_CONFIG.heroImage
+                  : prev.heroImage,
+            };
+            try {
+              localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(merged));
+            } catch {
+              /* ignore storage errors */
+            }
+            return merged;
+          });
+        }
+      })
+      .catch((err) => {
+        console.warn("Failed to load platform config:", err);
+      });
+
     void Promise.allSettled([
       refreshSecurityStatus(),
       refreshImageLibrary(),
@@ -454,6 +511,7 @@ export function useStore() {
       refreshCharacters(),
       refreshEpisodeRatings(),
       recordVisitPing({ countVisit: !alreadyPingedSession }),
+      loadPlatformConfigTask,
       loadShowsTask,
     ]);
 
@@ -679,7 +737,23 @@ export function useStore() {
         heroImage:
           partial.heroImage !== undefined ? sanitizeImageRef(partial.heroImage) : prev.heroImage,
       };
-      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(next));
+      try {
+        localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore storage errors */
+      }
+      if (authToken && (role === "admin" || role === "moderator")) {
+        void fetch("/api/platform-config", {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(next),
+        }).catch((err) => {
+          console.warn("Failed to sync platform config to server:", err);
+        });
+      }
       return next;
     });
   };
@@ -1015,7 +1089,7 @@ export function useStore() {
 
     if (authToken && (role === "admin" || role === "moderator")) {
       try {
-        await fetch("/api/shows/sync", {
+        const res = await fetch("/api/shows/sync", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1023,6 +1097,9 @@ export function useStore() {
           },
           body: JSON.stringify(cleanShows),
         });
+        if (!res.ok) {
+          console.warn("Server shows sync returned error status:", res.status);
+        }
         const token = await getAccessToken();
         if (token && newNews) {
           await syncToGoogleSheets(cleanShows, newNews);
@@ -1154,7 +1231,7 @@ export function useStore() {
 
     if (authToken && (role === "admin" || role === "moderator")) {
       try {
-        await fetch("/api/news/sync", {
+        const res = await fetch("/api/news/sync", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1162,6 +1239,9 @@ export function useStore() {
           },
           body: JSON.stringify(cleanNews),
         });
+        if (!res.ok) {
+          console.warn("Server news sync returned error status:", res.status);
+        }
         const token = await getAccessToken();
         if (token) {
           await syncToGoogleSheets(shows, cleanNews);
@@ -1201,73 +1281,6 @@ export function useStore() {
   const deleteNews = async (newsId: string) => {
     const nextNews = news.filter((n) => n.id !== newsId);
     await saveNewsAndSync(nextNews);
-  };
-
-  const uploadVideoFile = async (
-    file: File,
-    onProgress?: (pct: number) => void
-  ): Promise<{ ok: true; url: string; storage: "server" | "local" } | { ok: false; error: string }> => {
-    const CHUNK_SIZE = 2 * 1024 * 1024; // 2MB chunks
-    const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
-    const uploadId = `up-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-
-    if (authToken && (role === "admin" || role === "moderator")) {
-      try {
-        for (let idx = 0; idx < totalChunks; idx++) {
-          const start = idx * CHUNK_SIZE;
-          const end = Math.min(file.size, start + CHUNK_SIZE);
-          const slice = file.slice(start, end);
-          const res = await fetch(
-            `/api/media/chunk?uploadId=${encodeURIComponent(uploadId)}&chunkIndex=${idx}`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/octet-stream",
-                Authorization: `Bearer ${authToken}`,
-              },
-              body: slice,
-            }
-          );
-          if (!res.ok) {
-            throw new Error(`Chunk ${idx} failed (${res.status})`);
-          }
-          onProgress?.(Math.min(95, Math.round(((idx + 1) / totalChunks) * 95)));
-        }
-
-        const completeRes = await fetch("/api/media/complete", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authToken}`,
-          },
-          body: JSON.stringify({
-            uploadId,
-            totalChunks,
-            filename: file.name,
-            mimeType: file.type,
-          }),
-        });
-        const completeData = await completeRes.json();
-        if (!completeRes.ok || !completeData?.url) {
-          throw new Error(completeData?.error || "Failed to finalize upload");
-        }
-        onProgress?.(100);
-        return { ok: true, url: completeData.url as string, storage: "server" };
-      } catch (err) {
-        console.warn("Server chunk upload failed, falling back to browser IndexedDB:", err);
-      }
-    }
-
-    try {
-      const localUrl = await saveLocalMediaBlob(file);
-      onProgress?.(100);
-      return { ok: true, url: localUrl, storage: "local" };
-    } catch {
-      return {
-        ok: false,
-        error: "تعذر استيراد ملف الفيديو من الجهاز. تأكد من توفر مساحة تخزين كافية.",
-      };
-    }
   };
 
   const logout = () => {
@@ -1337,7 +1350,6 @@ export function useStore() {
     addNews,
     updateNews,
     deleteNews,
-    uploadVideoFile,
     saveAndSync,
     logout,
   };

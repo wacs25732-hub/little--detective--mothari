@@ -2,16 +2,29 @@ import { Show } from "../types";
 
 export const HERO_FEATURE_IMAGE = "/assets/aistudio/image_d6cf86e0.png";
 export const CONAN_CLOSEUP_IMAGE = "/assets/aistudio/image_3b0568f4.png";
-export const KAITO_KID_IMAGE = "/assets/aistudio/image_c847637f.png";
+export const CONAN_IMAGE = "/assets/aistudio/image_acbfe2df.png";
+export const HAIBARA_IMAGE = "/assets/aistudio/image_94e5c9d4.png";
+export const AKAI_IMAGE = "/assets/aistudio/image_ce65e45b.png";
+export const AMURO_IMAGE = "/assets/aistudio/image_409d76cf.png";
+export const RAN_IMAGE = "/assets/aistudio/image_b7b068f4.png";
+export const GIN_IMAGE = "/assets/aistudio/image_5f1ffbf4.png";
+export const KOGORO_IMAGE = "/assets/aistudio/image_07cf016e.png";
+export const KAITO_KID_IMAGE = "/assets/aistudio/image_2c7f09d7.png";
 export const CONAN_PORTRAIT_IMAGE = "/assets/aistudio/image_d765ba86.png";
 export const AGASA_PORTRAIT_IMAGE = "/assets/aistudio/image_869f36a1.png";
 
 export const EXPLICIT_IMAGES = [
   { key: "conan-main", label: "ملصق كونان الرئيسي", url: "/assets/aistudio/image_d6cf86e0.png" },
   { key: "conan-closeup", label: "لقطة كونان إيدوجاوا", url: "/assets/aistudio/image_3b0568f4.png" },
-  { key: "conan-portrait", label: "شخصية كونان إيدوجاوا", url: "/assets/aistudio/image_d765ba86.png" },
+  { key: "conan-portrait", label: "شخصية كونان إيدوجاوا", url: "/assets/aistudio/image_acbfe2df.png" },
+  { key: "haibara-portrait", label: "آي هايبارا", url: "/assets/aistudio/image_94e5c9d4.png" },
+  { key: "akai-portrait", label: "شويشي أكاي", url: "/assets/aistudio/image_ce65e45b.png" },
+  { key: "amuro-portrait", label: "تورو أمورو", url: "/assets/aistudio/image_409d76cf.png" },
+  { key: "ran-portrait", label: "ران موري", url: "/assets/aistudio/image_b7b068f4.png" },
+  { key: "gin-portrait", label: "جين", url: "/assets/aistudio/image_5f1ffbf4.png" },
+  { key: "kogoro-portrait", label: "كوغورو موري", url: "/assets/aistudio/image_07cf016e.png" },
   { key: "agasa-portrait", label: "البروفيسور هيروشي أغاسا", url: "/assets/aistudio/image_869f36a1.png" },
-  { key: "kaito-kid", label: "كايتو كيد (Kaito Kid)", url: "/assets/aistudio/image_c847637f.png" },
+  { key: "kaito-kid", label: "كايتو كيد (Kaito Kid)", url: "/assets/aistudio/image_2c7f09d7.png" },
   { key: "mothari-logo", label: "شعار الموقع (Mothari)", url: "/assets/aistudio/image_71736792.png" },
 ];
 
@@ -33,11 +46,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 29,
         episodeNumber: 1120,
         title: "لغز الكنز المفقود في القصر القديم",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-        watchLinks: [
-          { quality: "1080p FHD", url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4" },
-          { quality: "720p HD", url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4" }
-        ],
+        link: "",
+        watchLinks: [],
         duration: "24:30",
         releaseDate: "2026-10-15",
         status: "published",
@@ -55,10 +65,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 29,
         episodeNumber: 1121,
         title: "تحدي كايتو كيد وجوهرة القمر القرمزي",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",
-        watchLinks: [
-          { quality: "1080p FHD", url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4" }
-        ],
+        link: "",
+        watchLinks: [],
         duration: "24:10",
         releaseDate: "2026-10-22",
         status: "published",
@@ -76,7 +84,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 27,
         episodeNumber: 1077,
         title: "مكيدة المنظمة السوداء: الصيد",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
+        link: "",
+        watchLinks: [],
         duration: "24:45",
         releaseDate: "2023-03-25",
         status: "published",
@@ -94,7 +103,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 21,
         episodeNumber: 701,
         title: "قطار الغموض الأسود — المغادرة",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
+        link: "",
+        watchLinks: [],
         duration: "48:00",
         releaseDate: "2013-07-13",
         status: "published",
@@ -112,7 +122,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 12,
         episodeNumber: 345,
         title: "المواجهة المباشرة مع المنظمة السوداء: لغزان في ليلة اكتمال القمر",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+        link: "",
+        watchLinks: [],
         duration: "110:00",
         releaseDate: "2004-01-05",
         status: "published",
@@ -130,7 +141,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 1,
         episodeNumber: 11,
         title: "جريمة سوناتا ضوء القمر",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+        link: "",
+        watchLinks: [],
         duration: "48:00",
         releaseDate: "1996-04-08",
         status: "published",
@@ -148,7 +160,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 1,
         episodeNumber: 1,
         title: "جريمة في قطار الموت",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+        link: "",
+        watchLinks: [],
         duration: "24:20",
         releaseDate: "1996-01-08",
         status: "published",
@@ -166,11 +179,12 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 29,
         episodeNumber: 1122,
         title: "مواجهة في برج طوكيو (مسودة قيد التدقيق)",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+        link: "",
+        watchLinks: [],
         duration: "25:00",
         releaseDate: "2026-12-10",
         status: "draft",
-        adminNotes: "الحلقة قيد التدقيق النهائي ورفع نسخة Google Drive 1080p.",
+        adminNotes: "الحلقة قيد التدقيق النهائي وإضافة روابط Google Drive و MEGA.",
         staff: "فريق موثاري",
         description: "حلقة خاصة لم تُنشر بعد للزوار.",
         type: "manga",
@@ -197,10 +211,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 1,
         episodeNumber: 27,
         title: "نجم الخماسي بمليون دولار (The Million-dollar Pentagram)",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
-        watchLinks: [
-          { quality: "Blu-ray 1080p", url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4" }
-        ],
+        link: "",
+        watchLinks: [],
         duration: "110:00",
         releaseDate: "2024-04-12",
         status: "published",
@@ -218,10 +230,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 1,
         episodeNumber: 26,
         title: "الغواصة الحديدية السوداء (Black Iron Submarine)",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
-        watchLinks: [
-          { quality: "Blu-ray 1080p", url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4" }
-        ],
+        link: "",
+        watchLinks: [],
         duration: "109:00",
         releaseDate: "2023-04-14",
         status: "published",
@@ -239,7 +249,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 1,
         episodeNumber: 25,
         title: "عروس هالوين (The Bride of Halloween)",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+        link: "",
+        watchLinks: [],
         duration: "110:00",
         releaseDate: "2022-04-15",
         status: "published",
@@ -257,7 +268,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 1,
         episodeNumber: 24,
         title: "الرصاصة القرمزية (The Scarlet Bullet)",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",
+        link: "",
+        watchLinks: [],
         duration: "110:00",
         releaseDate: "2021-04-16",
         status: "published",
@@ -275,7 +287,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 1,
         episodeNumber: 13,
         title: "المطارد الأسود (The Raven Chaser)",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+        link: "",
+        watchLinks: [],
         duration: "111:00",
         releaseDate: "2009-04-18",
         status: "published",
@@ -293,7 +306,8 @@ export const INITIAL_SHOWS: Show[] = [
         seasonNumber: 1,
         episodeNumber: 6,
         title: "خيال شارع بيكر (The Phantom of Baker Street)",
-        link: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+        link: "",
+        watchLinks: [],
         duration: "107:00",
         releaseDate: "2002-04-20",
         status: "published",

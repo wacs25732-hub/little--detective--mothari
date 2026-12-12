@@ -1,0 +1,287 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Google member profile and personal display preferences, strictly private to the owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Member display name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Member email address (owner-only PII)."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Profile avatar URL."
+        },
+        "phoneMode": {
+          "type": "boolean",
+          "description": "Preferred phone layout toggle."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["ar", "en"],
+          "maxLength": 2,
+          "description": "Preferred interface language."
+        },
+        "preferredPlayer": {
+          "type": "string",
+          "enum": ["drive", "mega"],
+          "maxLength": 10,
+          "description": "Preferred stream player engine (Google Drive or MEGA)."
+        },
+        "quizBestPct": {
+          "type": "integer",
+          "description": "Best Detective Quiz percentage score (0-100)."
+        },
+        "quizzesCompleted": {
+          "type": "integer",
+          "description": "Total completed Detective Quiz rounds."
+        },
+        "emailAlertsEnabled": {
+          "type": "boolean",
+          "description": "Whether email alerts for newly published episodes/movies are enabled."
+        },
+        "alertEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Recipient email address for new episode email alerts."
+        },
+        "browserNotifications": {
+          "type": "boolean",
+          "description": "Whether browser push/in-app alerts for new episodes are enabled."
+        },
+        "notifyEpisodes": {
+          "type": "boolean",
+          "description": "Notify on new anime episodes."
+        },
+        "notifyMovies": {
+          "type": "boolean",
+          "description": "Notify on new Detective Conan movies."
+        },
+        "notifySpecials": {
+          "type": "boolean",
+          "description": "Notify on special episodes and OVAs."
+        },
+        "notifyCanonOnly": {
+          "type": "boolean",
+          "description": "Restrict episode alerts to manga canon releases."
+        },
+        "alertFrequency": {
+          "type": "string",
+          "enum": ["instant", "daily", "weekly"],
+          "maxLength": 10,
+          "description": "Email alert delivery frequency."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "phoneMode",
+        "language",
+        "preferredPlayer",
+        "quizBestPct",
+        "quizzesCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EpisodeWatchState": {
+      "title": "EpisodeWatchState",
+      "description": "Per-episode favorite status and watch progress owned by an authenticated member.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "episodeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Episode or movie ID."
+        },
+        "isFavorite": {
+          "type": "boolean",
+          "description": "Whether the item is in favorites."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the item is marked 100% watched."
+        },
+        "currentSeconds": {
+          "type": "integer",
+          "description": "Playback position in seconds."
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Total duration in seconds."
+        },
+        "progressPct": {
+          "type": "integer",
+          "description": "Completion percentage (0-100)."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["drive", "mega", "manual"],
+          "maxLength": 10,
+          "description": "Source that recorded progress."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "episodeId",
+        "isFavorite",
+        "completed",
+        "currentSeconds",
+        "durationSeconds",
+        "progressPct",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SceneBookmark": {
+      "title": "SceneBookmark",
+      "description": "Timestamped deduction scene bookmark saved by an authenticated member.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "bookmarkId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Bookmark ID matching document ID."
+        },
+        "episodeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target episode or movie ID."
+        },
+        "seconds": {
+          "type": "integer",
+          "description": "Scene timestamp in seconds."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "User label for the bookmarked scene."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "bookmarkId",
+        "episodeId",
+        "seconds",
+        "label",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchDayLog": {
+      "title": "WatchDayLog",
+      "description": "Daily watch minutes log bucket (YYYY-MM-DD) for an authenticated member.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Local YYYY-MM-DD date key."
+        },
+        "minutes": {
+          "type": "integer",
+          "description": "Active watched minutes on that date."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "dateKey", "minutes", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private member profile, preferences, and quiz stats document."
+    },
+    "/users/{userId}/episodeStates/{episodeId}": {
+      "schema": { "$ref": "#/entities/EpisodeWatchState" },
+      "description": "Per-episode favorite and playback progress documents owned by the user."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/SceneBookmark" },
+      "description": "Deduction scene timestamp bookmarks owned by the user."
+    },
+    "/users/{userId}/watchDays/{dateKey}": {
+      "schema": { "$ref": "#/entities/WatchDayLog" },
+      "description": "Daily watch-time log entries owned by the user."
+    }
+  }
+}

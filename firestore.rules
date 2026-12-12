@@ -1,0 +1,335 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // =========================================================================
+    // Global Default-Deny Catch-All
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Security Primitives
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(key) {
+      return key is string && key.size() == 10 && key.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Synchronicity with firebase-blueprint.json)
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'phoneMode',
+          'language',
+          'preferredPlayer',
+          'quizBestPct',
+          'quizzesCompleted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'phoneMode',
+          'language',
+          'preferredPlayer',
+          'quizBestPct',
+          'quizzesCompleted',
+          'emailAlertsEnabled',
+          'alertEmail',
+          'browserNotifications',
+          'notifyEpisodes',
+          'notifyMovies',
+          'notifySpecials',
+          'notifyCanonOnly',
+          'alertFrequency',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.phoneMode is bool
+        && data.language is string && data.language.size() <= 2 && data.language in ['ar', 'en']
+        && data.preferredPlayer is string && data.preferredPlayer.size() <= 10 && data.preferredPlayer in ['drive', 'mega']
+        && data.quizBestPct is int && data.quizBestPct >= 0 && data.quizBestPct <= 100
+        && data.quizzesCompleted is int && data.quizzesCompleted >= 0 && data.quizzesCompleted <= 1000000
+        && (!('emailAlertsEnabled' in data) || data.emailAlertsEnabled is bool)
+        && (!('alertEmail' in data) || (data.alertEmail is string && data.alertEmail.size() <= 254))
+        && (!('browserNotifications' in data) || data.browserNotifications is bool)
+        && (!('notifyEpisodes' in data) || data.notifyEpisodes is bool)
+        && (!('notifyMovies' in data) || data.notifyMovies is bool)
+        && (!('notifySpecials' in data) || data.notifySpecials is bool)
+        && (!('notifyCanonOnly' in data) || data.notifyCanonOnly is bool)
+        && (!('alertFrequency' in data) || (data.alertFrequency is string && data.alertFrequency.size() <= 10 && data.alertFrequency in ['instant', 'daily', 'weekly']))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEpisodeWatchState(data, userId, episodeId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'episodeId',
+          'isFavorite',
+          'completed',
+          'currentSeconds',
+          'durationSeconds',
+          'progressPct',
+          'source',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'episodeId',
+          'isFavorite',
+          'completed',
+          'currentSeconds',
+          'durationSeconds',
+          'progressPct',
+          'source',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.episodeId)
+        && data.episodeId == episodeId
+        && data.isFavorite is bool
+        && data.completed is bool
+        && data.currentSeconds is int && data.currentSeconds >= 0 && data.currentSeconds <= 86400
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400
+        && data.progressPct is int && data.progressPct >= 0 && data.progressPct <= 100
+        && data.source is string && data.source.size() <= 10 && data.source in ['drive', 'mega', 'manual']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSceneBookmark(data, userId, bookmarkId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'bookmarkId',
+          'episodeId',
+          'seconds',
+          'label',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'bookmarkId',
+          'episodeId',
+          'seconds',
+          'label',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.bookmarkId)
+        && data.bookmarkId == bookmarkId
+        && isValidId(data.episodeId)
+        && data.seconds is int && data.seconds >= 0 && data.seconds <= 86400
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 140
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchDayLog(data, userId, dateKey) {
+      return data.keys().hasAll(['ownerId', 'dateKey', 'minutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'dateKey', 'minutes', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidDateKey(data.dateKey)
+        && data.dateKey == dateKey
+        && data.minutes is int && data.minutes >= 0 && data.minutes <= 1440
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Users Root & Private Subcollections (Strict Owner-Only PII Isolation)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'email',
+            'photoURL',
+            'phoneMode',
+            'language',
+            'preferredPlayer',
+            'quizBestPct',
+            'quizzesCompleted',
+            'emailAlertsEnabled',
+            'alertEmail',
+            'browserNotifications',
+            'notifyEpisodes',
+            'notifyMovies',
+            'notifySpecials',
+            'notifyCanonOnly',
+            'alertFrequency',
+            'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      match /episodeStates/{episodeId} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(episodeId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(episodeId)
+          && isValidEpisodeWatchState(incoming(), userId, episodeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(episodeId)
+          && isValidEpisodeWatchState(incoming(), userId, episodeId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().episodeId == existing().episodeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'isFavorite',
+            'completed',
+            'currentSeconds',
+            'durationSeconds',
+            'progressPct',
+            'source',
+            'updatedAt'
+          ])
+          && hasParentUser(userId);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(episodeId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+      }
+
+      match /bookmarks/{bookmarkId} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookmarkId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookmarkId)
+          && isValidSceneBookmark(incoming(), userId, bookmarkId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookmarkId)
+          && isValidSceneBookmark(incoming(), userId, bookmarkId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().bookmarkId == existing().bookmarkId
+          && incoming().episodeId == existing().episodeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'seconds',
+            'label',
+            'updatedAt'
+          ])
+          && hasParentUser(userId);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookmarkId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+      }
+
+      match /watchDays/{dateKey} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isValidWatchDayLog(incoming(), userId, dateKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isValidWatchDayLog(incoming(), userId, dateKey)
+          && incoming().ownerId == existing().ownerId
+          && incoming().dateKey == existing().dateKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['minutes', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+      }
+    }
+  }
+}

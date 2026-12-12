@@ -431,6 +431,17 @@ export default function ReactiveBackground({
     };
   }, [phoneMode]);
 
+  const tabCharacterArt: Record<ReactiveBackgroundProps["activeTab"], string> = {
+    all: "/assets/aistudio/image_acbfe2df.png",
+    episodes: "/assets/aistudio/image_b7b068f4.png",
+    movies: "/assets/aistudio/image_ce65e45b.png",
+    specials: "/assets/aistudio/image_2c7f09d7.png",
+    characters: "/assets/aistudio/image_94e5c9d4.png",
+    news: "/assets/aistudio/image_5f1ffbf4.png",
+    stats: "/assets/aistudio/image_409d76cf.png",
+  };
+  const activeCharacterBackdrop = tabCharacterArt[activeTab] || tabCharacterArt.all;
+
   return (
     <div
       className="fixed inset-0 z-0 pointer-events-none overflow-hidden select-none"
@@ -454,6 +465,25 @@ export default function ReactiveBackground({
           referrerPolicy="no-referrer"
           decoding="async"
           className="w-full h-full object-cover object-[center_20%] opacity-[0.26] saturate-95 contrast-110"
+        />
+      </div>
+
+      {/* Subtle Tab-Synced Character Atmosphere Layer (blended smoothly) */}
+      <div
+        className="absolute inset-y-0 end-0 w-[44vw] max-w-[540px] opacity-[0.11] transition-opacity duration-500"
+        style={{
+          WebkitMaskImage:
+            "radial-gradient(ellipse 75% 75% at 62% 38%, rgba(0,0,0,1) 18%, rgba(0,0,0,0.45) 54%, transparent 88%)",
+          maskImage:
+            "radial-gradient(ellipse 75% 75% at 62% 38%, rgba(0,0,0,1) 18%, rgba(0,0,0,0.45) 54%, transparent 88%)",
+        }}
+      >
+        <img
+          src={activeCharacterBackdrop}
+          alt=""
+          referrerPolicy="no-referrer"
+          decoding="async"
+          className="w-full h-full object-cover object-top saturate-90"
         />
       </div>
 

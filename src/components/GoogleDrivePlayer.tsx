@@ -6,8 +6,10 @@ import {
   getDriveDownloadLink,
   getDrivePreviewLink,
   getDriveViewLink,
-  isDirectVideoUrl,
+  getMegaEmbedLink,
+  getMegaViewLink,
   isGoogleDriveUrl,
+  isMegaUrl,
   resolveImageKey,
   buildEpisodeShareUrl,
   copyTextToClipboard,
@@ -16,12 +18,13 @@ import { useAppContext } from "../AppContext";
 import { t, translateEpisodeType } from "../lib/i18n";
 import {
   formatTimestamp,
+  parseDurationMinutes,
   parseTimestampInput,
   TimestampBookmark,
   useLibrary,
 } from "../lib/useLibrary";
-import { isLocalMediaRef } from "../lib/localMediaStore";
-import CustomVideoPlayer from "./CustomVideoPlayer";
+import { getEpisodeWatchState } from "../lib/watchProgress";
+import { getVerifiedCloudUid, updateUserPreferencesInCloud } from "../lib/firestoreVault";
 import {
   X,
   ExternalLink,
@@ -54,6 +57,9 @@ import {
   Brain,
   Star,
   Users,
+  CheckCircle2,
+  Cloud,
+  RefreshCw,
 } from "lucide-react";
 
 interface GoogleDrivePlayerProps {
@@ -119,27 +125,115 @@ export default function GoogleDrivePlayer({
   hasNext = false,
 }: GoogleDrivePlayerProps) {
   const { language, phoneMode, togglePhoneMode } = useAppContext();
-  const { favorites, bookmarks, toggleFavorite, addBookmark, removeBookmark } = useLibrary();
+  const {
+    favorites,
+    watched,
+    bookmarks,
+    progressMap,
+    toggleFavorite,
+    toggleWatched,
+    updatePlaybackProgress,
+    addBookmark,
+    removeBookmark,
+  } = useLibrary();
   const isItemFavorite = favorites.includes(item.id);
+  const watchedSet = useMemo(() => new Set(watched), [watched]);
+  const itemWatchState = useMemo(
+    () => getEpisodeWatchState(item, watchedSet, progressMap),
+    [item, watchedSet, progressMap]
+  );
   const episodeBookmarks = useMemo(
     () => bookmarks.filter((b) => b.episodeId === item.id),
     [bookmarks, item.id]
   );
-  const sources =
-    item.watchLinks && item.watchLinks.length > 0
-      ? item.watchLinks
-      : [{ quality: isGoogleDriveUrl(item.link) ? "Google Drive" : "HD Stream", url: item.link }];
 
-  const [selectedSourceIndex, setSelectedSourceIndex] = useState(0);
-  const [playerEngine, setPlayerEngine] = useState<"drive" | "moktada">(() => {
+  const isMovie = item.type === "movie" || item.showId === "conan-movies";
+
+  const { driveSources, megaSources } = useMemo(() => {
+    const rawList =
+      item.watchLinks && item.watchLinks.length > 0
+        ? item.watchLinks.map((s) => ({ ...s }))
+        : item.link
+        ? [
+            {
+              quality: isGoogleDriveUrl(item.link)
+                ? "Google Drive"
+                : isMegaUrl(item.link)
+                ? "MEGA"
+                : "Stream",
+              url: item.link,
+            },
+          ]
+        : [];
+
+    if (item.link && !rawList.some((s) => s.url === item.link)) {
+      rawList.unshift({
+        quality: isGoogleDriveUrl(item.link)
+          ? "Google Drive"
+          : isMegaUrl(item.link)
+          ? "MEGA"
+          : "Stream",
+        url: item.link,
+      });
+    }
+
+    const dedup = new Set<string>();
+    const drives: Array<{ quality: string; url: string }> = [];
+    const megas: Array<{ quality: string; url: string }> = [];
+
+    for (const s of rawList) {
+      const url = (s?.url || "").trim();
+      if (!url || dedup.has(url)) continue;
+      if (isGoogleDriveUrl(url)) {
+        dedup.add(url);
+        drives.push({ quality: s.quality || "Google Drive", url });
+      } else if (isMegaUrl(url)) {
+        dedup.add(url);
+        megas.push({ quality: s.quality || "MEGA", url });
+      }
+    }
+
+    return { driveSources: drives, megaSources: megas };
+  }, [item.watchLinks, item.link]);
+
+  const hasDrive = driveSources.length > 0;
+  const hasMega = megaSources.length > 0;
+  const hasAnySource = hasDrive || hasMega;
+
+  const [playerEngine, setPlayerEngine] = useState<"drive" | "mega">(() => {
     try {
       const saved = localStorage.getItem("conan_player_engine");
-      return saved === "moktada" ? "moktada" : "drive";
+      if (saved === "mega" && hasMega) return "mega";
+      if (saved === "drive" && hasDrive) return "drive";
     } catch {
-      return "drive";
+      /* ignore storage errors */
     }
+    return hasDrive ? "drive" : hasMega ? "mega" : "drive";
   });
+
+  const engineSources = useMemo(
+    () => (playerEngine === "mega" ? megaSources : driveSources),
+    [playerEngine, megaSources, driveSources]
+  );
+  const sources = useMemo(
+    () => (engineSources.length > 0 ? engineSources : [...driveSources, ...megaSources]),
+    [engineSources, driveSources, megaSources]
+  );
+
+  const [selectedSourceIndex, setSelectedSourceIndex] = useState(0);
+  const activeSource = sources[selectedSourceIndex] || sources[0];
+  const activeUrl = activeSource?.url || "";
+
+  const isActiveMega = playerEngine === "mega" && isMegaUrl(activeUrl);
+  const isDrive = Boolean(extractDriveFileId(activeUrl)) && !isActiveMega;
+  const embedSrc = isActiveMega
+    ? getMegaEmbedLink(activeUrl)
+    : activeUrl && isGoogleDriveUrl(activeUrl)
+    ? getDrivePreviewLink(activeUrl)
+    : "";
+
   const [isLoadingFrame, setIsLoadingFrame] = useState(true);
+  const [frameNonce, setFrameNonce] = useState(0);
   const [theaterMode, setTheaterMode] = useState(false);
   const [showPlaylist, setShowPlaylist] = useState(true);
   const [compactList, setCompactList] = useState(false);
@@ -150,7 +244,6 @@ export default function GoogleDrivePlayer({
   const [openMenu, setOpenMenu] = useState<"quality" | "speed" | null>(null);
 
   // Deduction scene timestamp bookmarks
-  const [seekTarget, setSeekTarget] = useState<{ seconds: number; nonce: number } | null>(null);
   const [showBookmarkForm, setShowBookmarkForm] = useState(false);
   const [bookmarkTimeInput, setBookmarkTimeInput] = useState("00:00");
   const [bookmarkLabelInput, setBookmarkLabelInput] = useState("");
@@ -167,94 +260,106 @@ export default function GoogleDrivePlayer({
   const [hoverRating, setHoverRating] = useState<number | null>(null);
 
   const playerViewportRef = useRef<HTMLDivElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
   const activeListItemRef = useRef<HTMLButtonElement>(null);
   const controlsMenuRef = useRef<HTMLDivElement>(null);
 
-  const activeSource = sources[selectedSourceIndex] || sources[0];
-  const activeUrl = activeSource?.url || item.link || "";
-  const driveSource = useMemo(
-    () => sources.find((s) => isGoogleDriveUrl(s.url)) || null,
-    [sources]
-  );
-  const directSource = useMemo(
-    () => sources.find((s) => isDirectVideoUrl(s.url) && !isGoogleDriveUrl(s.url)) || null,
-    [sources]
-  );
-  const driveFileId = extractDriveFileId(activeUrl) || extractDriveFileId(driveSource?.url || "");
-  const isDrive = Boolean(driveFileId);
-  const isMp4 = isDirectVideoUrl(activeUrl);
-  const driveEmbedUrl = driveSource?.url || (isGoogleDriveUrl(activeUrl) ? activeUrl : "");
-  const embedSrc = driveEmbedUrl ? getDrivePreviewLink(driveEmbedUrl) : "";
-  const moktadaSrc = useMemo(() => {
-    if (isMp4 && !isGoogleDriveUrl(activeUrl)) return activeUrl;
-    if (directSource) return directSource.url;
-    if (driveFileId) return `/api/media/drive/${driveFileId}`;
-    return activeUrl;
-  }, [isMp4, activeUrl, directSource, driveFileId]);
-  const moktadaUsesDriveProxy = Boolean(driveFileId) && (!isMp4 || isGoogleDriveUrl(activeUrl)) && !directSource;
-  const usingMoktada = playerEngine === "moktada";
-
-  const handleSelectEngine = useCallback((engine: "drive" | "moktada") => {
+  const handleSelectEngine = useCallback((engine: "drive" | "mega") => {
     setPlayerEngine(engine);
-    setIsLoadingFrame(engine === "drive");
+    setSelectedSourceIndex(0);
+    setIsLoadingFrame(true);
     try {
       localStorage.setItem("conan_player_engine", engine);
     } catch {
       /* ignore storage errors */
     }
+    const uid = getVerifiedCloudUid();
+    if (uid) {
+      void updateUserPreferencesInCloud(uid, { preferredPlayer: engine }).catch(() => {
+        /* non-blocking preference sync */
+      });
+    }
   }, []);
 
-  const isMovie = item.type === "movie" || item.showId === "conan-movies";
+  const expectedDurationSeconds = useMemo(
+    () => parseDurationMinutes(item.duration, isMovie) * 60,
+    [item.duration, isMovie]
+  );
+  const completedNoticeShownRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    completedNoticeShownRef.current = itemWatchState.completed ? item.id : null;
+  }, [item.id, itemWatchState.completed]);
+
+  // Foreground watch tracker for Google Drive & MEGA embeds
+  useEffect(() => {
+    if (!embedSrc || itemWatchState.completed) return;
+    let activeSeconds = itemWatchState.currentSeconds || 0;
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      activeSeconds += 15;
+      const result = updatePlaybackProgress(
+        item.id,
+        activeSeconds,
+        expectedDurationSeconds,
+        playerEngine
+      );
+      if (result.justCompleted && completedNoticeShownRef.current !== item.id) {
+        completedNoticeShownRef.current = item.id;
+        toast.success(t(language, "autoCompletedToast"));
+        setShowPostEpisodeQuizBanner(true);
+      }
+    }, 15000);
+    return () => window.clearInterval(intervalId);
+  }, [
+    playerEngine,
+    embedSrc,
+    item.id,
+    itemWatchState.completed,
+    itemWatchState.currentSeconds,
+    expectedDurationSeconds,
+    updatePlaybackProgress,
+    language,
+  ]);
+
   const numberLabel = isMovie
     ? `${t(language, "movieLabel")} ${item.episodeNumber.toString().padStart(2, "0")}`
     : `${t(language, "ep")} ${item.episodeNumber.toString().padStart(2, "0")}`;
 
   useEffect(() => {
+    let nextEngine: "drive" | "mega" = hasDrive ? "drive" : hasMega ? "mega" : "drive";
+    try {
+      const saved = localStorage.getItem("conan_player_engine");
+      if (saved === "mega" && hasMega) nextEngine = "mega";
+      else if (saved === "drive" && hasDrive) nextEngine = "drive";
+    } catch {
+      /* ignore */
+    }
+    setPlayerEngine(nextEngine);
+
+    const targetList = nextEngine === "mega" ? megaSources : driveSources;
     const matchedIdx =
       preferredResolution !== "Auto"
-        ? sources.findIndex((s) =>
+        ? targetList.findIndex((s) =>
             s.quality.toLowerCase().includes(preferredResolution.toLowerCase().replace("p", ""))
           )
         : -1;
-    const nextIdx = matchedIdx >= 0 ? matchedIdx : 0;
-    setSelectedSourceIndex(nextIdx);
+    setSelectedSourceIndex(matchedIdx >= 0 ? matchedIdx : 0);
 
-    const initialUrl = sources[nextIdx]?.url || item.link || "";
-    const hasOnlyDirect = isDirectVideoUrl(initialUrl) && !isGoogleDriveUrl(initialUrl);
-    if (hasOnlyDirect) {
-      setPlayerEngine("moktada");
-    } else {
-      try {
-        const saved = localStorage.getItem("conan_player_engine");
-        setPlayerEngine(saved === "moktada" ? "moktada" : "drive");
-      } catch {
-        setPlayerEngine("drive");
-      }
-    }
-
-    setSeekTarget(null);
     setShowBookmarkForm(false);
     setBookmarkTimeInput("00:00");
     setBookmarkLabelInput("");
     setShowPostEpisodeQuizBanner(false);
     setHoverRating(null);
-    setIsLoadingFrame(true);
+    setIsLoadingFrame(Boolean(hasDrive || hasMega));
     setOpenMenu(null);
-  }, [item.id]);
+  }, [item.id, hasDrive, hasMega, driveSources, megaSources, preferredResolution]);
 
-  const openQuickBookmarkForm = useCallback(
-    (explicitSeconds?: number) => {
-      const liveTime =
-        typeof explicitSeconds === "number"
-          ? explicitSeconds
-          : videoRef.current?.currentTime ?? 0;
-      setBookmarkTimeInput(formatTimestamp(liveTime));
-      setShowBookmarkForm(true);
-      window.setTimeout(() => bookmarkLabelRef.current?.focus(), 40);
-    },
-    []
-  );
+  const openQuickBookmarkForm = useCallback((explicitSeconds?: number) => {
+    const fallbackSecs = typeof explicitSeconds === "number" ? explicitSeconds : 0;
+    setBookmarkTimeInput(formatTimestamp(fallbackSecs));
+    setShowBookmarkForm(true);
+    window.setTimeout(() => bookmarkLabelRef.current?.focus(), 40);
+  }, []);
 
   const handleSaveBookmark = useCallback(
     (e?: React.FormEvent) => {
@@ -278,29 +383,23 @@ export default function GoogleDrivePlayer({
 
   const handleJumpToBookmark = useCallback(
     (bm: TimestampBookmark) => {
-      if (playerEngine !== "moktada") {
-        handleSelectEngine("moktada");
-      }
-      setSeekTarget({ seconds: bm.seconds, nonce: Date.now() });
       playerViewportRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      toast(`${t(language, "jumpToScene")}: ${formatTimestamp(bm.seconds)} · ${bm.label}`);
     },
-    [handleSelectEngine, playerEngine]
+    [language]
   );
 
   useEffect(() => {
-    setIsLoadingFrame(true);
-  }, [activeUrl]);
+    setIsLoadingFrame(Boolean(embedSrc));
+  }, [embedSrc, frameNonce]);
 
   useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.playbackRate = playbackSpeed;
-    }
     try {
       localStorage.setItem("conan_playback_speed", String(playbackSpeed));
     } catch {
       /* ignore storage failures */
     }
-  }, [playbackSpeed, activeUrl]);
+  }, [playbackSpeed]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -318,9 +417,6 @@ export default function GoogleDrivePlayer({
     (nextSpeed: number) => {
       setPlaybackSpeed(nextSpeed);
       setOpenMenu(null);
-      if (videoRef.current) {
-        videoRef.current.playbackRate = nextSpeed;
-      }
       toast.success(
         `${t(language, "playbackSpeed")}: ${nextSpeed === 1 ? t(language, "normalSpeed") : `${nextSpeed}x`}`
       );
@@ -421,26 +517,7 @@ export default function GoogleDrivePlayer({
     setIsCapturing(true);
 
     try {
-      // 1. Direct HTML5 <video> frame capture when CORS permits
-      if (isMp4 && !isDrive && videoRef.current && videoRef.current.readyState >= 2) {
-        try {
-          const vid = videoRef.current;
-          const canvas = document.createElement("canvas");
-          canvas.width = vid.videoWidth || 1280;
-          canvas.height = vid.videoHeight || 720;
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL("image/png");
-            saveScreenshotResult(dataUrl);
-            return;
-          }
-        } catch {
-          // Cross-origin video tainted canvas; fall through to display capture
-        }
-      }
-
-      // 2. Browser Tab Capture cropped precisely to the video player viewport
+      // Browser Tab Capture cropped precisely to the video player viewport
       if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
         toast.error(t(language, "screenshotBlocked"));
         return;
@@ -496,7 +573,7 @@ export default function GoogleDrivePlayer({
     } finally {
       setIsCapturing(false);
     }
-  }, [isCapturing, isDrive, isMp4, language, saveScreenshotResult]);
+  }, [isCapturing, language, saveScreenshotResult]);
 
   const handleCopyShot = async (shot: CapturedScreenshot) => {
     try {
@@ -560,10 +637,10 @@ export default function GoogleDrivePlayer({
   const downloadLinks =
     item.downloadLinks && item.downloadLinks.length > 0
       ? item.downloadLinks
-      : isDrive
+      : isActiveMega && activeUrl
+      ? [{ quality: "MEGA", url: getMegaViewLink(activeUrl) }]
+      : isDrive && activeUrl
       ? [{ quality: "Google Drive", url: getDriveDownloadLink(activeUrl) }]
-      : activeUrl && !isLocalMediaRef(activeUrl)
-      ? [{ quality: t(language, "download"), url: activeUrl }]
       : [];
 
   // Build range chunks for the side episode list when playlist is large
@@ -763,7 +840,7 @@ export default function GoogleDrivePlayer({
                 : "lg:col-span-12 min-w-0"
             }
           >
-            {/* Attached Player Header Bar: Engine Switcher (Google Drive vs moktada) + Actions */}
+            {/* Attached Player Header Bar: Engine Switcher (Google Drive vs MEGA) + Actions */}
             <div
               className={`bg-[#0B0F18] border border-white/10 border-b-0 rounded-t-xl flex justify-between gap-2.5 ${
                 phoneMode
@@ -771,7 +848,7 @@ export default function GoogleDrivePlayer({
                   : "flex-wrap items-center px-4 py-3 gap-3"
               }`}
             >
-              <div className="flex items-center justify-between gap-3 min-w-0">
+              <div className="flex items-center justify-between gap-3 min-w-0 flex-wrap">
                 <div className="min-w-0">
                   <span className="text-[11px] text-slate-400 block leading-tight">
                     {t(language, "watchingNow")}
@@ -784,37 +861,42 @@ export default function GoogleDrivePlayer({
                   </div>
                 </div>
 
-                {/* Viewer Engine Selector: Google Drive vs moktada */}
+                {/* Dual Stream Engine Switcher: Google Drive & MEGA */}
                 <div
-                  className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#07090E] border border-white/15 shrink-0"
+                  className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#07090E] border border-white/10 shrink-0"
                   role="group"
                   aria-label={t(language, "playerEngine")}
                 >
                   <button
                     type="button"
-                    data-sfx="chime"
+                    data-sfx="tab"
+                    disabled={!hasDrive}
                     onClick={() => handleSelectEngine("drive")}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      playerEngine === "drive"
-                        ? "bg-red-600 text-white shadow"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                      playerEngine === "drive" && hasDrive
+                        ? "bg-red-600 text-white shadow-md shadow-red-600/25"
                         : "text-slate-300 hover:text-white hover:bg-white/5"
                     }`}
+                    title={t(language, "switchToDrive")}
                   >
                     <HardDrive className="w-3.5 h-3.5" />
                     <span>{t(language, "playerDrive")}</span>
                   </button>
+
                   <button
                     type="button"
-                    data-sfx="chime"
-                    onClick={() => handleSelectEngine("moktada")}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                      playerEngine === "moktada"
-                        ? "bg-red-600 text-white shadow"
+                    data-sfx="tab"
+                    disabled={!hasMega}
+                    onClick={() => handleSelectEngine("mega")}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                      playerEngine === "mega" && hasMega
+                        ? "bg-red-600 text-white shadow-md shadow-red-600/25"
                         : "text-slate-300 hover:text-white hover:bg-white/5"
                     }`}
+                    title={t(language, "switchToMega")}
                   >
-                    <Play className="w-3 h-3 fill-current" />
-                    <span>{t(language, "playerMoktada")}</span>
+                    <Cloud className="w-3.5 h-3.5" />
+                    <span>{t(language, "playerMega")}</span>
                   </button>
                 </div>
               </div>
@@ -947,6 +1029,50 @@ export default function GoogleDrivePlayer({
                   type="button"
                   data-sfx="success"
                   onClick={() => {
+                    const nowWatched = toggleWatched(
+                      item.id,
+                      parseDurationMinutes(item.duration, isMovie)
+                    );
+                    toast(
+                      t(
+                        language,
+                        nowWatched ? "markedWatchedToast" : "unmarkedWatchedToast"
+                      )
+                    );
+                  }}
+                  aria-pressed={itemWatchState.completed}
+                  aria-label={
+                    itemWatchState.completed
+                      ? t(language, "markAsUnwatched")
+                      : t(language, "markAsWatched")
+                  }
+                  title={
+                    itemWatchState.completed
+                      ? t(language, "markAsUnwatched")
+                      : t(language, "markAsWatched")
+                  }
+                  className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    itemWatchState.completed
+                      ? "bg-emerald-600/20 border-emerald-500/50 text-emerald-300"
+                      : itemWatchState.status === "in_progress"
+                      ? "bg-red-600/15 border-red-500/40 text-red-200 hover:bg-red-600/25"
+                      : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-200 hover:text-white"
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span className="hidden xl:inline font-mono tabular-nums">
+                    {itemWatchState.completed
+                      ? t(language, "watchStatusWatched")
+                      : itemWatchState.status === "in_progress"
+                      ? `${itemWatchState.progressPct}%`
+                      : t(language, "markAsWatched")}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  data-sfx="success"
+                  onClick={() => {
                     const added = toggleFavorite(item.id);
                     toast(t(language, added ? "addedFav" : "removedFav"));
                   }}
@@ -1065,12 +1191,12 @@ export default function GoogleDrivePlayer({
               </div>
             </div>
 
-            {/* 16:9 Video Frame */}
+            {/* 16:9 Video Frame (Google Drive & MEGA Only) */}
             <div
               ref={playerViewportRef}
               className="relative w-full aspect-video bg-black border border-white/10 rounded-b-xl overflow-hidden shadow-2xl"
             >
-              {isLoadingFrame && !usingMoktada && Boolean(embedSrc) && (
+              {isLoadingFrame && Boolean(embedSrc) && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#07090E] z-10 pointer-events-none">
                   <div className="w-10 h-10 border-2 border-red-600 border-t-transparent rounded-full animate-spin mb-3" />
                   <p className="text-xs text-slate-400 font-mono">{t(language, "loadingStream")}</p>
@@ -1081,53 +1207,73 @@ export default function GoogleDrivePlayer({
                 <div className="absolute inset-0 bg-white/70 z-30 pointer-events-none transition-opacity duration-200" />
               )}
 
-              {usingMoktada ? (
-                <CustomVideoPlayer
-                  episodeId={item.id}
-                  src={moktadaSrc}
-                  title={item.title}
-                  poster={resolveImageKey(item.coverImage, imageLibrary)}
-                  playbackSpeed={playbackSpeed}
-                  onChangeSpeed={handleSpeedChange}
-                  onVideoElementReady={(el) => {
-                    videoRef.current = el;
-                  }}
-                  onCaptureScreenshot={captureScreenshot}
-                  onFallbackToDrive={
-                    embedSrc ? () => handleSelectEngine("drive") : undefined
-                  }
-                  onEnded={() => setShowPostEpisodeQuizBanner(true)}
-                  bookmarks={episodeBookmarks}
-                  seekToSeconds={seekTarget}
-                  onBookmarkCurrentTime={(secs) => openQuickBookmarkForm(secs)}
-                  isDriveStream={moktadaUsesDriveProxy}
-                  phoneMode={phoneMode}
-                  language={language}
-                />
-              ) : embedSrc ? (
-                <iframe
-                  key={embedSrc}
-                  src={embedSrc}
-                  title={item.title}
-                  onLoad={() => setIsLoadingFrame(false)}
-                  allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                  allowFullScreen
-                  className="w-full h-full border-0 bg-black"
-                />
+              {!hasAnySource || !embedSrc ? (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-[#07090E] px-6 text-center space-y-4">
+                  <div className="w-14 h-14 rounded-2xl bg-red-600/15 border border-red-500/35 text-red-400 flex items-center justify-center">
+                    {playerEngine === "mega" ? (
+                      <Cloud className="w-7 h-7" />
+                    ) : (
+                      <HardDrive className="w-7 h-7" />
+                    )}
+                  </div>
+                  <div className="space-y-1.5 max-w-md">
+                    <p className="text-sm font-bold text-white">
+                      {language === "ar"
+                        ? "لا يوجد رابط Google Drive أو MEGA مضاف حالياً"
+                        : "No Google Drive or MEGA source attached"}
+                    </p>
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      {t(language, "noPlayerSourceMsg")}
+                    </p>
+                  </div>
+                  {(hasDrive || hasMega) && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectEngine(hasDrive ? "drive" : "mega")}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <span>{hasDrive ? t(language, "switchToDrive") : t(language, "switchToMega")}</span>
+                    </button>
+                  )}
+                </div>
               ) : (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#07090E] p-5 text-center">
-                  <HardDrive className="w-9 h-9 text-slate-500" />
-                  <p className="text-xs sm:text-sm text-slate-300 max-w-md leading-relaxed">
-                    {t(language, "noDriveSourceMsg")}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectEngine("moktada")}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>{t(language, "switchToMoktada")}</span>
-                  </button>
+                <div className="relative w-full h-full">
+                  <iframe
+                    key={`${embedSrc}-${frameNonce}`}
+                    src={embedSrc}
+                    title={item.title}
+                    onLoad={() => setIsLoadingFrame(false)}
+                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                    allowFullScreen
+                    className="w-full h-full border-0 bg-black"
+                  />
+                  <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 opacity-85 hover:opacity-100 transition-opacity">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsLoadingFrame(true);
+                        setFrameNonce((n) => n + 1);
+                      }}
+                      title={t(language, "retryPlayback")}
+                      className="px-2 py-1 rounded-md bg-black/85 hover:bg-white/20 text-[11px] font-semibold text-slate-200 border border-white/20 transition-colors shadow inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span className="hidden sm:inline">{t(language, "retryPlayback")}</span>
+                    </button>
+                    {activeUrl && (
+                      <a
+                        href={isActiveMega ? getMegaViewLink(activeUrl) : getDriveViewLink(activeUrl)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded-md bg-black/85 hover:bg-white/20 text-[11px] font-semibold text-slate-200 border border-white/20 transition-colors shadow inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>
+                          {isActiveMega ? t(language, "openInMega") : t(language, "openInGoogleDrive")}
+                        </span>
+                      </a>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1329,15 +1475,15 @@ export default function GoogleDrivePlayer({
                   ))}
                 </div>
 
-                {isDrive && (
+                {(isDrive || isActiveMega) && activeUrl && (
                   <a
-                    href={getDriveViewLink(activeUrl)}
+                    href={isActiveMega ? getMegaViewLink(activeUrl) : getDriveViewLink(activeUrl)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-300 hover:text-white bg-[#0D111A] border border-white/10 hover:border-white/25 rounded-lg transition-colors whitespace-nowrap shrink-0"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>{t(language, "openInDrive")}</span>
+                    <span>{isActiveMega ? t(language, "openInMega") : t(language, "openInDrive")}</span>
                   </a>
                 )}
               </div>
@@ -1453,20 +1599,6 @@ export default function GoogleDrivePlayer({
                           className="w-full bg-[#0D111A] border border-white/15 focus:border-amber-500 rounded-lg ps-8 pe-2.5 py-2 text-xs font-mono text-white outline-none"
                         />
                       </div>
-                      {usingMoktada && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setBookmarkTimeInput(
-                              formatTimestamp(videoRef.current?.currentTime ?? 0)
-                            )
-                          }
-                          title={t(language, "currentVideoTime")}
-                          className="px-2 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-mono text-amber-300 whitespace-nowrap cursor-pointer"
-                        >
-                          {t(language, "currentVideoTime")}
-                        </button>
-                      )}
                     </div>
 
                     <input
@@ -1547,11 +1679,9 @@ export default function GoogleDrivePlayer({
                       </div>
                     ))}
                   </div>
-                  {!usingMoktada && (
-                    <p className="text-[11px] text-slate-500">
-                      {t(language, "driveTimestampHint")}
-                    </p>
-                  )}
+                  <p className="text-[11px] text-slate-500">
+                    {t(language, "driveTimestampHint")}
+                  </p>
                 </div>
               )}
             </div>
@@ -1663,10 +1793,8 @@ export default function GoogleDrivePlayer({
                 <div className="flex items-center justify-between">
                   <span>{language === "ar" ? "المصدر" : "Stream Engine"}</span>
                   <span className="text-red-400 font-medium inline-flex items-center gap-1">
-                    <Play className="w-3 h-3 fill-current" />
-                    {usingMoktada
-                      ? t(language, "playerMoktada")
-                      : t(language, "playerDrive")}
+                    {isActiveMega ? <Cloud className="w-3 h-3" /> : <HardDrive className="w-3 h-3" />}
+                    {isActiveMega ? t(language, "playerMega") : t(language, "playerDrive")}
                   </span>
                 </div>
               </div>
@@ -1747,6 +1875,7 @@ export default function GoogleDrivePlayer({
                     ? `${t(language, "movieLabel")} ${ep.episodeNumber}`
                     : `${t(language, "ep")} ${ep.episodeNumber}`;
                   const thumbUrl = resolveImageKey(ep.coverImage, imageLibrary);
+                  const epState = getEpisodeWatchState(ep, watchedSet, progressMap);
 
                   return (
                     <button
@@ -1783,6 +1912,16 @@ export default function GoogleDrivePlayer({
                               <Play className="w-4 h-4 text-white fill-current" />
                             </div>
                           )}
+                          {epState.progressPct > 0 && (
+                            <div className="absolute bottom-0 inset-x-0 h-1 bg-black/60">
+                              <div
+                                className={`h-full ${
+                                  epState.completed ? "bg-emerald-500" : "bg-red-500"
+                                }`}
+                                style={{ width: `${epState.progressPct}%` }}
+                              />
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -1794,6 +1933,14 @@ export default function GoogleDrivePlayer({
                             }`}
                           >
                             <span>{epNumText}</span>
+                            {epState.completed && (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            )}
+                            {!epState.completed && epState.progressPct > 0 && (
+                              <span className="text-[10px] font-mono text-red-400 tabular-nums">
+                                {epState.progressPct}%
+                              </span>
+                            )}
                             {favorites.includes(ep.id) && (
                               <Heart className="w-3 h-3 text-red-500 fill-current shrink-0" />
                             )}

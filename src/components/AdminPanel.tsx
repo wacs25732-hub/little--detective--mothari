@@ -15,9 +15,14 @@ import {
   CommunityStatsSummary,
   EpisodeRatingsMap,
 } from "../types";
-import { extractDriveFileId, resolveImageKey, isDirectVideoUrl } from "../utils";
+import {
+  extractDriveFileId,
+  extractMegaUrlInfo,
+  isGoogleDriveUrl,
+  isMegaUrl,
+  resolveImageKey,
+} from "../utils";
 import { EXPLICIT_IMAGES } from "../lib/initialData";
-import { extractVideoFileMetadata, isLocalMediaRef } from "../lib/localMediaStore";
 import {
   Shield,
   ShieldCheck,
@@ -58,10 +63,25 @@ import {
   Smartphone,
   Monitor,
   Tv,
+  Cloud,
+  Send,
+  Unlink,
 } from "lucide-react";
+import {
+  connectGmailAlerts,
+  disconnectGmailAlerts,
+  getGmailAccessToken,
+} from "../lib/auth";
+import {
+  broadcastEpisodesViaGmail,
+  fetchGmailSubscribersPreview,
+  GmailSubscribersPreview,
+  toGmailEpisodePayload,
+} from "../lib/gmail";
 
 interface AdminPanelProps {
   mode: "admin" | "moderator";
+  roomToken?: string | null;
   shows: Show[];
   news: NewsItem[];
   imageLibrary: ImageLibraryItem[];
@@ -109,12 +129,6 @@ interface AdminPanelProps {
   onAddNews: (newsData: Omit<NewsItem, "id">) => Promise<NewsItem>;
   onUpdateNews: (newsId: string, updatedData: Partial<NewsItem>) => Promise<void>;
   onDeleteNews: (newsId: string) => Promise<void>;
-  onUploadVideoFile: (
-    file: File,
-    onProgress?: (pct: number) => void
-  ) => Promise<
-    { ok: true; url: string; storage: "server" | "local" } | { ok: false; error: string }
-  >;
   triviaQuestions: TriviaQuestion[];
   onAddTriviaQuestion: (payload: {
     questionAr: string;
@@ -194,6 +208,7 @@ const INTERVAL_OPTIONS = [
 
 export default function AdminPanel({
   mode,
+  roomToken,
   shows,
   news,
   imageLibrary,
@@ -217,7 +232,6 @@ export default function AdminPanel({
   onAddNews,
   onUpdateNews,
   onDeleteNews,
-  onUploadVideoFile,
   triviaQuestions,
   onAddTriviaQuestion,
   onUpdateTriviaQuestion,
@@ -248,16 +262,8 @@ export default function AdminPanel({
   const [arc, setArc] = useState<string>("");
   const [coverType, setCoverType] = useState<"key" | "file" | "explicit">("key");
   const [coverImageUrl, setCoverImageUrl] = useState<string>("");
-  const [videoUrl, setVideoUrl] = useState<string>("");
-  const [videoSourceMode, setVideoSourceMode] = useState<"device" | "link">("link");
-  const [isUploadingVideo, setIsUploadingVideo] = useState(false);
-  const [videoUploadProgress, setVideoUploadProgress] = useState(0);
-  const [importedVideoInfo, setImportedVideoInfo] = useState<{
-    name: string;
-    sizeMb: string;
-    resolution?: string;
-    storage?: "server" | "local";
-  } | null>(null);
+  const [driveUrl, setDriveUrl] = useState<string>("");
+  const [megaUrl, setMegaUrl] = useState<string>("");
   const [extraWatchLinks, setExtraWatchLinks] = useState<MediaLink[]>([]);
   const [downloadLinks, setDownloadLinks] = useState<MediaLink[]>([]);
   const [duration, setDuration] = useState<string>("24:00");
@@ -292,6 +298,19 @@ export default function AdminPanel({
   const [newPassword, setNewPassword] = useState("");
   const [feedback, setFeedback] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Gmail Subscriber Notification Broadcast States
+  const [gmailConnectedEmail, setGmailConnectedEmail] = useState<string | null>(
+    () => getGmailAccessToken().email
+  );
+  const [gmailConnected, setGmailConnected] = useState<boolean>(
+    () => Boolean(getGmailAccessToken().token)
+  );
+  const [isConnectingGmail, setIsConnectingGmail] = useState(false);
+  const [broadcastCandidate, setBroadcastCandidate] = useState<Episode | null>(null);
+  const [broadcastPreview, setBroadcastPreview] = useState<GmailSubscribersPreview | null>(null);
+  const [isLoadingBroadcastPreview, setIsLoadingBroadcastPreview] = useState(false);
+  const [isSendingBroadcast, setIsSendingBroadcast] = useState(false);
 
   // Moderator & Admin Image Library States
   const [editingImageKey, setEditingImageKey] = useState<string | null>(null);
@@ -349,7 +368,8 @@ export default function AdminPanel({
   const [charAffiliationFilter, setCharAffiliationFilter] = useState<"all" | CharacterAffiliation>("all");
   const [isSavingChar, setIsSavingChar] = useState(false);
 
-  const detectedDriveId = useMemo(() => extractDriveFileId(videoUrl), [videoUrl]);
+  const detectedDriveId = useMemo(() => extractDriveFileId(driveUrl), [driveUrl]);
+  const detectedMegaInfo = useMemo(() => extractMegaUrlInfo(megaUrl), [megaUrl]);
   const libPreviewResolved = useMemo(
     () => resolveImageKey(libImageUrl, imageLibrary),
     [libImageUrl, imageLibrary]
@@ -366,6 +386,96 @@ export default function AdminPanel({
   const showToast = (message: string, toastType: "success" | "error" = "success") => {
     setFeedback({ message, type: toastType });
     setTimeout(() => setFeedback(null), 4000);
+  };
+
+  const handleConnectAdminGmail = async (): Promise<boolean> => {
+    setIsConnectingGmail(true);
+    try {
+      const res = await connectGmailAlerts();
+      setGmailConnected(Boolean(res.accessToken));
+      setGmailConnectedEmail(res.email || "");
+      showToast(`تم ربط حساب Gmail (${res.email}) لإرسال إشعارات الحلقات للمشتركين.`);
+      return true;
+    } catch (err: any) {
+      showToast(err?.message || "تعذر ربط حساب Gmail.", "error");
+      return false;
+    } finally {
+      setIsConnectingGmail(false);
+    }
+  };
+
+  const handleDisconnectAdminGmail = () => {
+    disconnectGmailAlerts();
+    setGmailConnected(false);
+    setGmailConnectedEmail(null);
+    showToast("تم فصل ربط Gmail مؤقتاً.");
+  };
+
+  const handleOpenBroadcastConfirm = async (ep: Episode) => {
+    let { token } = getGmailAccessToken();
+    if (!token) {
+      const ok = await handleConnectAdminGmail();
+      if (!ok) return;
+      token = getGmailAccessToken().token;
+    }
+    if (!token) return;
+    if (!roomToken) {
+      showToast("يرجى تسجيل الدخول لغرفة الإدارة أو المشرف.", "error");
+      return;
+    }
+
+    setBroadcastCandidate(ep);
+    setBroadcastPreview(null);
+    setIsLoadingBroadcastPreview(true);
+    try {
+      const preview = await fetchGmailSubscribersPreview({
+        roomToken,
+        episodes: [toGmailEpisodePayload(ep)],
+      });
+      setBroadcastPreview(preview);
+    } catch (err: any) {
+      showToast(err?.message || "تعذر تحميل قائمة المشتركين.", "error");
+      setBroadcastCandidate(null);
+    } finally {
+      setIsLoadingBroadcastPreview(false);
+    }
+  };
+
+  const handleConfirmSendGmailBroadcast = async () => {
+    if (!broadcastCandidate || !roomToken) return;
+    const { token } = getGmailAccessToken();
+    if (!token) {
+      setBroadcastCandidate(null);
+      setGmailConnected(false);
+      showToast("انتهت جلسة Gmail، يرجى إعادة الربط.", "error");
+      return;
+    }
+
+    setIsSendingBroadcast(true);
+    try {
+      const result = await broadcastEpisodesViaGmail({
+        gmailToken: token,
+        roomToken,
+        episodes: [toGmailEpisodePayload(broadcastCandidate)],
+      });
+      setBroadcastCandidate(null);
+      setBroadcastPreview(null);
+      if (result.sentCount > 0) {
+        showToast(
+          `تم إرسال إشعار Gmail بنجاح إلى ${result.sentCount} مشترك${
+            result.failedCount > 0 ? ` (تعذر ${result.failedCount})` : ""
+          }.`
+        );
+      } else if (result.totalSubscribers === 0) {
+        showToast("لا يوجد مشتركين مفعّلين في قائمة التنبيهات البريدية بعد.", "error");
+      } else {
+        showToast("لا يوجد مشتركين مطابقين لنوع هذا الإصدار حالياً.", "error");
+      }
+    } catch (err: any) {
+      showToast(err?.message || "حدث خطأ أثناء إرسال إشعارات Gmail.", "error");
+    } finally {
+      setIsSendingBroadcast(false);
+    }
   };
 
   const loadSecurityOverview = useCallback(async () => {
@@ -415,25 +525,23 @@ export default function AdminPanel({
     setCoverImageUrl(ep.coverImage || "");
     setCoverType("key");
 
-    const primaryUrl = ep.link || ep.watchLinks?.[0]?.url || "";
-    setVideoUrl(primaryUrl);
-    const isImportedFile =
-      primaryUrl.startsWith("/api/media/") || isLocalMediaRef(primaryUrl);
-    setVideoSourceMode(isImportedFile ? "device" : "link");
-    setImportedVideoInfo(
-      isImportedFile
-        ? {
-            name: primaryUrl.split("/").pop() || "فيديو مستورد من الجهاز",
-            sizeMb: "",
-            storage: isLocalMediaRef(primaryUrl) ? "local" : "server",
-          }
-        : null
-    );
-    setVideoUploadProgress(0);
+    const allSources = [
+      ...(ep.link ? [{ quality: isMegaUrl(ep.link) ? "MEGA" : "Google Drive", url: ep.link }] : []),
+      ...(ep.watchLinks || []),
+    ].filter((w) => w && typeof w.url === "string" && w.url.trim());
 
-    const additionalWatch = (ep.watchLinks || []).filter((w, idx) => {
-      if (idx === 0 && w.url === primaryUrl) return false;
-      return Boolean(w.url);
+    const firstDrive = allSources.find((w) => isGoogleDriveUrl(w.url))?.url || "";
+    const firstMega = allSources.find((w) => isMegaUrl(w.url))?.url || "";
+    setDriveUrl(firstDrive);
+    setMegaUrl(firstMega);
+
+    const seen = new Set<string>([firstDrive, firstMega].filter(Boolean));
+    const additionalWatch = allSources.filter((w) => {
+      const u = w.url.trim();
+      if (!u || seen.has(u)) return false;
+      if (!isGoogleDriveUrl(u) && !isMegaUrl(u)) return false;
+      seen.add(u);
+      return true;
     });
     setExtraWatchLinks(additionalWatch);
     setDownloadLinks(ep.downloadLinks || []);
@@ -455,10 +563,8 @@ export default function AdminPanel({
     setArc("");
     setCoverImageUrl("");
     setCoverType("key");
-    setVideoUrl("");
-    setVideoSourceMode("link");
-    setImportedVideoInfo(null);
-    setVideoUploadProgress(0);
+    setDriveUrl("");
+    setMegaUrl("");
     setExtraWatchLinks([]);
     setDownloadLinks([]);
     setDuration(selectedShowId === "conan-movies" ? "110:00" : "24:00");
@@ -548,59 +654,6 @@ export default function AdminPanel({
       showToast("تعذر حفظ الخبر، يرجى المحاولة مرة أخرى.", "error");
     } finally {
       setIsSavingNews(false);
-    }
-  };
-
-  const handleDeviceVideoUpload = async (file: File) => {
-    if (!file) return;
-    const isValidExt = /\.(mp4|webm|mkv|mov|m4v|ogg)$/i.test(file.name);
-    if (!file.type.startsWith("video/") && !isValidExt) {
-      showToast("يرجى اختيار ملف فيديو مدعوم (MP4, WebM, MKV, MOV).", "error");
-      return;
-    }
-
-    setIsUploadingVideo(true);
-    setVideoUploadProgress(5);
-    try {
-      const meta = await extractVideoFileMetadata(file);
-      if (meta.durationFormatted && (!duration || duration === "24:00" || duration === "110:00")) {
-        setDuration(meta.durationFormatted);
-      }
-      if (!title.trim()) {
-        const cleanTitle = file.name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim();
-        if (cleanTitle) setTitle(cleanTitle);
-      }
-
-      const res = await onUploadVideoFile(file, (pct) => setVideoUploadProgress(pct));
-      if (!res.ok) {
-        showToast("error" in res ? res.error : "تعذر رفع الفيديو.", "error");
-        return;
-      }
-
-      const resLabel =
-        meta.height >= 1080
-          ? "1080p FHD"
-          : meta.height >= 720
-          ? "720p HD"
-          : meta.height >= 480
-          ? "480p SD"
-          : undefined;
-
-      setVideoUrl(res.url);
-      setVideoSourceMode("device");
-      setImportedVideoInfo({
-        name: file.name,
-        sizeMb: (file.size / (1024 * 1024)).toFixed(1),
-        resolution: resLabel,
-        storage: res.storage,
-      });
-      showToast(
-        res.storage === "server"
-          ? "تم استيراد الفيديو من جهازك ورفعه بنجاح للتشغيل عبر مشغل المنصة."
-          : "تم استيراد الفيديو محلياً بنجاح وجاهز للتشغيل عبر مشغل المنصة."
-      );
-    } finally {
-      setIsUploadingVideo(false);
     }
   };
 
@@ -886,37 +939,47 @@ export default function AdminPanel({
     }
 
     const isMovie = selectedShowId === "conan-movies" || type === "movie";
-    const cleanUrl = videoUrl.trim();
+    const cleanDrive = driveUrl.trim();
+    const cleanMega = megaUrl.trim();
+
+    if (cleanDrive && !isGoogleDriveUrl(cleanDrive)) {
+      showToast("رابط Google Drive غير صالح. أدخل رابط Drive صحيح أو File ID.", "error");
+      return;
+    }
+    if (cleanMega && !isMegaUrl(cleanMega)) {
+      showToast("رابط MEGA غير صالح. يجب أن يكون رابط ملف MEGA صحيح (mega.nz).", "error");
+      return;
+    }
+
     const cleanedExtraWatch = extraWatchLinks
       .filter((w) => w.url.trim())
       .map((w) => ({
-        quality: w.quality.trim() || "سيرفر إضافي",
+        quality: w.quality.trim() || (isMegaUrl(w.url) ? "MEGA" : "Google Drive"),
         url: w.url.trim(),
       }));
 
-    if (!cleanUrl && cleanedExtraWatch.length === 0) {
-      showToast("يرجى استيراد ملف فيديو من الجهاز أو إدخال رابط مشاهدة.", "error");
+    if (cleanedExtraWatch.some((w) => !isGoogleDriveUrl(w.url) && !isMegaUrl(w.url))) {
+      showToast("السيرفرات الإضافية تدعم روابط Google Drive أو MEGA فقط.", "error");
+      return;
+    }
+
+    const combinedWatchLinks: MediaLink[] = [];
+    if (cleanDrive) {
+      combinedWatchLinks.push({ quality: "Google Drive", url: cleanDrive });
+    }
+    if (cleanMega) {
+      combinedWatchLinks.push({ quality: "MEGA", url: cleanMega });
+    }
+    combinedWatchLinks.push(...cleanedExtraWatch);
+
+    if (combinedWatchLinks.length === 0) {
+      showToast("يرجى إدخال رابط Google Drive أو رابط MEGA واحد على الأقل.", "error");
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const isCustomDeviceMedia =
-        cleanUrl.startsWith("/api/media/") ||
-        isLocalMediaRef(cleanUrl) ||
-        isDirectVideoUrl(cleanUrl);
-      const primaryQualityLabel = detectedDriveId
-        ? "Google Drive"
-        : isCustomDeviceMedia
-        ? `moktada${importedVideoInfo?.resolution ? ` · ${importedVideoInfo.resolution}` : ""}`
-        : "HD Stream";
-
-      const combinedWatchLinks: MediaLink[] = cleanUrl
-        ? [
-            { quality: primaryQualityLabel, url: cleanUrl },
-            ...cleanedExtraWatch,
-          ]
-        : cleanedExtraWatch;
+      const cleanUrl = cleanDrive || cleanMega || combinedWatchLinks[0]?.url || "";
 
       const cleanedDownloads = downloadLinks
         .filter((d) => d.url.trim())
@@ -950,8 +1013,11 @@ export default function AdminPanel({
         await onUpdateEpisode(editingEpisodeId, episodeData);
         showToast("تم تعديل البيانات وحفظها بنجاح.");
       } else {
-        await onAddEpisode(selectedShowId, episodeData);
+        const createdEp = await onAddEpisode(selectedShowId, episodeData);
         showToast(isMovie ? "تمت إضافة الفيلم بنجاح." : "تمت إضافة الحلقة بنجاح.");
+        if (episodeData.status === "published" && createdEp && getGmailAccessToken().token) {
+          void handleOpenBroadcastConfirm(createdEp);
+        }
       }
 
       handleResetForm();
@@ -1486,159 +1552,86 @@ export default function AdminPanel({
                 />
               </div>
 
-              {/* Video Source: Device Import or Google Drive / Direct Stream */}
+              {/* Video Sources: Strictly Google Drive & MEGA */}
               <div className="p-4 bg-[#07090E] border border-white/10 rounded-xl space-y-4">
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-white flex items-center gap-2">
-                      <HardDrive className="w-4 h-4 text-amber-400" />
-                      <span>مصدر الفيديو للحلقة أو الفيلم *</span>
-                    </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-white flex items-center gap-2">
+                    <HardDrive className="w-4 h-4 text-amber-400" />
+                    <span>مصادر البث المعتمدة (Google Drive و MEGA فقط) *</span>
+                  </label>
+                  <span className="text-[11px] text-slate-400">
+                    أدخل أحدهما أو كليهما ليتنقل المشاهد بين المشغلين
+                  </span>
+                </div>
 
-                    <div className="flex items-center gap-1 p-1 bg-[#0D111A] rounded-lg border border-white/10">
-                      <button
-                        type="button"
-                        onClick={() => setVideoSourceMode("device")}
-                        className={`px-3 py-1.5 text-xs rounded-md font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                          videoSourceMode === "device"
-                            ? "bg-red-600 text-white"
-                            : "text-slate-300 hover:text-white"
-                        }`}
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>استيراد من الجهاز</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setVideoSourceMode("link")}
-                        className={`px-3 py-1.5 text-xs rounded-md font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                          videoSourceMode === "link"
-                            ? "bg-red-600 text-white"
-                            : "text-slate-300 hover:text-white"
-                        }`}
-                      >
-                        <LinkIcon className="w-3.5 h-3.5" />
-                        <span>رابط Google Drive / مباشر</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {videoSourceMode === "device" ? (
-                    <div className="space-y-3">
-                      <div
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          const dropped = e.dataTransfer.files?.[0];
-                          if (dropped && !isUploadingVideo) {
-                            void handleDeviceVideoUpload(dropped);
-                          }
-                        }}
-                        className="border border-dashed border-white/20 hover:border-red-500/70 rounded-xl p-5 text-center bg-[#0D111A] transition-colors"
-                      >
-                        <input
-                          type="file"
-                          accept="video/*,.mp4,.webm,.mkv,.mov,.m4v,.ogg"
-                          id="device-video-import-input"
-                          disabled={isUploadingVideo}
-                          onChange={(e) => {
-                            const selected = e.target.files?.[0];
-                            if (selected) void handleDeviceVideoUpload(selected);
-                            e.currentTarget.value = "";
-                          }}
-                          className="hidden"
-                        />
-                        <label
-                          htmlFor="device-video-import-input"
-                          className={`flex flex-col items-center gap-2 ${
-                            isUploadingVideo ? "cursor-wait opacity-75" : "cursor-pointer"
-                          }`}
-                        >
-                          <div className="w-11 h-11 rounded-full bg-red-600/15 border border-red-500/30 text-red-400 flex items-center justify-center">
-                            <Upload className="w-5 h-5" />
-                          </div>
-                          <span className="text-xs sm:text-sm font-bold text-white">
-                            {isUploadingVideo
-                              ? `جاري استيراد ورفع الفيديو... ${videoUploadProgress}%`
-                              : "اختر ملف الحلقة أو الفيلم من جهازك (أو اسحب الملف هنا)"}
-                          </span>
-                          <span className="text-[11px] text-slate-400">
-                            يدعم MP4 · WebM · MKV · MOV — يتم تشغيله مباشرة عبر مشغل المنصة الخاص
-                          </span>
-                        </label>
-
-                        {isUploadingVideo && (
-                          <div className="mt-4 max-w-md mx-auto">
-                            <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
-                              <div
-                                className="h-full bg-red-600 transition-all duration-200"
-                                style={{ width: `${videoUploadProgress}%` }}
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      {videoUrl && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-[#0D111A] border border-emerald-500/35 rounded-xl">
-                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-white truncate">
-                                {importedVideoInfo?.name || videoUrl}
-                              </p>
-                              <p className="text-[11px] text-slate-400 font-mono truncate" dir="ltr">
-                                {importedVideoInfo?.sizeMb ? `${importedVideoInfo.sizeMb} MB · ` : ""}
-                                {importedVideoInfo?.resolution ? `${importedVideoInfo.resolution} · ` : ""}
-                                مشغل moktada
-                              </p>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setVideoUrl("");
-                              setImportedVideoInfo(null);
-                            }}
-                            className="px-2.5 py-1 text-xs text-red-400 hover:text-red-300 bg-white/5 rounded-lg cursor-pointer"
-                          >
-                            إزالة الملف
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] text-slate-400">
-                          أدخل رابط Google Drive أو رابط فيديو مباشر (MP4 / WebM)
+                {/* Google Drive Input */}
+                <div className="p-3.5 rounded-xl bg-[#0D111A] border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <HardDrive className="w-3.5 h-3.5 text-red-400" />
+                      <span>رابط Google Drive</span>
+                    </span>
+                    {driveUrl.trim() && (
+                      detectedDriveId ? (
+                        <span className="text-[11px] font-mono text-emerald-400">
+                          ✓ Drive ID: {detectedDriveId.slice(0, 14)}...
                         </span>
-                        {detectedDriveId && (
-                          <span className="text-xs font-mono text-emerald-400">
-                            تم رصد Google Drive ID: {detectedDriveId.slice(0, 12)}...
-                          </span>
-                        )}
-                      </div>
+                      ) : (
+                        <span className="text-[11px] text-red-400">
+                          رابط Google Drive غير مكتمل
+                        </span>
+                      )
+                    )}
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={driveUrl}
+                      onChange={(e) => setDriveUrl(e.target.value)}
+                      placeholder="https://drive.google.com/file/d/FILE_ID/view أو FILE_ID"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 pl-10 text-white text-sm outline-none font-mono"
+                      dir="ltr"
+                    />
+                    <LinkIcon className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    تأكد أن مشاركة الملف في Google Drive مضبوطة على «أي شخص لديه الرابط يمكنه العرض».
+                  </p>
+                </div>
 
-                      <div className="relative">
-                        <input
-                          type="text"
-                          value={videoUrl}
-                          onChange={(e) => {
-                            setVideoUrl(e.target.value);
-                            setImportedVideoInfo(null);
-                          }}
-                          placeholder="https://drive.google.com/file/d/FILE_ID/view أو رابط مباشر"
-                          className="w-full bg-[#0D111A] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 pl-10 text-white text-sm outline-none font-mono"
-                          dir="ltr"
-                        />
-                        <LinkIcon className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                      </div>
-                      <p className="text-[11px] text-slate-400">
-                        تأكد أن مشاركة الملف في Google Drive مضبوطة على «أي شخص لديه الرابط يمكنه العرض».
-                      </p>
-                    </>
-                  )}
+                {/* MEGA Input */}
+                <div className="p-3.5 rounded-xl bg-[#0D111A] border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <Cloud className="w-3.5 h-3.5 text-red-400" />
+                      <span>رابط MEGA</span>
+                    </span>
+                    {megaUrl.trim() && (
+                      detectedMegaInfo ? (
+                        <span className="text-[11px] font-mono text-emerald-400">
+                          ✓ MEGA ID: {detectedMegaInfo.id}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-red-400">
+                          تأكد من تضمين مفتاح فك التشفير (#KEY) في رابط MEGA
+                        </span>
+                      )
+                    )}
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={megaUrl}
+                      onChange={(e) => setMegaUrl(e.target.value)}
+                      placeholder="https://mega.nz/file/FILE_ID#DECRYPTION_KEY"
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-4 py-2.5 pl-10 text-white text-sm outline-none font-mono"
+                      dir="ltr"
+                    />
+                    <Cloud className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    يدعم روابط MEGA القياسية (<span dir="ltr">mega.nz/file/...#...</span>) وروابط التضمين أو الروابط القديمة.
+                  </p>
                 </div>
 
                 {/* Additional Watch Qualities */}
@@ -1684,7 +1677,7 @@ export default function AdminPanel({
                             )
                           )
                         }
-                        placeholder="https://drive.google.com/file/d/..."
+                        placeholder="https://drive.google.com/file/d/... أو https://mega.nz/file/..."
                         dir="ltr"
                         className="flex-1 bg-[#0D111A] border border-white/15 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
                       />
@@ -2046,6 +2039,82 @@ export default function AdminPanel({
 
         {activeTab === "list" && (
           <div className="space-y-5">
+            {/* Gmail Subscriber Alerts Connection Bar */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 flex items-center justify-center shrink-0">
+                  <Mail className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-white">
+                    إشعارات Gmail المباشرة للمشتركين
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {gmailConnected && gmailConnectedEmail
+                      ? `متصل بالحساب: ${gmailConnectedEmail} — اضغط على «تنبيه Gmail» بجانب أي حلقة منشورة لإرسال إشعار للمشتركين.`
+                      : "اربط حساب Gmail الرسمي لإرسال تنبيهات الحلقات والأفلام الجديدة مباشرة إلى بريد المشتركين."}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {gmailConnected && gmailConnectedEmail ? (
+                  <>
+                    {filteredItems.find((item) => item.status !== "draft") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const latestPub = filteredItems.find((item) => item.status !== "draft");
+                          if (latestPub) void handleOpenBroadcastConfirm(latestPub);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>إشعار بأحدث عمل منشور</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleDisconnectAdminGmail}
+                      className="inline-flex items-center gap-1 px-3 py-2 bg-white/5 hover:bg-red-600/20 border border-white/10 text-slate-300 hover:text-red-300 rounded-lg text-xs cursor-pointer"
+                    >
+                      <Unlink className="w-3.5 h-3.5" />
+                      <span>فصل</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isConnectingGmail}
+                    onClick={handleConnectAdminGmail}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-slate-100 text-[#1F1F1F] rounded-lg text-xs font-semibold border border-slate-300 shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+                      <path
+                        fill="#EA4335"
+                        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                      />
+                      <path
+                        fill="#4285F4"
+                        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                      />
+                    </svg>
+                    <span>
+                      {isConnectingGmail ? "جاري الربط..." : "ربط Gmail لإرسال الإشعارات"}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4 flex flex-col md:flex-row gap-4 items-center justify-between">
               <div className="relative w-full md:w-80">
                 <input
@@ -2189,7 +2258,19 @@ export default function AdminPanel({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0 w-full md:w-auto justify-end">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0 w-full md:w-auto justify-end">
+                        {ep.status !== "draft" && (
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenBroadcastConfirm(ep)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/35 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                            title="إرسال إشعار Gmail للمشتركين"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>تنبيه Gmail</span>
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           onClick={async () => {
@@ -4492,6 +4573,105 @@ export default function AdminPanel({
           </div>
         )}
       </div>
+
+      {/* Mandatory Explicit Confirmation Dialog Before Broadcasting Gmail Alerts */}
+      {broadcastCandidate && (
+        <div
+          className="fixed inset-0 z-[135] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm modal-fade"
+          onClick={() => !isSendingBroadcast && setBroadcastCandidate(null)}
+        >
+          <div
+            className="w-full max-w-md bg-[#0D111A] border border-white/15 rounded-2xl p-6 shadow-2xl relative modal-pop"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              disabled={isSendingBroadcast}
+              onClick={() => setBroadcastCandidate(null)}
+              aria-label="إغلاق"
+              className="absolute top-4 left-4 text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-start gap-3 mb-4">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 flex items-center justify-center shrink-0">
+                <Send className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  تأكيد إرسال إشعار عبر Gmail للمشتركين
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  سيتم إرسال رسالة بريد إلكتروني عبر حساب Gmail المتصل إلى المشتركين المطابقين لهذا الإصدار.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#07090E] border border-white/10 p-4 space-y-2.5 text-xs mb-5">
+              <div>
+                <span className="text-slate-400 block">الإصدار المعلن عنه:</span>
+                <span className="text-white font-bold mt-0.5 block">
+                  {broadcastCandidate.showId === "conan-movies" || broadcastCandidate.type === "movie"
+                    ? `فيلم ${broadcastCandidate.episodeNumber}`
+                    : `حلقة ${broadcastCandidate.episodeNumber}`}{" "}
+                  — {broadcastCandidate.title}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5">
+                <span className="text-slate-400">الحساب المرسل:</span>
+                <span className="font-mono text-emerald-300 truncate" dir="ltr">
+                  {gmailConnectedEmail}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">عدد المشتركين المطابقين:</span>
+                {isLoadingBroadcastPreview ? (
+                  <span className="text-slate-400">جاري الفحص...</span>
+                ) : (
+                  <span className="font-mono font-bold text-white tabular-nums">
+                    {broadcastPreview?.matchingCount ?? 0} / {broadcastPreview?.totalEnabled ?? 0} مشترك
+                  </span>
+                )}
+              </div>
+              {broadcastPreview && broadcastPreview.maskedRecipients.length > 0 && (
+                <div className="pt-2 border-t border-white/5">
+                  <span className="text-slate-400 block mb-1">عينة من المستلمين:</span>
+                  <p className="text-[11px] font-mono text-slate-300 leading-relaxed" dir="ltr">
+                    {broadcastPreview.maskedRecipients.join(", ")}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                disabled={isSendingBroadcast}
+                onClick={() => setBroadcastCandidate(null)}
+                className="flex-1 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isSendingBroadcast ||
+                  isLoadingBroadcastPreview ||
+                  (broadcastPreview?.matchingCount ?? 0) === 0
+                }
+                onClick={handleConfirmSendGmailBroadcast}
+                className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {isSendingBroadcast ? "جاري الإرسال..." : "تأكيد إرسال الإشعارات"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

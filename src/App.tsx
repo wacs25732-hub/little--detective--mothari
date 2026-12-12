@@ -6,7 +6,7 @@ import ConanDashboard, { DashboardTab } from "./components/ConanDashboard";
 import { useStore } from "./store";
 import { useAppContext } from "./AppContext";
 import { t } from "./lib/i18n";
-import { useLibrary } from "./lib/useLibrary";
+import { useLibrary, initCloudLibrarySync } from "./lib/useLibrary";
 import { exportUserStatsFile } from "./lib/exportStats";
 import {
   Lock,
@@ -27,7 +27,18 @@ import {
   VolumeX,
   BarChart3,
   SlidersHorizontal,
+  Bell,
+  Home,
+  Tv,
+  Film,
+  Users,
+  Menu,
+  Newspaper,
+  Brain,
+  Sparkles,
+  Monitor,
 } from "lucide-react";
+import { readLocalNotificationPrefs } from "./components/NotificationSettingsSection";
 import {
   playButtonClick,
   playConanChime,
@@ -72,6 +83,7 @@ export default function App() {
     shows,
     news,
     role,
+    authToken,
     securityStatus,
     claimAdminPassword,
     loginAdmin,
@@ -102,7 +114,6 @@ export default function App() {
     addNews,
     updateNews,
     deleteNews,
-    uploadVideoFile,
     triviaQuestions,
     addTriviaQuestion,
     updateTriviaQuestion,
@@ -128,13 +139,14 @@ export default function App() {
     soundEnabled,
     toggleSound,
   } = useAppContext();
-  const { favorites, watched, watchLog } = useLibrary();
+  const { favorites, watched, watchLog, progressMap } = useLibrary();
 
   const [activeTab, setActiveTab] = useState<DashboardTab>("all");
   const [showOnboarding, setShowOnboarding] = useState<boolean>(shouldShowInitialOnboarding);
   const [showMemberModal, setShowMemberModal] = useState(false);
   const [showExportFormats, setShowExportFormats] = useState(false);
   const [agasaOpen, setAgasaOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
   // Admin & Moderator Room Access States
   const [authModalMode, setAuthModalMode] = useState<"admin" | "moderator" | null>(null);
@@ -145,6 +157,79 @@ export default function App() {
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [initialOneTimeCode, setInitialOneTimeCode] = useState<string | null>(null);
   const [logoClicks, setLogoClicks] = useState<number[]>([]);
+
+  useEffect(() => {
+    initCloudLibrarySync();
+  }, []);
+
+  // Detect newly published episodes/movies/specials and trigger browser + toast alerts
+  useEffect(() => {
+    if (!shows || shows.length === 0) return;
+    const allPublished = shows.flatMap((show) =>
+      show.episodes
+        .filter((ep) => ep.status !== "draft")
+        .map((ep) => ({
+          ep,
+          isMovie: show.id === "conan-movies" || ep.type === "movie",
+        }))
+    );
+    const currentIds = allPublished.map((item) => item.ep.id);
+
+    try {
+      const rawKnown = localStorage.getItem("conan_known_episode_ids");
+      if (!rawKnown) {
+        localStorage.setItem("conan_known_episode_ids", JSON.stringify(currentIds));
+        return;
+      }
+      const knownSet = new Set<string>(JSON.parse(rawKnown));
+      const newlyPublished = allPublished.filter((item) => !knownSet.has(item.ep.id));
+
+      if (newlyPublished.length > 0) {
+        localStorage.setItem("conan_known_episode_ids", JSON.stringify(currentIds));
+        const prefs = readLocalNotificationPrefs();
+        const matching = newlyPublished.filter(({ ep, isMovie }) => {
+          if (prefs.notifyCanonOnly && !isMovie && ep.type !== "manga") return false;
+          if (isMovie) return prefs.notifyMovies;
+          if (ep.type === "special") return prefs.notifySpecials;
+          return prefs.notifyEpisodes;
+        });
+
+        if (matching.length > 0) {
+          const first = matching[0].ep;
+          const headline =
+            language === "ar"
+              ? `جديد في المتحري الصغير: ${first.title}`
+              : `New release: ${first.title}`;
+          const extra =
+            matching.length > 1
+              ? language === "ar"
+                ? ` (+${matching.length - 1} إصدار جديد)`
+                : ` (+${matching.length - 1} more)`
+              : "";
+          toast.info(`${headline}${extra}`);
+          if (soundEnabled) {
+            playConanChime();
+          }
+          if (
+            prefs.browserNotifications &&
+            typeof window !== "undefined" &&
+            "Notification" in window &&
+            window.Notification.permission === "granted"
+          ) {
+            new window.Notification(
+              language === "ar" ? "المتحري الصغير · حلقة جديدة" : "Little Detective · New Release",
+              {
+                body: `${first.title}${extra}`,
+                icon: "/assets/aistudio/image_71736792.png",
+              }
+            );
+          }
+        }
+      }
+    } catch {
+      /* ignore localStorage/Notification errors */
+    }
+  }, [shows, language, soundEnabled]);
 
   useEffect(() => {
     const handleHashCheck = () => {
@@ -174,6 +259,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       setShowMemberModal(false);
+      setMobileMoreOpen(false);
       setMemberAuthError(null);
     };
     const onOpenAgasa = () => setAgasaOpen(true);
@@ -247,6 +333,7 @@ export default function App() {
 
   const handleSelectTab = (tab: DashboardTab) => {
     setActiveTab(tab);
+    setMobileMoreOpen(false);
     window.dispatchEvent(new Event("close-player"));
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -375,16 +462,18 @@ export default function App() {
   return (
     <div
       className={`relative min-h-screen bg-[#07090E] text-slate-100 flex flex-col font-sans selection:bg-red-600/30 ${
-        phoneMode ? "max-w-[430px] mx-auto border-x border-white/10 shadow-2xl overflow-x-hidden" : ""
+        phoneMode
+          ? "w-full max-w-[430px] mx-auto border-x border-white/12 shadow-2xl overflow-x-hidden pb-20"
+          : ""
       }`}
       dir={language === "ar" ? "rtl" : "ltr"}
     >
       <ReactiveBackground activeTab={activeTab} phoneMode={phoneMode} />
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-[105] bg-[#07090E]/90 backdrop-blur-md border-b border-white/10">
+      {/* Strict 3-Zone Top Bar Contract (compact dedicated bar in Phone Mode) */}
+      <header className="sticky top-0 z-[105] glass-surface border-b border-white/12">
         <div
           className={`max-w-6xl mx-auto flex items-center justify-between ${
-            phoneMode ? "px-3 h-14 gap-2" : "px-4 sm:px-8 h-16 gap-6"
+            phoneMode ? "px-3 h-[52px] gap-2" : "px-4 sm:px-8 h-16 gap-6"
           }`}
         >
           {/* Zone 1: Single-line Brand Wordmark + Site Emblem */}
@@ -392,7 +481,7 @@ export default function App() {
             type="button"
             onClick={handleLogoClick}
             className={`inline-flex items-center font-bold tracking-tight text-white hover:text-red-400 transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
-              phoneMode ? "gap-2 text-sm" : "gap-2.5 text-lg shrink-0"
+              phoneMode ? "gap-2 text-sm min-h-[44px]" : "gap-2.5 text-lg shrink-0"
             }`}
           >
             <img
@@ -447,174 +536,246 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: Quick Actions + Sound FX + Phone Mode + Stats + Setup + Google Sign-In */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              data-sfx="none"
-              onClick={toggleSound}
-              aria-pressed={soundEnabled}
-              aria-label={soundEnabled ? t(language, "soundOn") : t(language, "soundOff")}
-              title={soundEnabled ? t(language, "soundOn") : t(language, "soundOff")}
-              className={`p-2 rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                soundEnabled
-                  ? "border-transparent text-red-400 hover:text-red-300 hover:bg-white/10"
-                  : "border-white/10 text-slate-500 hover:text-slate-300 hover:bg-white/10"
-              }`}
-            >
-              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-            </button>
-
-            <button
-              type="button"
-              data-sfx="chime"
-              onClick={() => {
-                const nextPhone = !phoneMode;
-                togglePhoneMode();
-                void recordVisitPing({
-                  layoutMode: nextPhone ? "phone" : "desktop",
-                  accountType: memberUser ? "google" : "guest",
-                  countVisit: false,
-                });
-              }}
-              aria-pressed={phoneMode}
-              aria-label={t(language, "phoneMode")}
-              title={phoneMode ? t(language, "desktopMode") : t(language, "phoneMode")}
-              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                phoneMode
-                  ? "bg-red-600/20 border-red-500/50 text-red-400"
-                  : "border-transparent text-slate-400 hover:text-white hover:bg-white/10"
-              }`}
-            >
-              <Smartphone className="w-4 h-4" />
-              <span className={phoneMode ? "inline text-[11px]" : "hidden lg:inline"}>
-                {t(language, "phoneMode")}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              data-sfx="tab"
-              onClick={() => handleSelectTab("stats")}
-              aria-label={t(language, "navStats")}
-              title={t(language, "statsCenterTitle")}
-              className={`p-2 rounded-lg transition-colors cursor-pointer ${
-                activeTab === "stats"
-                  ? "text-emerald-400 bg-emerald-500/15"
-                  : "text-slate-400 hover:text-emerald-400 hover:bg-white/10"
-              }`}
-            >
-              <BarChart3 className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowOnboarding(true)}
-              aria-label={t(language, "reopenSetup")}
-              title={t(language, "reopenSetup")}
-              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-            >
-              <SlidersHorizontal className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new Event("open-favorites"))}
-              aria-label={t(language, "myFavorites")}
-              title={t(language, "myFavorites")}
-              className="relative p-2 rounded-lg text-slate-400 hover:text-red-400 hover:bg-white/10 transition-colors cursor-pointer"
-            >
-              <Heart className={`w-4 h-4 ${favorites.length > 0 ? "text-red-500 fill-current" : ""}`} />
-              {favorites.length > 0 && (
-                <span className="absolute -top-0.5 -end-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-[10px] font-mono font-bold text-white flex items-center justify-center tabular-nums">
-                  {favorites.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new Event("open-palette"))}
-              aria-label={t(language, "quickSearch")}
-              title={`${t(language, "quickSearch")} (Ctrl + K)`}
-              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-            >
-              <SearchIcon className="w-4 h-4" />
-            </button>
-            {memberUser ? (
+          {/* Zone 3: Desktop Utility Actions OR Compact 44px Phone Mode Controls */}
+          {phoneMode ? (
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={() => setShowMemberModal(true)}
-                className={`inline-flex items-center gap-2 text-xs font-semibold text-white bg-[#0D111A] hover:bg-white/10 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  phoneMode ? "px-2 py-1" : "px-3 py-1.5 gap-2.5"
+                onClick={() => window.dispatchEvent(new Event("open-palette"))}
+                aria-label={t(language, "quickSearch")}
+                title={t(language, "quickSearch")}
+                className="glass-btn min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-slate-200 hover:text-white cursor-pointer"
+              >
+                <SearchIcon className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                data-sfx="chime"
+                onClick={() => window.dispatchEvent(new Event("open-notifications"))}
+                aria-label={t(language, "alertsNavLabel")}
+                title={t(language, "alertsNavLabel")}
+                className="glass-btn min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-slate-200 hover:text-red-400 cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                data-sfx="chime"
+                onClick={() => {
+                  togglePhoneMode();
+                  void recordVisitPing({
+                    layoutMode: "desktop",
+                    accountType: memberUser ? "google" : "guest",
+                    countVisit: false,
+                  });
+                }}
+                aria-label={t(language, "desktopMode")}
+                title={t(language, "desktopMode")}
+                className="glass-btn min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-slate-200 hover:text-white cursor-pointer"
+              >
+                <Monitor className="w-4 h-4" />
+              </button>
+
+              {memberUser ? (
+                <button
+                  type="button"
+                  onClick={() => setShowMemberModal(true)}
+                  aria-label={memberUser.displayName || t(language, "memberAccount")}
+                  className="glass-btn min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl cursor-pointer"
+                >
+                  {memberUser.photoURL ? (
+                    <img
+                      src={memberUser.photoURL}
+                      alt={memberUser.displayName || "Member"}
+                      referrerPolicy="no-referrer"
+                      className="w-7 h-7 rounded-full object-cover border border-white/15"
+                    />
+                  ) : (
+                    <span className="w-7 h-7 rounded-full bg-red-600/20 text-red-400 flex items-center justify-center">
+                      <UserIcon className="w-3.5 h-3.5" />
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isMemberSigningIn}
+                  onClick={signInMemberWithGoogle}
+                  aria-label={t(language, "signInGoogle")}
+                  title={t(language, "signInGoogle")}
+                  className="glass-btn min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-white cursor-pointer disabled:opacity-60"
+                >
+                  <GoogleGlyph />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                data-sfx="none"
+                onClick={toggleSound}
+                aria-pressed={soundEnabled}
+                aria-label={soundEnabled ? t(language, "soundOn") : t(language, "soundOff")}
+                title={soundEnabled ? t(language, "soundOn") : t(language, "soundOff")}
+                className={`glass-btn p-2 rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
+                  soundEnabled
+                    ? "text-red-400 hover:text-red-300"
+                    : "text-slate-500 hover:text-slate-300"
                 }`}
               >
-                {memberUser.photoURL ? (
-                  <img
-                    src={memberUser.photoURL}
-                    alt={memberUser.displayName || "Member"}
-                    referrerPolicy="no-referrer"
-                    className="w-6 h-6 rounded-full object-cover"
-                  />
-                ) : (
-                  <span className="w-6 h-6 rounded-full bg-red-600/20 text-red-400 flex items-center justify-center">
-                    <UserIcon className="w-3.5 h-3.5" />
+                {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              </button>
+
+              <button
+                type="button"
+                data-sfx="chime"
+                onClick={() => {
+                  const nextPhone = !phoneMode;
+                  togglePhoneMode();
+                  void recordVisitPing({
+                    layoutMode: nextPhone ? "phone" : "desktop",
+                    accountType: memberUser ? "google" : "guest",
+                    countVisit: false,
+                  });
+                }}
+                aria-pressed={phoneMode}
+                aria-label={t(language, "phoneMode")}
+                title={t(language, "phoneMode")}
+                className="glass-btn inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Smartphone className="w-4 h-4" />
+                <span className="hidden lg:inline">{t(language, "phoneMode")}</span>
+              </button>
+
+              <button
+                type="button"
+                data-sfx="tab"
+                onClick={() => handleSelectTab("stats")}
+                aria-label={t(language, "navStats")}
+                title={t(language, "statsCenterTitle")}
+                className={`glass-btn p-2 rounded-xl cursor-pointer ${
+                  activeTab === "stats"
+                    ? "text-emerald-400 border-emerald-500/45 bg-emerald-500/15"
+                    : "text-slate-300 hover:text-emerald-400"
+                }`}
+              >
+                <BarChart3 className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event("open-notifications"))}
+                aria-label={t(language, "alertsNavLabel")}
+                title={t(language, "alertsNavLabel")}
+                className="glass-btn p-2 rounded-xl text-slate-300 hover:text-red-400 cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowOnboarding(true)}
+                aria-label={t(language, "reopenSetup")}
+                title={t(language, "reopenSetup")}
+                className="glass-btn p-2 rounded-xl text-slate-300 hover:text-white cursor-pointer"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event("open-favorites"))}
+                aria-label={t(language, "myFavorites")}
+                title={t(language, "myFavorites")}
+                className="glass-btn relative p-2 rounded-xl text-slate-300 hover:text-red-400 cursor-pointer"
+              >
+                <Heart className={`w-4 h-4 ${favorites.length > 0 ? "text-red-500 fill-current" : ""}`} />
+                {favorites.length > 0 && (
+                  <span className="absolute -top-0.5 -end-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-[10px] font-mono font-bold text-white flex items-center justify-center tabular-nums">
+                    {favorites.length}
                   </span>
                 )}
-                {!phoneMode && (
+              </button>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event("open-palette"))}
+                aria-label={t(language, "quickSearch")}
+                title={`${t(language, "quickSearch")} (Ctrl + K)`}
+                className="glass-btn p-2 rounded-xl text-slate-300 hover:text-white cursor-pointer"
+              >
+                <SearchIcon className="w-4 h-4" />
+              </button>
+              {memberUser ? (
+                <button
+                  type="button"
+                  onClick={() => setShowMemberModal(true)}
+                  className="glass-btn inline-flex items-center gap-2.5 text-xs font-semibold text-white rounded-xl px-3 py-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {memberUser.photoURL ? (
+                    <img
+                      src={memberUser.photoURL}
+                      alt={memberUser.displayName || "Member"}
+                      referrerPolicy="no-referrer"
+                      className="w-6 h-6 rounded-full object-cover"
+                    />
+                  ) : (
+                    <span className="w-6 h-6 rounded-full bg-red-600/20 text-red-400 flex items-center justify-center">
+                      <UserIcon className="w-3.5 h-3.5" />
+                    </span>
+                  )}
                   <span className="max-w-[120px] truncate">
                     {memberUser.displayName || memberUser.email?.split("@")[0]}
                   </span>
-                )}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={isMemberSigningIn}
-                onClick={signInMemberWithGoogle}
-                title={t(language, "signInGoogle")}
-                className={`inline-flex items-center gap-2 text-xs font-semibold text-white bg-[#0D111A] hover:bg-white/10 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
-                  phoneMode ? "px-2.5 py-1.5" : "px-4 py-2"
-                }`}
-              >
-                <GoogleGlyph />
-                <span className={phoneMode ? "hidden" : "inline"}>
-                  {isMemberSigningIn ? t(language, "signingIn") : t(language, "signInGoogle")}
-                </span>
-              </button>
-            )}
-          </div>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isMemberSigningIn}
+                  onClick={signInMemberWithGoogle}
+                  title={t(language, "signInGoogle")}
+                  className="glass-btn inline-flex items-center gap-2 text-xs font-semibold text-white rounded-xl px-4 py-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <GoogleGlyph />
+                  <span className="inline">
+                    {isMemberSigningIn ? t(language, "signingIn") : t(language, "signInGoogle")}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Compact Mobile Navigation Row (Always visible on mobile viewports OR when Phone Mode is active) */}
-        <nav
-          className={`${
-            phoneMode ? "flex" : "md:hidden flex"
-          } h-10 border-t border-white/5 px-4 items-center gap-5 overflow-x-auto hide-scrollbar text-xs font-medium`}
-        >
-          {(
-            [
-              { key: "all", label: t(language, "navHome") },
-              { key: "episodes", label: t(language, "navEpisodes") },
-              { key: "movies", label: t(language, "navMovies") },
-              { key: "specials", label: t(language, "navSpecials") },
-              { key: "characters", label: t(language, "navCharacters") },
-              { key: "stats", label: t(language, "navStats") },
-              { key: "news", label: t(language, "navNews") },
-            ] as const
-          ).map((navItem) => (
-            <button
-              key={navItem.key}
-              type="button"
-              data-sfx="tab"
-              onClick={() => handleSelectTab(navItem.key)}
-              className={`py-1 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === navItem.key ? "text-red-500 font-semibold" : "text-slate-400"
-              }`}
-            >
-              {navItem.label}
-            </button>
-          ))}
-        </nav>
+        {/* Mobile Viewport Strip (shown only on mobile browsers when NOT in dedicated Phone Mode bottom-tab shell) */}
+        {!phoneMode && (
+          <nav className="md:hidden flex h-10 border-t border-white/5 px-4 items-center gap-5 overflow-x-auto hide-scrollbar text-xs font-medium">
+            {(
+              [
+                { key: "all", label: t(language, "navHome") },
+                { key: "episodes", label: t(language, "navEpisodes") },
+                { key: "movies", label: t(language, "navMovies") },
+                { key: "specials", label: t(language, "navSpecials") },
+                { key: "characters", label: t(language, "navCharacters") },
+                { key: "stats", label: t(language, "navStats") },
+                { key: "news", label: t(language, "navNews") },
+              ] as const
+            ).map((navItem) => (
+              <button
+                key={navItem.key}
+                type="button"
+                data-sfx="tab"
+                onClick={() => handleSelectTab(navItem.key)}
+                className={`py-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === navItem.key ? "text-red-500 font-semibold" : "text-slate-400"
+                }`}
+              >
+                {navItem.label}
+              </button>
+            ))}
+          </nav>
+        )}
       </header>
 
       <main className="relative z-10 flex-1">
@@ -638,9 +799,9 @@ export default function App() {
         />
       </main>
 
-      {/* Clean Quiet Footer */}
+      {/* Clean Quiet Glass Footer */}
       <footer
-        className={`relative z-10 border-t border-white/10 bg-[#07090E]/80 backdrop-blur-md mt-auto ${
+        className={`relative z-10 border-t border-white/12 glass-surface mt-auto ${
           phoneMode ? "py-6 px-4" : "py-8 px-4 sm:px-8"
         }`}
       >
@@ -735,20 +896,29 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Google Member Account Modal */}
+      {/* Google Member Account Modal (Bottom Sheet in Phone Mode) */}
       {showMemberModal && memberUser && (
         <div
-          className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+          className={`fixed inset-0 z-[110] flex justify-center bg-black/80 backdrop-blur-md modal-fade ${
+            phoneMode ? "items-end p-0" : "items-center p-4"
+          }`}
           onClick={() => setShowMemberModal(false)}
         >
           <div
-            className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#0D111A] border border-white/15 p-6 rounded-xl shadow-2xl relative"
+            className={`w-full max-h-[90vh] overflow-y-auto glass-surface border border-white/15 shadow-2xl relative ${
+              phoneMode
+                ? "max-w-[430px] rounded-t-3xl border-b-0 p-5 pb-7 mobile-sheet-up"
+                : "max-w-lg p-6 rounded-2xl modal-pop"
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
+            {phoneMode && (
+              <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-4" aria-hidden="true" />
+            )}
             <button
               type="button"
               onClick={() => setShowMemberModal(false)}
-              className="absolute top-4 end-4 text-slate-400 hover:text-white cursor-pointer"
+              className="absolute top-4 end-4 min-w-[40px] min-h-[40px] inline-flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
               aria-label={t(language, "close")}
             >
               <X className="w-5 h-5" />
@@ -781,9 +951,24 @@ export default function App() {
                 watched={watched}
                 favorites={favorites}
                 watchLog={watchLog}
+                progressMap={progressMap}
                 language={language}
               />
             </Suspense>
+
+            {/* Quick jump to Notifications & Email Alerts */}
+            <button
+              type="button"
+              data-sfx="chime"
+              onClick={() => {
+                setShowMemberModal(false);
+                window.dispatchEvent(new Event("open-notifications"));
+              }}
+              className="w-full mb-3 min-h-[44px] inline-flex items-center justify-center gap-2 bg-red-600/10 hover:bg-red-600/20 border border-red-500/30 text-red-200 hover:text-white font-semibold py-2.5 rounded-xl text-xs transition-colors cursor-pointer"
+            >
+              <Bell className="w-3.5 h-3.5 text-red-400" />
+              <span>{t(language, "alertsSectionKicker")}</span>
+            </button>
 
             {/* Export Watch Statistics & Favorites */}
             <div className="mb-3">
@@ -791,7 +976,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowExportFormats(true)}
-                  className="w-full inline-flex items-center justify-center gap-2 bg-white/5 hover:bg-red-600/15 border border-white/10 hover:border-red-500/40 text-slate-200 hover:text-white font-semibold py-2.5 rounded-lg text-xs transition-colors cursor-pointer"
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-white/5 hover:bg-red-600/15 border border-white/10 hover:border-red-500/40 text-slate-200 hover:text-white font-semibold py-2.5 rounded-xl text-xs transition-colors cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 text-red-400" />
                   <span>
@@ -801,7 +986,7 @@ export default function App() {
                   </span>
                 </button>
               ) : (
-                <div className="flex items-center gap-2 p-1.5 bg-[#07090E] border border-white/10 rounded-lg">
+                <div className="flex items-center gap-2 p-1.5 bg-[#07090E] border border-white/10 rounded-xl">
                   <button
                     type="button"
                     onClick={() => {
@@ -810,6 +995,7 @@ export default function App() {
                         watched,
                         favorites,
                         watchLog,
+                        progressMap,
                         userName: memberUser.displayName,
                         userEmail: memberUser.email,
                       });
@@ -820,7 +1006,7 @@ export default function App() {
                           : "Exported stats & favorites as JSON"
                       );
                     }}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white text-xs font-semibold transition-colors cursor-pointer"
+                    className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white text-xs font-semibold transition-colors cursor-pointer"
                   >
                     <FileJson className="w-3.5 h-3.5" />
                     <span>JSON</span>
@@ -834,6 +1020,7 @@ export default function App() {
                         watched,
                         favorites,
                         watchLog,
+                        progressMap,
                         userName: memberUser.displayName,
                         userEmail: memberUser.email,
                       });
@@ -844,7 +1031,7 @@ export default function App() {
                           : "Exported stats & favorites as CSV"
                       );
                     }}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white text-xs font-semibold transition-colors cursor-pointer"
+                    className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white text-xs font-semibold transition-colors cursor-pointer"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5" />
                     <span>CSV</span>
@@ -854,7 +1041,7 @@ export default function App() {
                     type="button"
                     onClick={() => setShowExportFormats(false)}
                     aria-label={t(language, "close")}
-                    className="p-2 text-slate-400 hover:text-white rounded-md hover:bg-white/10 cursor-pointer"
+                    className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -866,7 +1053,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setLanguage(language === "ar" ? "en" : "ar")}
-                className="flex-1 inline-flex items-center justify-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 font-semibold py-2.5 rounded-lg text-xs cursor-pointer"
+                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
               >
                 <Globe className="w-3.5 h-3.5" />
                 <span>{t(language, "languageToggle")}</span>
@@ -878,7 +1065,7 @@ export default function App() {
                   await signOutMember();
                   setShowMemberModal(false);
                 }}
-                className="flex-1 inline-flex items-center justify-center gap-2 bg-red-600/15 hover:bg-red-600 text-red-400 hover:text-white border border-red-500/30 font-semibold py-2.5 rounded-lg text-xs transition-colors cursor-pointer"
+                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 bg-red-600/15 hover:bg-red-600 text-red-400 hover:text-white border border-red-500/30 font-semibold py-2.5 rounded-xl text-xs transition-colors cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>{t(language, "signOut")}</span>
@@ -891,11 +1078,11 @@ export default function App() {
       {/* Auth Error Notice Modal (shown only when onboarding modal isn't already showing inline notice) */}
       {memberAuthError && !showOnboarding && (
         <div
-          className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+          className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md modal-fade"
           onClick={() => setMemberAuthError(null)}
         >
           <div
-            className="w-full max-w-sm bg-[#0D111A] border border-red-500/40 p-6 rounded-xl shadow-2xl relative"
+            className="w-full max-w-sm glass-surface border border-red-500/40 p-6 rounded-2xl shadow-2xl relative modal-pop"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-3">
@@ -910,7 +1097,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMemberAuthError(null)}
-              className="mt-5 w-full bg-white/10 hover:bg-white/15 text-white font-semibold py-2 rounded-lg text-xs cursor-pointer"
+              className="glass-btn mt-5 w-full text-white font-semibold py-2 rounded-xl text-xs cursor-pointer"
             >
               {t(language, "close")}
             </button>
@@ -920,9 +1107,9 @@ export default function App() {
 
       {/* Server-Verified Auth Modal (First-Run Admin Setup, Admin Login, or Rotated Moderator Code) */}
       {authModalMode && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md modal-fade">
           <div
-            className="w-full max-w-sm bg-[#0D111A] border border-white/15 p-7 rounded-xl shadow-2xl relative"
+            className="w-full max-w-sm glass-surface border border-white/15 p-7 rounded-2xl shadow-2xl relative modal-pop"
             dir="rtl"
           >
             <button
@@ -1034,22 +1221,301 @@ export default function App() {
         </div>
       )}
 
-      <ScrollUI language={language} />
-      <Toaster theme="dark" position={language === "ar" ? "bottom-left" : "bottom-right"} dir={language === "ar" ? "rtl" : "ltr"} />
+      <ScrollUI language={language} phoneMode={phoneMode} />
+      <Toaster
+        theme="dark"
+        position={phoneMode ? "top-center" : language === "ar" ? "bottom-left" : "bottom-right"}
+        dir={language === "ar" ? "rtl" : "ltr"}
+      />
 
-      {/* Floating Professor Agasa AI Launcher */}
-      {!activeRoomMode && !showOnboarding && (
+      {/* Phone Mode Fixed Bottom Thumb-Zone Navigation Bar */}
+      {phoneMode && !activeRoomMode && (
+        <nav
+          aria-label={language === "ar" ? "شريط التنقل السفلي" : "Mobile Bottom Navigation"}
+          className="fixed bottom-0 inset-x-0 mx-auto max-w-[430px] z-[95] glass-surface border-t border-white/15 pb-safe shadow-[0_-8px_30px_rgba(0,0,0,0.65)]"
+        >
+          <div className="grid grid-cols-5 h-[60px] items-center px-1">
+            {(
+              [
+                { key: "all", label: t(language, "navHome"), icon: Home },
+                { key: "episodes", label: t(language, "navEpisodes"), icon: Tv },
+                { key: "movies", label: t(language, "navMovies"), icon: Film },
+                { key: "characters", label: t(language, "navCharacters"), icon: Users },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.key && !mobileMoreOpen;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  data-sfx="tab"
+                  onClick={() => handleSelectTab(item.key)}
+                  className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 rounded-xl transition-colors cursor-pointer ${
+                    isActive ? "text-red-400 font-semibold" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {isActive && (
+                    <span className="absolute top-0.5 w-6 h-0.5 rounded-full bg-red-500" />
+                  )}
+                  <Icon className="w-[18px] h-[18px]" />
+                  <span className="text-[10px] leading-none truncate max-w-[74px]">
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              data-sfx="tab"
+              onClick={() => setMobileMoreOpen(true)}
+              aria-expanded={mobileMoreOpen}
+              className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 rounded-xl transition-colors cursor-pointer ${
+                mobileMoreOpen ||
+                activeTab === "specials" ||
+                activeTab === "news" ||
+                activeTab === "stats"
+                  ? "text-red-400 font-semibold"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              {(mobileMoreOpen ||
+                activeTab === "specials" ||
+                activeTab === "news" ||
+                activeTab === "stats") && (
+                <span className="absolute top-0.5 w-6 h-0.5 rounded-full bg-red-500" />
+              )}
+              <Menu className="w-[18px] h-[18px]" />
+              <span className="text-[10px] leading-none truncate max-w-[74px]">
+                {t(language, "alertsMoreLabel")}
+              </span>
+            </button>
+          </div>
+        </nav>
+      )}
+
+      {/* Phone Mode More Navigation Bottom Sheet Drawer */}
+      {phoneMode && mobileMoreOpen && (
+        <div
+          className="fixed inset-0 z-[108] flex items-end justify-center bg-black/75 backdrop-blur-sm modal-fade"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            className="w-full max-w-[430px] rounded-t-3xl glass-surface border-t border-x border-white/15 p-4 pb-6 max-h-[85vh] overflow-y-auto shadow-2xl mobile-sheet-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-3.5" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 className="text-sm font-bold text-white">{t(language, "mobileMenuTitle")}</h2>
+                <p className="text-xs text-slate-400 mt-0.5">{t(language, "mobileMenuSubtitle")}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                aria-label={t(language, "close")}
+                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-slate-400 hover:text-white rounded-xl hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 mb-3">
+              <button
+                type="button"
+                data-sfx="tab"
+                onClick={() => handleSelectTab("specials")}
+                className={`glass-btn min-h-[48px] flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                  activeTab === "specials" ? "glass-btn-active text-white" : "text-slate-200"
+                }`}
+              >
+                <Sparkles className="w-4 h-4 text-red-400 shrink-0" />
+                <span className="truncate">{t(language, "navSpecials")}</span>
+              </button>
+
+              <button
+                type="button"
+                data-sfx="tab"
+                onClick={() => handleSelectTab("news")}
+                className={`glass-btn min-h-[48px] flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                  activeTab === "news" ? "glass-btn-active text-white" : "text-slate-200"
+                }`}
+              >
+                <Newspaper className="w-4 h-4 text-red-400 shrink-0" />
+                <span className="truncate">{t(language, "navNews")}</span>
+              </button>
+
+              <button
+                type="button"
+                data-sfx="tab"
+                onClick={() => handleSelectTab("stats")}
+                className={`glass-btn min-h-[48px] flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                  activeTab === "stats" ? "glass-btn-active text-white" : "text-slate-200"
+                }`}
+              >
+                <BarChart3 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="truncate">{t(language, "navStats")}</span>
+              </button>
+
+              <button
+                type="button"
+                data-sfx="chime"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  window.dispatchEvent(new Event("open-notifications"));
+                }}
+                className="glass-btn min-h-[48px] flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-200 cursor-pointer"
+              >
+                <Bell className="w-4 h-4 text-red-400 shrink-0" />
+                <span className="truncate">{t(language, "alertsNavLabel")}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  window.dispatchEvent(new Event("open-favorites"));
+                }}
+                className="glass-btn min-h-[48px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-200 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2 truncate">
+                  <Heart className={`w-4 h-4 shrink-0 ${favorites.length > 0 ? "text-red-500 fill-current" : "text-slate-300"}`} />
+                  <span className="truncate">{t(language, "myFavorites")}</span>
+                </span>
+                {favorites.length > 0 && (
+                  <span className="text-[11px] font-mono text-red-400 tabular-nums">
+                    {favorites.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                data-sfx="deduction"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  window.dispatchEvent(new Event("open-quiz"));
+                }}
+                className="glass-btn min-h-[48px] flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-200 cursor-pointer"
+              >
+                <Brain className="w-4 h-4 text-red-400 shrink-0" />
+                <span className="truncate">{t(language, "detectiveQuiz")}</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              data-sfx="chime"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setAgasaOpen(true);
+              }}
+              className="w-full min-h-[48px] mb-2.5 flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/35 text-white text-xs font-bold cursor-pointer"
+            >
+              <img
+                src={AGASA_PORTRAIT_IMAGE}
+                alt={t(language, "askAgasa")}
+                referrerPolicy="no-referrer"
+                className="w-7 h-7 rounded-full object-cover object-top border border-amber-400/60 shrink-0"
+              />
+              <span>{t(language, "askAgasa")}</span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2 mb-3">
+              <button
+                type="button"
+                data-sfx="none"
+                onClick={toggleSound}
+                className="glass-btn min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-slate-200 cursor-pointer"
+              >
+                {soundEnabled ? (
+                  <Volume2 className="w-4 h-4 text-red-400" />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-slate-500" />
+                )}
+                <span>{soundEnabled ? t(language, "soundOn") : t(language, "soundOff")}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLanguage(language === "ar" ? "en" : "ar")}
+                className="glass-btn min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-slate-200 cursor-pointer"
+              >
+                <Globe className="w-4 h-4 text-slate-300" />
+                <span>{t(language, "languageToggle")}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setShowOnboarding(true);
+                }}
+                className="glass-btn min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-slate-200 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-4 h-4 text-slate-300" />
+                <span className="truncate">{t(language, "reopenSetup")}</span>
+              </button>
+
+              <button
+                type="button"
+                data-sfx="chime"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  togglePhoneMode();
+                  void recordVisitPing({
+                    layoutMode: "desktop",
+                    accountType: memberUser ? "google" : "guest",
+                    countVisit: false,
+                  });
+                }}
+                className="glass-btn min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-slate-200 cursor-pointer"
+              >
+                <Monitor className="w-4 h-4 text-slate-300" />
+                <span className="truncate">{t(language, "mobileDesktopSwitch")}</span>
+              </button>
+            </div>
+
+            <div className="pt-3 border-t border-white/10 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  openModeratorRoom();
+                }}
+                className="glass-btn min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs text-slate-300 hover:text-red-400 cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span className="truncate">{t(language, "moderatorRoom")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  openAdminRoom();
+                }}
+                className="glass-btn min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs text-slate-400 hover:text-white cursor-pointer"
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span className="truncate">{t(language, "adminRoom")}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Professor Agasa AI Launcher (Desktop only; Phone Mode accesses Agasa via Hero & More drawer) */}
+      {!phoneMode && !activeRoomMode && !showOnboarding && (
         <button
           type="button"
           data-sfx="chime"
           onClick={() => setAgasaOpen(true)}
           aria-label={t(language, "askAgasa")}
           title={t(language, "agasaTitle")}
-          className={`fixed bottom-5 start-5 z-[85] inline-flex items-center gap-2.5 bg-[#0D111A]/95 hover:bg-[#141A28] border border-amber-400/50 hover:border-red-500/70 text-white rounded-xl shadow-2xl transition-transform hover:scale-[1.03] active:scale-95 cursor-pointer ${
-            phoneMode ? "p-1.5 pe-3" : "py-1.5 px-2.5 pe-3.5"
-          }`}
+          className="fixed bottom-5 start-5 z-[85] glass-surface inline-flex items-center gap-2.5 border border-amber-400/50 hover:border-red-500/75 text-white rounded-2xl shadow-2xl transition-all hover:scale-[1.03] hover:shadow-[0_0_24px_-4px_rgba(220,38,38,0.45)] active:scale-95 cursor-pointer py-1.5 px-2.5 pe-3.5"
         >
-          <span className="w-9 h-9 rounded-full bg-white border border-amber-400/70 overflow-hidden shrink-0">
+          <span className="w-9 h-9 rounded-full bg-[#090D16] border border-amber-400/70 overflow-hidden shrink-0">
             <img
               src={AGASA_PORTRAIT_IMAGE}
               alt={t(language, "askAgasa")}
@@ -1105,6 +1571,7 @@ export default function App() {
         >
           <AdminPanel
             mode={activeRoomMode}
+            roomToken={authToken}
             shows={shows}
             news={news}
             imageLibrary={imageLibrary}
@@ -1135,7 +1602,6 @@ export default function App() {
             onAddNews={addNews}
             onUpdateNews={updateNews}
             onDeleteNews={deleteNews}
-            onUploadVideoFile={uploadVideoFile}
             triviaQuestions={triviaQuestions}
             onAddTriviaQuestion={addTriviaQuestion}
             onUpdateTriviaQuestion={updateTriviaQuestion}

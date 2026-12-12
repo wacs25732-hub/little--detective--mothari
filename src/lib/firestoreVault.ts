@@ -1,0 +1,502 @@
+import { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from './auth';
+
+// Validation Synchronicity constants matching firebase-blueprint.json & firestore.rules
+export const BLUEPRINT_ID_PATTERN = /^[a-zA-Z0-9_\-]+$/;
+export const BLUEPRINT_DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+export const BLUEPRINT_MAX_ID = 128;
+export const BLUEPRINT_MAX_DISPLAY_NAME = 120;
+export const BLUEPRINT_MAX_EMAIL = 254;
+export const BLUEPRINT_MAX_PHOTO_URL = 500;
+export const BLUEPRINT_MAX_LABEL = 140;
+export const BLUEPRINT_MAX_SECONDS = 86400;
+export const BLUEPRINT_MAX_MINUTES = 1440;
+
+export type AlertFrequency = 'instant' | 'daily' | 'weekly';
+
+export interface NotificationPreferences {
+  emailAlertsEnabled: boolean;
+  alertEmail: string;
+  browserNotifications: boolean;
+  notifyEpisodes: boolean;
+  notifyMovies: boolean;
+  notifySpecials: boolean;
+  notifyCanonOnly: boolean;
+  alertFrequency: AlertFrequency;
+}
+
+export interface CloudUserProfile {
+  uid: string;
+  displayName?: string;
+  email?: string;
+  photoURL?: string;
+  phoneMode: boolean;
+  language: 'ar' | 'en';
+  preferredPlayer: 'drive' | 'mega';
+  quizBestPct: number;
+  quizzesCompleted: number;
+  emailAlertsEnabled?: boolean;
+  alertEmail?: string;
+  browserNotifications?: boolean;
+  notifyEpisodes?: boolean;
+  notifyMovies?: boolean;
+  notifySpecials?: boolean;
+  notifyCanonOnly?: boolean;
+  alertFrequency?: AlertFrequency;
+}
+
+export interface CloudEpisodeState {
+  episodeId: string;
+  isFavorite: boolean;
+  completed: boolean;
+  currentSeconds: number;
+  durationSeconds: number;
+  progressPct: number;
+  source: 'drive' | 'mega' | 'manual';
+  updatedAtMs: number;
+}
+
+export interface CloudBookmark {
+  bookmarkId: string;
+  episodeId: string;
+  seconds: number;
+  label: string;
+  createdAtMs: number;
+}
+
+export interface CloudLibrarySnapshot {
+  profile: CloudUserProfile;
+  episodeStates: CloudEpisodeState[];
+  bookmarks: CloudBookmark[];
+  watchDays: Record<string, number>;
+}
+
+export function isValidBlueprintId(id: string): boolean {
+  return typeof id === 'string' && id.length >= 1 && id.length <= BLUEPRINT_MAX_ID && BLUEPRINT_ID_PATTERN.test(id);
+}
+
+export function isValidBlueprintDateKey(key: string): boolean {
+  return typeof key === 'string' && key.length === 10 && BLUEPRINT_DATE_KEY_PATTERN.test(key);
+}
+
+export function getVerifiedCloudUid(): string | null {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified || !isValidBlueprintId(user.uid)) return null;
+  return user.uid;
+}
+
+function clampInt(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function sanitizeLocalProfilePrefs(): {
+  phoneMode: boolean;
+  language: 'ar' | 'en';
+  preferredPlayer: 'drive' | 'mega';
+  quizBestPct: number;
+  quizzesCompleted: number;
+} {
+  let phoneMode = false;
+  let language: 'ar' | 'en' = 'ar';
+  let preferredPlayer: 'drive' | 'mega' = 'drive';
+  let quizBestPct = 0;
+  let quizzesCompleted = 0;
+
+  try {
+    phoneMode = localStorage.getItem('conan_phone_mode') === 'true';
+    language = localStorage.getItem('app-lang') === 'en' ? 'en' : 'ar';
+    preferredPlayer = localStorage.getItem('conan_player_engine') === 'mega' ? 'mega' : 'drive';
+    const rawQuiz = JSON.parse(localStorage.getItem('conan_quiz_stats') || '{}');
+    if (typeof rawQuiz.bestPct === 'number') {
+      quizBestPct = clampInt(rawQuiz.bestPct, 0, 100);
+    }
+    if (typeof rawQuiz.quizzesCompleted === 'number') {
+      quizzesCompleted = clampInt(rawQuiz.quizzesCompleted, 0, 1_000_000);
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+
+  return { phoneMode, language, preferredPlayer, quizBestPct, quizzesCompleted };
+}
+
+export async function ensureUserProfileDoc(user: User): Promise<CloudUserProfile | null> {
+  if (!user || !user.emailVerified || !isValidBlueprintId(user.uid)) {
+    return null;
+  }
+
+  const userPath = `users/${user.uid}`;
+  const userRef = doc(db, 'users', user.uid);
+  const localPrefs = sanitizeLocalProfilePrefs();
+  const displayName = (user.displayName || '').trim().slice(0, BLUEPRINT_MAX_DISPLAY_NAME);
+  const email = (user.email || '').trim().slice(0, BLUEPRINT_MAX_EMAIL);
+  const photoURL = (user.photoURL || '').trim().slice(0, BLUEPRINT_MAX_PHOTO_URL);
+
+  let snap;
+  try {
+    snap = await getDoc(userRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+
+  if (!snap.exists()) {
+    const newProfile: CloudUserProfile = {
+      uid: user.uid,
+      displayName,
+      email,
+      photoURL,
+      phoneMode: localPrefs.phoneMode,
+      language: localPrefs.language,
+      preferredPlayer: localPrefs.preferredPlayer,
+      quizBestPct: localPrefs.quizBestPct,
+      quizzesCompleted: localPrefs.quizzesCompleted,
+    };
+
+    try {
+      await setDoc(userRef, {
+        ...newProfile,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, userPath);
+    }
+    return newProfile;
+  }
+
+  const data = snap.data();
+  const cloudQuizBest = clampInt(Number(data.quizBestPct || 0), 0, 100);
+  const cloudQuizzesDone = clampInt(Number(data.quizzesCompleted || 0), 0, 1_000_000);
+
+  const profile: CloudUserProfile = {
+    uid: user.uid,
+    displayName: typeof data.displayName === 'string' ? data.displayName : displayName,
+    email: typeof data.email === 'string' ? data.email : email,
+    photoURL: typeof data.photoURL === 'string' ? data.photoURL : photoURL,
+    phoneMode: typeof data.phoneMode === 'boolean' ? data.phoneMode : localPrefs.phoneMode,
+    language: data.language === 'en' ? 'en' : 'ar',
+    preferredPlayer: data.preferredPlayer === 'mega' ? 'mega' : 'drive',
+    quizBestPct: Math.max(cloudQuizBest, localPrefs.quizBestPct),
+    quizzesCompleted: Math.max(cloudQuizzesDone, localPrefs.quizzesCompleted),
+    emailAlertsEnabled: typeof data.emailAlertsEnabled === 'boolean' ? data.emailAlertsEnabled : undefined,
+    alertEmail: typeof data.alertEmail === 'string' ? data.alertEmail.slice(0, BLUEPRINT_MAX_EMAIL) : undefined,
+    browserNotifications: typeof data.browserNotifications === 'boolean' ? data.browserNotifications : undefined,
+    notifyEpisodes: typeof data.notifyEpisodes === 'boolean' ? data.notifyEpisodes : undefined,
+    notifyMovies: typeof data.notifyMovies === 'boolean' ? data.notifyMovies : undefined,
+    notifySpecials: typeof data.notifySpecials === 'boolean' ? data.notifySpecials : undefined,
+    notifyCanonOnly: typeof data.notifyCanonOnly === 'boolean' ? data.notifyCanonOnly : undefined,
+    alertFrequency:
+      data.alertFrequency === 'daily' || data.alertFrequency === 'weekly' || data.alertFrequency === 'instant'
+        ? data.alertFrequency
+        : undefined,
+  };
+
+  if (
+    profile.quizBestPct > cloudQuizBest ||
+    profile.quizzesCompleted > cloudQuizzesDone ||
+    displayName !== profile.displayName ||
+    photoURL !== profile.photoURL
+  ) {
+    try {
+      await updateDoc(userRef, {
+        displayName,
+        email,
+        photoURL,
+        quizBestPct: profile.quizBestPct,
+        quizzesCompleted: profile.quizzesCompleted,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, userPath);
+    }
+  }
+
+  return profile;
+}
+
+export async function loadCloudLibrary(user: User): Promise<CloudLibrarySnapshot | null> {
+  const profile = await ensureUserProfileDoc(user);
+  if (!profile) return null;
+
+  const uid = user.uid;
+  const statesPath = `users/${uid}/episodeStates`;
+  const bookmarksPath = `users/${uid}/bookmarks`;
+  const watchDaysPath = `users/${uid}/watchDays`;
+
+  try {
+    const [statesSnap, bookmarksSnap, watchDaysSnap] = await Promise.all([
+      getDocs(query(collection(db, 'users', uid, 'episodeStates'), where('ownerId', '==', uid), limit(500))),
+      getDocs(query(collection(db, 'users', uid, 'bookmarks'), where('ownerId', '==', uid), limit(300))),
+      getDocs(query(collection(db, 'users', uid, 'watchDays'), where('ownerId', '==', uid), limit(60))),
+    ]);
+
+    const episodeStates: CloudEpisodeState[] = [];
+    statesSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (!isValidBlueprintId(docSnap.id)) return;
+      const updatedTs = d.updatedAt instanceof Timestamp ? d.updatedAt.toMillis() : Date.now();
+      const source = d.source === 'drive' || d.source === 'mega' ? d.source : 'manual';
+      episodeStates.push({
+        episodeId: docSnap.id,
+        isFavorite: Boolean(d.isFavorite),
+        completed: Boolean(d.completed),
+        currentSeconds: clampInt(Number(d.currentSeconds || 0), 0, BLUEPRINT_MAX_SECONDS),
+        durationSeconds: clampInt(Number(d.durationSeconds || 0), 0, BLUEPRINT_MAX_SECONDS),
+        progressPct: clampInt(Number(d.progressPct || 0), 0, 100),
+        source,
+        updatedAtMs: updatedTs,
+      });
+    });
+
+    const bookmarks: CloudBookmark[] = [];
+    bookmarksSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (!isValidBlueprintId(docSnap.id) || typeof d.episodeId !== 'string' || !isValidBlueprintId(d.episodeId)) {
+        return;
+      }
+      const label = typeof d.label === 'string' ? d.label.trim().slice(0, BLUEPRINT_MAX_LABEL) : '';
+      if (!label) return;
+      const createdTs = d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : Date.now();
+      bookmarks.push({
+        bookmarkId: docSnap.id,
+        episodeId: d.episodeId,
+        seconds: clampInt(Number(d.seconds || 0), 0, BLUEPRINT_MAX_SECONDS),
+        label,
+        createdAtMs: createdTs,
+      });
+    });
+
+    const watchDays: Record<string, number> = {};
+    watchDaysSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (!isValidBlueprintDateKey(docSnap.id)) return;
+      const mins = clampInt(Number(d.minutes || 0), 0, BLUEPRINT_MAX_MINUTES);
+      if (mins > 0) watchDays[docSnap.id] = mins;
+    });
+
+    return { profile, episodeStates, bookmarks, watchDays };
+  } catch (error) {
+    // Identify collection context cleanly
+    const errMsg = error instanceof Error ? error.message : String(error);
+    if (errMsg.includes('bookmarks')) {
+      handleFirestoreError(error, OperationType.LIST, bookmarksPath);
+    } else if (errMsg.includes('watchDays')) {
+      handleFirestoreError(error, OperationType.LIST, watchDaysPath);
+    } else {
+      handleFirestoreError(error, OperationType.LIST, statesPath);
+    }
+  }
+}
+
+export async function syncEpisodeStateToCloud(
+  uid: string,
+  episodeId: string,
+  state: {
+    isFavorite: boolean;
+    completed: boolean;
+    currentSeconds: number;
+    durationSeconds: number;
+    progressPct: number;
+    source: 'drive' | 'mega' | 'manual';
+  }
+): Promise<void> {
+  if (!isValidBlueprintId(uid) || !isValidBlueprintId(episodeId)) return;
+  const docPath = `users/${uid}/episodeStates/${episodeId}`;
+  const ref = doc(db, 'users', uid, 'episodeStates', episodeId);
+
+  const payload = {
+    isFavorite: Boolean(state.isFavorite),
+    completed: Boolean(state.completed),
+    currentSeconds: clampInt(state.currentSeconds, 0, BLUEPRINT_MAX_SECONDS),
+    durationSeconds: clampInt(state.durationSeconds, 0, BLUEPRINT_MAX_SECONDS),
+    progressPct: clampInt(state.progressPct, 0, 100),
+    source: state.source === 'drive' || state.source === 'mega' ? state.source : 'manual',
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, payload);
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        episodeId,
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function syncBookmarkToCloud(
+  uid: string,
+  bookmark: { id: string; episodeId: string; seconds: number; label: string }
+): Promise<void> {
+  if (!isValidBlueprintId(uid) || !isValidBlueprintId(bookmark.id) || !isValidBlueprintId(bookmark.episodeId)) {
+    return;
+  }
+  const cleanLabel = bookmark.label.trim().slice(0, BLUEPRINT_MAX_LABEL);
+  if (!cleanLabel) return;
+
+  const docPath = `users/${uid}/bookmarks/${bookmark.id}`;
+  const ref = doc(db, 'users', uid, 'bookmarks', bookmark.id);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        seconds: clampInt(bookmark.seconds, 0, BLUEPRINT_MAX_SECONDS),
+        label: cleanLabel,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        bookmarkId: bookmark.id,
+        episodeId: bookmark.episodeId,
+        seconds: clampInt(bookmark.seconds, 0, BLUEPRINT_MAX_SECONDS),
+        label: cleanLabel,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function deleteBookmarkFromCloud(uid: string, bookmarkId: string): Promise<void> {
+  if (!isValidBlueprintId(uid) || !isValidBlueprintId(bookmarkId)) return;
+  const docPath = `users/${uid}/bookmarks/${bookmarkId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'bookmarks', bookmarkId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+export async function syncWatchDayToCloud(
+  uid: string,
+  dateKey: string,
+  minutes: number
+): Promise<void> {
+  if (!isValidBlueprintId(uid) || !isValidBlueprintDateKey(dateKey)) return;
+  const cleanMinutes = clampInt(minutes, 0, BLUEPRINT_MAX_MINUTES);
+  const docPath = `users/${uid}/watchDays/${dateKey}`;
+  const ref = doc(db, 'users', uid, 'watchDays', dateKey);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        minutes: cleanMinutes,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        dateKey,
+        minutes: cleanMinutes,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function updateUserPreferencesInCloud(
+  uid: string,
+  partial: Partial<
+    Pick<
+      CloudUserProfile,
+      | 'phoneMode'
+      | 'language'
+      | 'preferredPlayer'
+      | 'quizBestPct'
+      | 'quizzesCompleted'
+      | 'emailAlertsEnabled'
+      | 'alertEmail'
+      | 'browserNotifications'
+      | 'notifyEpisodes'
+      | 'notifyMovies'
+      | 'notifySpecials'
+      | 'notifyCanonOnly'
+      | 'alertFrequency'
+    >
+  >
+): Promise<void> {
+  if (!isValidBlueprintId(uid)) return;
+  const userPath = `users/${uid}`;
+  const userRef = doc(db, 'users', uid);
+
+  const updates: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof partial.phoneMode === 'boolean') updates.phoneMode = partial.phoneMode;
+  if (partial.language === 'ar' || partial.language === 'en') updates.language = partial.language;
+  if (partial.preferredPlayer === 'drive' || partial.preferredPlayer === 'mega') {
+    updates.preferredPlayer = partial.preferredPlayer;
+  }
+  if (typeof partial.quizBestPct === 'number') {
+    updates.quizBestPct = clampInt(partial.quizBestPct, 0, 100);
+  }
+  if (typeof partial.quizzesCompleted === 'number') {
+    updates.quizzesCompleted = clampInt(partial.quizzesCompleted, 0, 1_000_000);
+  }
+  if (typeof partial.emailAlertsEnabled === 'boolean') {
+    updates.emailAlertsEnabled = partial.emailAlertsEnabled;
+  }
+  if (typeof partial.alertEmail === 'string') {
+    updates.alertEmail = partial.alertEmail.trim().slice(0, BLUEPRINT_MAX_EMAIL);
+  }
+  if (typeof partial.browserNotifications === 'boolean') {
+    updates.browserNotifications = partial.browserNotifications;
+  }
+  if (typeof partial.notifyEpisodes === 'boolean') {
+    updates.notifyEpisodes = partial.notifyEpisodes;
+  }
+  if (typeof partial.notifyMovies === 'boolean') {
+    updates.notifyMovies = partial.notifyMovies;
+  }
+  if (typeof partial.notifySpecials === 'boolean') {
+    updates.notifySpecials = partial.notifySpecials;
+  }
+  if (typeof partial.notifyCanonOnly === 'boolean') {
+    updates.notifyCanonOnly = partial.notifyCanonOnly;
+  }
+  if (
+    partial.alertFrequency === 'instant' ||
+    partial.alertFrequency === 'daily' ||
+    partial.alertFrequency === 'weekly'
+  ) {
+    updates.alertFrequency = partial.alertFrequency;
+  }
+
+  try {
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) return;
+    await updateDoc(userRef, updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
+}

@@ -1,5 +1,6 @@
 import { Episode, Show } from "../types";
-import { WatchLogMap, getLocalDateKey, parseDurationMinutes } from "./useLibrary";
+import { EpisodeProgressMap, WatchLogMap, getLocalDateKey, parseDurationMinutes } from "./useLibrary";
+import { computeMovieProgressList, computeSeasonProgressList } from "./watchProgress";
 
 interface ExportItemSummary {
   id: string;
@@ -25,6 +26,18 @@ export interface UserExportPayload {
     totalWatchMinutes: number;
     totalFavorites: number;
   };
+  seasonProgress: Array<{
+    seasonNumber: number;
+    completedCount: number;
+    totalCount: number;
+    completionPercentage: number;
+  }>;
+  movieProgress: Array<{
+    movieNumber: number;
+    title: string;
+    progressPercentage: number;
+    completed: boolean;
+  }>;
   dailyWatchLog: Array<{ date: string; minutes: number }>;
   watchedItems: ExportItemSummary[];
   favorites: ExportItemSummary[];
@@ -49,10 +62,11 @@ export function buildUserExportPayload(params: {
   watched: string[];
   favorites: string[];
   watchLog: WatchLogMap;
+  progressMap?: EpisodeProgressMap;
   userName?: string | null;
   userEmail?: string | null;
 }): UserExportPayload {
-  const { shows, watched, favorites, watchLog, userName, userEmail } = params;
+  const { shows, watched, favorites, watchLog, progressMap = {}, userName, userEmail } = params;
 
   const episodesShow = shows.find((s) => s.id === "conan-episodes") || shows[0];
   const moviesShow = shows.find((s) => s.id === "conan-movies");
@@ -71,6 +85,20 @@ export function buildUserExportPayload(params: {
     .map((id) => itemMap.get(id))
     .filter((ep): ep is Episode => Boolean(ep))
     .map(mapExportItem);
+
+  const seasonProgress = computeSeasonProgressList(allEpisodes, watched, progressMap).map((s) => ({
+    seasonNumber: s.seasonNumber,
+    completedCount: s.completedCount,
+    totalCount: s.totalCount,
+    completionPercentage: s.completionPct,
+  }));
+
+  const movieProgress = computeMovieProgressList(allMovies, watched, progressMap).map((m) => ({
+    movieNumber: m.movie.episodeNumber,
+    title: m.movie.title,
+    progressPercentage: m.state.progressPct,
+    completed: m.state.completed,
+  }));
 
   const computedMinutes = watchedItems.reduce((sum, item) => sum + item.minutes, 0);
   const logTotal = Object.values(watchLog).reduce((sum, val) => sum + (Number(val) || 0), 0);
@@ -97,6 +125,8 @@ export function buildUserExportPayload(params: {
       totalWatchMinutes,
       totalFavorites: favoriteItems.length,
     },
+    seasonProgress,
+    movieProgress,
     dailyWatchLog,
     watchedItems,
     favorites: favoriteItems,
@@ -120,6 +150,34 @@ function payloadToCsv(payload: UserExportPayload): string {
     ["Summary", "watch_minutes", "stat", "", "Total Watch Minutes", "", "", payload.summary.totalWatchMinutes, ""],
     ["Summary", "favorites_count", "stat", "", "Total Favorites", "", "", payload.summary.totalFavorites, ""],
   ];
+
+  for (const s of payload.seasonProgress) {
+    rows.push([
+      "SeasonProgress",
+      `season-${s.seasonNumber}`,
+      "season",
+      s.seasonNumber,
+      `Season ${s.seasonNumber}`,
+      "",
+      `${s.completedCount}/${s.totalCount}`,
+      `${s.completionPercentage}%`,
+      "",
+    ]);
+  }
+
+  for (const m of payload.movieProgress) {
+    rows.push([
+      "MovieProgress",
+      `movie-${m.movieNumber}`,
+      "movie",
+      m.movieNumber,
+      m.title,
+      m.completed ? "completed" : "pending",
+      "",
+      `${m.progressPercentage}%`,
+      "",
+    ]);
+  }
 
   for (const day of payload.dailyWatchLog) {
     rows.push(["WatchLog", day.date, "daily", "", "Daily Watch Time", "", "", day.minutes, day.date]);
@@ -174,6 +232,7 @@ export function exportUserStatsFile(
     watched: string[];
     favorites: string[];
     watchLog: WatchLogMap;
+    progressMap?: EpisodeProgressMap;
     userName?: string | null;
     userEmail?: string | null;
   }

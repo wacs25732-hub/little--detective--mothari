@@ -7,6 +7,7 @@ import {
   playSuccessBell,
   playWrongTone,
 } from "../lib/conanSfx";
+import { getVerifiedCloudUid, updateUserPreferencesInCloud } from "../lib/firestoreVault";
 import {
   Award,
   Brain,
@@ -198,6 +199,15 @@ export default function DetectiveQuizModal({
       };
       setStats(updatedStats);
       saveQuizStats(updatedStats);
+      const uid = getVerifiedCloudUid();
+      if (uid) {
+        void updateUserPreferencesInCloud(uid, {
+          quizBestPct: updatedStats.bestPct,
+          quizzesCompleted: updatedStats.quizzesCompleted,
+        }).catch(() => {
+          /* non-blocking cloud quiz stats sync */
+        });
+      }
       setIsFinished(true);
     }
   };
@@ -249,16 +259,25 @@ export default function DetectiveQuizModal({
 
   return (
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md"
+      className={`fixed inset-0 z-[130] flex bg-black/85 backdrop-blur-md ${
+        phoneMode ? "items-end justify-center p-0" : "items-center justify-center p-3 sm:p-5"
+      }`}
       onClick={onClose}
       dir={language === "ar" ? "rtl" : "ltr"}
     >
       <div
-        className={`w-full bg-[#0B0F18] border border-white/15 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] ${
-          phoneMode ? "max-w-[410px]" : "max-w-2xl"
+        className={`w-full bg-[#0B0F18] border border-white/15 shadow-2xl overflow-hidden flex flex-col ${
+          phoneMode
+            ? "max-w-[430px] max-h-[92vh] rounded-t-3xl rounded-b-none mobile-sheet-up"
+            : "max-w-2xl max-h-[92vh] rounded-2xl modal-pop"
         }`}
         onClick={(e) => e.stopPropagation()}
       >
+        {phoneMode && (
+          <div className="pt-2.5 pb-1 bg-[#0D121D] flex justify-center shrink-0">
+            <span className="w-10 h-1 rounded-full bg-white/25" aria-hidden="true" />
+          </div>
+        )}
         {/* Top Detective Quiz Header */}
         <div className="px-4 sm:px-6 py-4 bg-[#0D121D] border-b border-white/10 flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
