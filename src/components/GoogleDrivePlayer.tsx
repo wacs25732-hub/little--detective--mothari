@@ -235,6 +235,9 @@ export default function GoogleDrivePlayer({
   const [isLoadingFrame, setIsLoadingFrame] = useState(true);
   const [frameNonce, setFrameNonce] = useState(0);
   const [theaterMode, setTheaterMode] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [isExpandedFallback, setIsExpandedFallback] = useState(false);
+  const isFullscreenActive = isNativeFullscreen || isExpandedFallback;
   const [showPlaylist, setShowPlaylist] = useState(true);
   const [compactList, setCompactList] = useState(false);
   const [reverseList, setReverseList] = useState(false);
@@ -391,7 +394,84 @@ export default function GoogleDrivePlayer({
 
   useEffect(() => {
     setIsLoadingFrame(Boolean(embedSrc));
+    if (!embedSrc) return;
+    const timer = window.setTimeout(() => {
+      setIsLoadingFrame(false);
+    }, 5500);
+    return () => window.clearTimeout(timer);
   }, [embedSrc, frameNonce]);
+
+  useEffect(() => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const syncNativeFullscreen = () => {
+      setIsNativeFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", syncNativeFullscreen);
+    document.addEventListener("webkitfullscreenchange", syncNativeFullscreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncNativeFullscreen);
+      document.removeEventListener("webkitfullscreenchange", syncNativeFullscreen);
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        try {
+          if (document.exitFullscreen) {
+            void document.exitFullscreen();
+          } else if (doc.webkitExitFullscreen) {
+            void doc.webkitExitFullscreen();
+          }
+        } catch {
+          /* ignore exit error */
+        }
+      }
+    };
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const activeNative = doc.fullscreenElement || doc.webkitFullscreenElement;
+    if (isFullscreenActive) {
+      if (activeNative) {
+        try {
+          if (document.exitFullscreen) {
+            await document.exitFullscreen();
+          } else if (doc.webkitExitFullscreen) {
+            await doc.webkitExitFullscreen();
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      setIsExpandedFallback(false);
+      return;
+    }
+
+    const target = playerViewportRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
+    if (!target) {
+      setIsExpandedFallback(true);
+      return;
+    }
+
+    try {
+      if (target.requestFullscreen) {
+        await target.requestFullscreen();
+        setIsExpandedFallback(false);
+      } else if (target.webkitRequestFullscreen) {
+        await target.webkitRequestFullscreen();
+        setIsExpandedFallback(false);
+      } else {
+        setIsExpandedFallback(true);
+      }
+    } catch {
+      setIsExpandedFallback(true);
+    }
+  }, [isFullscreenActive]);
 
   useEffect(() => {
     try {
@@ -600,11 +680,15 @@ export default function GoogleDrivePlayer({
       if (e.key === "Escape") {
         if (openMenu) setOpenMenu(null);
         else if (previewShot) setPreviewShot(null);
+        else if (isExpandedFallback) setIsExpandedFallback(false);
         else onClose();
       } else if (e.key === "ArrowLeft") {
         rtl ? hasNext && onNext?.() : hasPrev && onPrev?.();
       } else if (e.key === "ArrowRight") {
         rtl ? hasPrev && onPrev?.() : hasNext && onNext?.();
+      } else if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        void toggleFullscreen();
       } else if (e.key.toLowerCase() === "t") {
         setTheaterMode((prev) => !prev);
       } else if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey) {
@@ -629,6 +713,8 @@ export default function GoogleDrivePlayer({
     language,
     previewShot,
     openMenu,
+    isExpandedFallback,
+    toggleFullscreen,
     captureScreenshot,
     playbackSpeed,
     handleSpeedChange,
@@ -688,12 +774,14 @@ export default function GoogleDrivePlayer({
 
   return (
     <div
-      className={`fixed inset-x-0 bottom-0 bg-[#04060A]/95 backdrop-blur-md flex flex-col overflow-y-auto ${
-        theaterMode
-          ? "top-0 z-[115]"
+      className={`fixed inset-x-0 bottom-0 flex flex-col ${
+        isExpandedFallback
+          ? "top-0 z-[220] bg-black overflow-hidden"
+          : theaterMode
+          ? "top-0 z-[115] bg-[#04060A]/95 backdrop-blur-md overflow-y-auto"
           : phoneMode
-          ? "top-[96px] z-[90] max-w-[430px] mx-auto border-x border-white/10 shadow-2xl"
-          : "top-[105px] md:top-16 z-[90]"
+          ? "top-[96px] z-[90] max-w-[430px] mx-auto border-x border-white/10 shadow-2xl bg-[#04060A]/95 backdrop-blur-md overflow-y-auto"
+          : "top-[105px] md:top-16 z-[90] bg-[#04060A]/95 backdrop-blur-md overflow-y-auto"
       }`}
       dir={language === "ar" ? "rtl" : "ltr"}
     >
@@ -777,6 +865,24 @@ export default function GoogleDrivePlayer({
               <span>{t(language, "episodeListToggle")}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            data-sfx="tab"
+            onClick={() => void toggleFullscreen()}
+            aria-pressed={isFullscreenActive}
+            title={`${t(language, isFullscreenActive ? "fullscreenExit" : "fullscreenEnter")} (F)`}
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              isFullscreenActive
+                ? "bg-red-600 text-white border-red-500 shadow-lg shadow-red-600/30"
+                : "bg-red-600/15 hover:bg-red-600/30 border-red-500/40 text-red-200 hover:text-white"
+            }`}
+          >
+            {isFullscreenActive ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            {!phoneMode && (
+              <span>{t(language, isFullscreenActive ? "fullscreenExit" : "fullscreenEnter")}</span>
+            )}
+          </button>
 
           {!phoneMode && (
             <button
@@ -1194,7 +1300,13 @@ export default function GoogleDrivePlayer({
             {/* 16:9 Video Frame (Google Drive & MEGA Only) */}
             <div
               ref={playerViewportRef}
-              className="relative w-full aspect-video bg-black border border-white/10 rounded-b-xl overflow-hidden shadow-2xl"
+              className={
+                isExpandedFallback
+                  ? "fixed inset-0 z-[220] w-screen h-[100dvh] bg-black overflow-hidden"
+                  : isNativeFullscreen
+                  ? "relative w-screen h-screen bg-black overflow-hidden"
+                  : "relative w-full aspect-video bg-black border border-white/10 rounded-b-xl overflow-hidden shadow-2xl"
+              }
             >
               {isLoadingFrame && Boolean(embedSrc) && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#07090E] z-10 pointer-events-none">
@@ -1208,7 +1320,17 @@ export default function GoogleDrivePlayer({
               )}
 
               {!hasAnySource || !embedSrc ? (
-                <div className="w-full h-full flex flex-col items-center justify-center bg-[#07090E] px-6 text-center space-y-4">
+                <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#07090E] px-6 text-center space-y-4">
+                  {isFullscreenActive && (
+                    <button
+                      type="button"
+                      onClick={() => void toggleFullscreen()}
+                      className="absolute top-3 right-3 z-20 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Minimize2 className="w-3.5 h-3.5" />
+                      <span>{t(language, "fullscreenExit")}</span>
+                    </button>
+                  )}
                   <div className="w-14 h-14 rounded-2xl bg-red-600/15 border border-red-500/35 text-red-400 flex items-center justify-center">
                     {playerEngine === "mega" ? (
                       <Cloud className="w-7 h-7" />
@@ -1247,7 +1369,25 @@ export default function GoogleDrivePlayer({
                     allowFullScreen
                     className="w-full h-full border-0 bg-black"
                   />
-                  <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 opacity-85 hover:opacity-100 transition-opacity">
+                  <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 opacity-90 hover:opacity-100 transition-opacity">
+                    <button
+                      type="button"
+                      onClick={() => void toggleFullscreen()}
+                      aria-pressed={isFullscreenActive}
+                      title={`${t(language, isFullscreenActive ? "fullscreenExit" : "fullscreenEnter")} (F)`}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors shadow inline-flex items-center gap-1 cursor-pointer ${
+                        isFullscreenActive
+                          ? "bg-red-600 hover:bg-red-500 text-white border-red-400/60"
+                          : "bg-black/85 hover:bg-red-600 text-white border-white/25 hover:border-red-400"
+                      }`}
+                    >
+                      {isFullscreenActive ? (
+                        <Minimize2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>{t(language, isFullscreenActive ? "fullscreenExit" : "fullscreenEnter")}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {

@@ -38,6 +38,7 @@ import { AGASA_PORTRAIT_IMAGE, HERO_FEATURE_IMAGE } from "../lib/initialData";
 import { CONAN_CHARACTERS } from "../lib/charactersData";
 import { useLibrary, parseDurationMinutes } from "../lib/useLibrary";
 import { computeSeasonProgressList, getEpisodeWatchState } from "../lib/watchProgress";
+import { safeStorageGetJson, safeStorageSetJson } from "../lib/storage";
 import NotificationSettingsSection from "./NotificationSettingsSection";
 import {
   Play,
@@ -395,14 +396,7 @@ export default function ConanDashboard({
       type?: string;
       coverImage?: string;
     }>
-  >(() => {
-    try {
-      const stored = localStorage.getItem("conan_recently_viewed");
-      return stored ? JSON.parse(stored) : [];
-    } catch {
-      return [];
-    }
-  });
+  >(() => safeStorageGetJson("conan_recently_viewed", []));
 
   const canManage = role === "admin" || role === "moderator";
 
@@ -670,7 +664,7 @@ export default function ConanDashboard({
         },
         ...filtered,
       ].slice(0, 6);
-      localStorage.setItem("conan_recently_viewed", JSON.stringify(updated));
+      safeStorageSetJson("conan_recently_viewed", updated);
       return updated;
     });
   };

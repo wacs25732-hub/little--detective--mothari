@@ -9,6 +9,7 @@ import {
   syncEpisodeStateToCloud,
   syncWatchDayToCloud,
 } from "./firestoreVault";
+import { safeStorageSetJson } from "./storage";
 
 const FAVORITES_KEY = "conan_favorites";
 const WATCHED_KEY = "conan_watched";
@@ -111,41 +112,25 @@ const readProgressMap = (): EpisodeProgressMap => {
 };
 
 const writeList = (key: string, list: string[]) => {
-  try {
-    localStorage.setItem(key, JSON.stringify(list));
-    window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: { key, list } }));
-  } catch {
-    /* storage unavailable (private mode / quota) */
-  }
+  safeStorageSetJson(key, list);
+  window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: { key, list } }));
 };
 
 const writeWatchLog = (log: WatchLogMap) => {
-  try {
-    localStorage.setItem(WATCH_LOG_KEY, JSON.stringify(log));
-    window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: { key: WATCH_LOG_KEY, log } }));
-  } catch {
-    /* storage unavailable */
-  }
+  safeStorageSetJson(WATCH_LOG_KEY, log);
+  window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: { key: WATCH_LOG_KEY, log } }));
 };
 
 const writeBookmarks = (bookmarks: TimestampBookmark[]) => {
-  try {
-    localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarks));
-    window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: { key: BOOKMARKS_KEY, bookmarks } }));
-  } catch {
-    /* storage unavailable */
-  }
+  safeStorageSetJson(BOOKMARKS_KEY, bookmarks);
+  window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: { key: BOOKMARKS_KEY, bookmarks } }));
 };
 
 const writeProgressMap = (progressMap: EpisodeProgressMap) => {
-  try {
-    localStorage.setItem(PROGRESS_MAP_KEY, JSON.stringify(progressMap));
-    window.dispatchEvent(
-      new CustomEvent(SYNC_EVENT, { detail: { key: PROGRESS_MAP_KEY, progressMap } })
-    );
-  } catch {
-    /* storage unavailable */
-  }
+  safeStorageSetJson(PROGRESS_MAP_KEY, progressMap);
+  window.dispatchEvent(
+    new CustomEvent(SYNC_EVENT, { detail: { key: PROGRESS_MAP_KEY, progressMap } })
+  );
 };
 
 const appendMinutesToLog = (minutesToAdd: number, currentLog: WatchLogMap): WatchLogMap | null => {

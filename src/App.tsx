@@ -8,6 +8,7 @@ import { useAppContext } from "./AppContext";
 import { t } from "./lib/i18n";
 import { useLibrary, initCloudLibrarySync } from "./lib/useLibrary";
 import { exportUserStatsFile } from "./lib/exportStats";
+import { safeStorageGet, safeStorageGetJson, safeStorageSet, safeStorageSetJson } from "./lib/storage";
 import {
   Lock,
   X,
@@ -61,7 +62,7 @@ function shouldShowInitialOnboarding(): boolean {
   try {
     const hash = window.location.hash.toLowerCase();
     if (hash === "#admin" || hash === "#moderator") return false;
-    return localStorage.getItem(ONBOARDING_STORAGE_KEY) !== "done";
+    return safeStorageGet(ONBOARDING_STORAGE_KEY) !== "done";
   } catch {
     return false;
   }
@@ -176,16 +177,16 @@ export default function App() {
     const currentIds = allPublished.map((item) => item.ep.id);
 
     try {
-      const rawKnown = localStorage.getItem("conan_known_episode_ids");
-      if (!rawKnown) {
-        localStorage.setItem("conan_known_episode_ids", JSON.stringify(currentIds));
+      const knownList = safeStorageGetJson<string[] | null>("conan_known_episode_ids", null);
+      if (!knownList) {
+        safeStorageSetJson("conan_known_episode_ids", currentIds);
         return;
       }
-      const knownSet = new Set<string>(JSON.parse(rawKnown));
+      const knownSet = new Set<string>(knownList);
       const newlyPublished = allPublished.filter((item) => !knownSet.has(item.ep.id));
 
       if (newlyPublished.length > 0) {
-        localStorage.setItem("conan_known_episode_ids", JSON.stringify(currentIds));
+        safeStorageSetJson("conan_known_episode_ids", currentIds);
         const prefs = readLocalNotificationPrefs();
         const matching = newlyPublished.filter(({ ep, isMovie }) => {
           if (prefs.notifyCanonOnly && !isMovie && ep.type !== "manga") return false;
@@ -340,11 +341,7 @@ export default function App() {
 
   const handleCompleteOnboarding = useCallback(
     (accountType: "google" | "guest") => {
-      try {
-        localStorage.setItem(ONBOARDING_STORAGE_KEY, "done");
-      } catch {
-        /* ignore storage error */
-      }
+      safeStorageSet(ONBOARDING_STORAGE_KEY, "done");
       setShowOnboarding(false);
       void recordVisitPing({
         layoutMode: phoneMode ? "phone" : "desktop",

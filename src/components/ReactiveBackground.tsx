@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 interface ReactiveBackgroundProps {
   activeTab: "all" | "episodes" | "movies" | "specials" | "characters" | "news" | "stats";
@@ -310,6 +310,43 @@ function DetectiveToolGlyph({ kind }: { kind: ToolKind }) {
   }
 }
 
+const FloatingToolsLayer = memo(function FloatingToolsLayer({
+  toolsContainerRef,
+}: {
+  toolsContainerRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  return (
+    <div ref={toolsContainerRef} className="absolute inset-0 overflow-hidden">
+      {FLOATING_TOOLS.map((tool) => (
+        <div
+          key={tool.id}
+          data-depth={tool.depth}
+          className="absolute"
+          style={{
+            top: `${tool.topPct}%`,
+            left: `${tool.leftPct}%`,
+          }}
+        >
+          <div style={{ transform: `rotate(${tool.rotate}deg)` }}>
+            <div
+              className={`text-slate-100 ${tool.floatVariant}`}
+              style={{
+                width: tool.size,
+                height: tool.size,
+                opacity: tool.opacity,
+                animationDuration: tool.duration,
+                animationDelay: tool.delay,
+              }}
+            >
+              <DetectiveToolGlyph kind={tool.kind} />
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+});
+
 export default function ReactiveBackground({
   activeTab,
   phoneMode = false,
@@ -321,6 +358,7 @@ export default function ReactiveBackground({
   const bgPhotoPrimaryRef = useRef<HTMLDivElement>(null);
   const meshLayerRef = useRef<HTMLDivElement>(null);
   const toolsContainerRef = useRef<HTMLDivElement>(null);
+  const rippleTimersRef = useRef<number[]>([]);
   const [ripples, setRipples] = useState<RippleItem[]>([]);
 
   useEffect(() => {
@@ -413,9 +451,11 @@ export default function ReactiveBackground({
     const handlePointerDown = (e: PointerEvent) => {
       const id = Date.now() + Math.random();
       setRipples((prev) => [...prev.slice(-2), { id, x: e.clientX, y: e.clientY }]);
-      window.setTimeout(() => {
+      const timerId = window.setTimeout(() => {
+        rippleTimersRef.current = rippleTimersRef.current.filter((t) => t !== timerId);
         setRipples((prev) => prev.filter((item) => item.id !== id));
       }, 750);
+      rippleTimersRef.current.push(timerId);
     };
 
     scheduleFrame();
@@ -428,6 +468,8 @@ export default function ReactiveBackground({
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("pointerdown", handlePointerDown);
       if (rafId) cancelAnimationFrame(rafId);
+      rippleTimersRef.current.forEach((t) => window.clearTimeout(t));
+      rippleTimersRef.current = [];
     };
   }, [phoneMode]);
 
@@ -559,36 +601,7 @@ export default function ReactiveBackground({
       />
 
       {/* Lightweight Floating Detective Investigation Tools Layer */}
-      {!phoneMode && (
-        <div ref={toolsContainerRef} className="absolute inset-0 overflow-hidden">
-          {FLOATING_TOOLS.map((tool) => (
-            <div
-              key={tool.id}
-              data-depth={tool.depth}
-              className="absolute will-change-transform"
-              style={{
-                top: `${tool.topPct}%`,
-                left: `${tool.leftPct}%`,
-              }}
-            >
-              <div style={{ transform: `rotate(${tool.rotate}deg)` }}>
-                <div
-                  className={`text-slate-100 ${tool.floatVariant}`}
-                  style={{
-                    width: tool.size,
-                    height: tool.size,
-                    opacity: tool.opacity,
-                    animationDuration: tool.duration,
-                    animationDelay: tool.delay,
-                  }}
-                >
-                  <DetectiveToolGlyph kind={tool.kind} />
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      {!phoneMode && <FloatingToolsLayer toolsContainerRef={toolsContainerRef} />}
 
       {/* Interactive pointer-down crimson radar ripples */}
       {ripples.map((ripple) => (

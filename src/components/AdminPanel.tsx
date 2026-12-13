@@ -123,7 +123,7 @@ interface AdminPanelProps {
   onClose: () => void;
   onAddEpisode: (showId: string, episodeData: Omit<Episode, "id">) => Promise<any>;
   onUpdateEpisode: (episodeId: string, updatedData: Partial<Episode>) => Promise<void>;
-  onDeleteEpisode: (episodeId: string) => Promise<void>;
+  onDeleteEpisode: (episodeId: string) => Promise<void | { ok: boolean; error?: string }>;
   onToggleStatus: (episodeId: string) => Promise<void>;
   onReorderEpisodes: (showId: string, episodeId: string, direction: "up" | "down") => Promise<void>;
   onAddNews: (newsData: Omit<NewsItem, "id">) => Promise<NewsItem>;
@@ -298,6 +298,13 @@ export default function AdminPanel({
   const [newPassword, setNewPassword] = useState("");
   const [feedback, setFeedback] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<{
+    kind: "episode" | "character" | "news" | "trivia" | "image";
+    id: string;
+    title: string;
+    detail?: string;
+  } | null>(null);
+  const [isDeletingConfirm, setIsDeletingConfirm] = useState(false);
 
   // Gmail Subscriber Notification Broadcast States
   const [gmailConnectedEmail, setGmailConnectedEmail] = useState<string | null>(
@@ -1255,7 +1262,7 @@ export default function AdminPanel({
             <p className="text-xs text-slate-400">
               {isAdmin
                 ? "تحكم كامل بالعناوين، مفاتيح الصور، روابط البث، والتدوير التلقائي لرمز المشرف"
-                : "تعديل العناوين، إدخال مفاتيح الصور، تحديث روابط Google Drive، ومراجعة المسودات"}
+                : "تعديل وحذف الحلقات، إدخال مفاتيح الصور، تحديث روابط البث، ومراجعة المسودات"}
             </p>
           </div>
         </div>
@@ -2296,21 +2303,25 @@ export default function AdminPanel({
                           <span>تعديل</span>
                         </button>
 
-                        {isAdmin && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (confirm(`هل أنت متأكد من حذف "${ep.title}"؟`)) {
-                                await onDeleteEpisode(ep.id);
-                                showToast("تم الحذف بنجاح.");
-                              }
-                            }}
-                            className="p-2 bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white rounded-lg transition-colors cursor-pointer"
-                            title="حذف"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPendingDelete({
+                              kind: "episode",
+                              id: ep.id,
+                              title: ep.title,
+                              detail:
+                                ep.showId === "conan-movies" || ep.type === "movie"
+                                  ? `فيلم رقم ${ep.episodeNumber}`
+                                  : `حلقة رقم ${ep.episodeNumber}`,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-2 bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                          title="حذف الحلقة"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>حذف</span>
+                        </button>
                       </div>
                     </div>
                   );
@@ -3064,17 +3075,13 @@ export default function AdminPanel({
 
                           <button
                             type="button"
-                            onClick={async () => {
-                              if (confirm(`هل أنت متأكد من حذف شخصية "${char.nameAr}"؟`)) {
-                                const res = await onDeleteCharacter(char.id);
-                                if (res.ok) {
-                                  if (editingCharId === char.id) resetCharForm();
-                                  showToast("تم حذف الشخصية من الدليل.");
-                                } else {
-                                  showToast(res.error || "تعذر حذف الشخصية.", "error");
-                                }
-                              }
-                            }}
+                            onClick={() =>
+                              setPendingDelete({
+                                kind: "character",
+                                id: char.id,
+                                title: char.nameAr,
+                              })
+                            }
                             className="p-2 bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white rounded-lg transition-colors cursor-pointer"
                             title="حذف الشخصية"
                           >
@@ -3283,13 +3290,13 @@ export default function AdminPanel({
 
                           <button
                             type="button"
-                            onClick={async () => {
-                              if (confirm(`هل أنت متأكد من حذف الخبر "${item.title}"؟`)) {
-                                await onDeleteNews(item.id);
-                                if (editingNewsId === item.id) resetNewsForm();
-                                showToast("تم حذف الخبر بنجاح.");
-                              }
-                            }}
+                            onClick={() =>
+                              setPendingDelete({
+                                kind: "news",
+                                id: item.id,
+                                title: item.title,
+                              })
+                            }
                             className="p-2 bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white rounded-lg transition-colors cursor-pointer"
                             title="حذف الخبر"
                           >
@@ -3692,17 +3699,13 @@ export default function AdminPanel({
 
                           <button
                             type="button"
-                            onClick={async () => {
-                              if (confirm(`حذف هذا السؤال؟\n"${q.questionAr}"`)) {
-                                const res = await onDeleteTriviaQuestion(q.id);
-                                if (res.ok) {
-                                  if (editingTriviaId === q.id) resetTriviaForm();
-                                  showToast("تم حذف السؤال بنجاح.");
-                                } else {
-                                  showToast(res.error || "تعذر حذف السؤال.", "error");
-                                }
-                              }
-                            }}
+                            onClick={() =>
+                              setPendingDelete({
+                                kind: "trivia",
+                                id: q.id,
+                                title: q.questionAr,
+                              })
+                            }
                             className="p-2 bg-white/5 hover:bg-red-600 text-slate-200 hover:text-white rounded-lg transition-colors cursor-pointer"
                             title="حذف السؤال"
                           >
@@ -3934,17 +3937,13 @@ export default function AdminPanel({
 
                           <button
                             type="button"
-                            onClick={async () => {
-                              if (confirm(`حذف الصورة "${item.label}" (${item.key}) من المكتبة؟`)) {
-                                const res = await onDeleteLibraryImage(item.key);
-                                if (res.ok) {
-                                  if (editingImageKey === item.key) resetImageForm();
-                                  showToast("تم حذف الصورة من المكتبة.");
-                                } else {
-                                  showToast(res.error || "تعذر حذف الصورة.", "error");
-                                }
-                              }
-                            }}
+                            onClick={() =>
+                              setPendingDelete({
+                                kind: "image",
+                                id: item.key,
+                                title: `${item.label} (${item.key})`,
+                              })
+                            }
                             className="p-1.5 bg-white/5 hover:bg-red-600 text-slate-300 hover:text-white rounded-lg transition-colors cursor-pointer ms-auto"
                             title="حذف الصورة"
                           >
@@ -4667,6 +4666,110 @@ export default function AdminPanel({
                 <span>
                   {isSendingBroadcast ? "جاري الإرسال..." : "تأكيد إرسال الإشعارات"}
                 </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingDelete && (
+        <div
+          className="fixed inset-0 z-[150] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="relative w-full max-w-md bg-[#0E131D] border border-red-500/35 rounded-2xl p-6 shadow-2xl">
+            <button
+              type="button"
+              disabled={isDeletingConfirm}
+              onClick={() => setPendingDelete(null)}
+              aria-label="إغلاق"
+              className="absolute top-4 left-4 text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-start gap-3 mb-4">
+              <div className="w-10 h-10 rounded-xl bg-red-600/15 border border-red-500/35 text-red-400 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">تأكيد الحذف النهائي</h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  هل أنت متأكد من حذف هذا العنصر؟ لا يمكن التراجع عن هذا الإجراء بعد التنفيذ.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#07090E] border border-white/10 p-3.5 mb-5 text-xs space-y-1">
+              {pendingDelete.detail && (
+                <span className="text-red-400 font-semibold block">{pendingDelete.detail}</span>
+              )}
+              <p className="text-white font-bold break-words">{pendingDelete.title}</p>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                disabled={isDeletingConfirm}
+                onClick={() => setPendingDelete(null)}
+                className="flex-1 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingConfirm}
+                onClick={async () => {
+                  if (!pendingDelete) return;
+                  setIsDeletingConfirm(true);
+                  try {
+                    if (pendingDelete.kind === "episode") {
+                      const res = await onDeleteEpisode(pendingDelete.id);
+                      if (res && typeof res === "object" && "ok" in res && !res.ok) {
+                        showToast(res.error || "تعذر حذف الحلقة.", "error");
+                      } else {
+                        if (editingEpisodeId === pendingDelete.id) handleResetForm();
+                        showToast("تم حذف الحلقة بنجاح.");
+                      }
+                    } else if (pendingDelete.kind === "character") {
+                      const res = await onDeleteCharacter(pendingDelete.id);
+                      if (res.ok) {
+                        if (editingCharId === pendingDelete.id) resetCharForm();
+                        showToast("تم حذف الشخصية من الدليل.");
+                      } else {
+                        showToast(res.error || "تعذر حذف الشخصية.", "error");
+                      }
+                    } else if (pendingDelete.kind === "news") {
+                      await onDeleteNews(pendingDelete.id);
+                      if (editingNewsId === pendingDelete.id) resetNewsForm();
+                      showToast("تم حذف الخبر بنجاح.");
+                    } else if (pendingDelete.kind === "trivia") {
+                      const res = await onDeleteTriviaQuestion(pendingDelete.id);
+                      if (res.ok) {
+                        if (editingTriviaId === pendingDelete.id) resetTriviaForm();
+                        showToast("تم حذف السؤال بنجاح.");
+                      } else {
+                        showToast(res.error || "تعذر حذف السؤال.", "error");
+                      }
+                    } else if (pendingDelete.kind === "image") {
+                      const res = await onDeleteLibraryImage(pendingDelete.id);
+                      if (res.ok) {
+                        if (editingImageKey === pendingDelete.id) resetImageForm();
+                        showToast("تم حذف الصورة من المكتبة.");
+                      } else {
+                        showToast(res.error || "تعذر حذف الصورة.", "error");
+                      }
+                    }
+                    setPendingDelete(null);
+                  } finally {
+                    setIsDeletingConfirm(false);
+                  }
+                }}
+                className="flex-1 bg-red-600 hover:bg-red-500 text-white font-semibold py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isDeletingConfirm ? "جاري الحذف..." : "تأكيد الحذف"}</span>
               </button>
             </div>
           </div>

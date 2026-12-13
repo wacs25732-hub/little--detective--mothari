@@ -3538,10 +3538,20 @@ app.put("/api/episodes/:id", requireRole(["admin", "moderator"]), (req, res) => 
   res.json({ success: true });
 });
 
-app.delete("/api/episodes/:id", requireRole(["admin"]), (req, res) => {
-  const stmt = db.prepare("DELETE FROM episodes WHERE id = ?");
-  stmt.run(req.params.id);
-  res.json({ success: true });
+app.delete("/api/episodes/:id", requireRole(["admin", "moderator"]), (req, res) => {
+  const episodeId = String(req.params.id || "").trim();
+  if (!episodeId) {
+    return res.status(400).json({ error: "Episode ID is required." });
+  }
+  const runDelete = db.transaction((id: string) => {
+    db.prepare("DELETE FROM episode_ratings WHERE episodeId = ?").run(id);
+    return db.prepare("DELETE FROM episodes WHERE id = ?").run(id);
+  });
+  const info = runDelete(episodeId);
+  if (info.changes === 0) {
+    return res.status(404).json({ error: "Episode not found." });
+  }
+  res.json({ success: true, deletedId: episodeId });
 });
 
 async function startServer() {

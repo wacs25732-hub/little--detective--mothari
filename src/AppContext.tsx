@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { Language } from './lib/i18n';
 import { isConanSfxEnabled, playConanChime, setConanSfxEnabled } from './lib/conanSfx';
 import { getVerifiedCloudUid, updateUserPreferencesInCloud } from './lib/firestoreVault';
+import { safeStorageGet, safeStorageSet } from './lib/storage';
 
 type Theme = 'light' | 'dark';
 
@@ -22,21 +23,17 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem('app-theme');
-    return (saved as Theme) || 'dark';
+    const saved = safeStorageGet('app-theme');
+    return saved === 'light' || saved === 'dark' ? saved : 'dark';
   });
   
   const [language, setLanguage] = useState<Language>(() => {
-    const saved = localStorage.getItem('app-lang');
-    return (saved as Language) || 'ar';
+    const saved = safeStorageGet('app-lang');
+    return saved === 'en' || saved === 'ar' ? saved : 'ar';
   });
 
   const [phoneMode, setPhoneMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('conan_phone_mode') === 'true';
-    } catch {
-      return false;
-    }
+    return safeStorageGet('conan_phone_mode') === 'true';
   });
 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isConanSfxEnabled());
@@ -63,23 +60,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('app-theme', theme);
+    safeStorageSet('app-theme', theme);
     document.documentElement.classList.remove('light', 'dark');
     document.documentElement.classList.add(theme);
   }, [theme]);
 
   useEffect(() => {
-    localStorage.setItem('app-lang', language);
+    safeStorageSet('app-lang', language);
     document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
     document.documentElement.lang = language;
   }, [language]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('conan_phone_mode', String(phoneMode));
-    } catch {
-      /* ignore storage errors */
-    }
+    safeStorageSet('conan_phone_mode', String(phoneMode));
     document.documentElement.dataset.phoneMode = phoneMode ? 'true' : 'false';
   }, [phoneMode]);
 

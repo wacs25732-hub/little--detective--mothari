@@ -26,6 +26,15 @@ import { HERO_FEATURE_IMAGE, INITIAL_SHOWS } from "./lib/initialData";
 import { INITIAL_TRIVIA_QUESTIONS } from "./lib/initialTrivia";
 import { CONAN_CHARACTERS } from "./lib/charactersData";
 import { sanitizeImageRef } from "./utils";
+import {
+  safeSessionGet,
+  safeSessionSet,
+  safeStorageGet,
+  safeStorageGetJson,
+  safeStorageRemove,
+  safeStorageSet,
+  safeStorageSetJson,
+} from "./lib/storage";
 
 const STORAGE_KEY = "conan_archive_v5";
 const CONFIG_STORAGE_KEY = "conan_platform_config";
@@ -36,17 +45,13 @@ const VISITOR_ID_STORAGE_KEY = "conan_visitor_id";
 const ALLOWED_CONAN_IDS = new Set(["conan-episodes", "conan-movies"]);
 
 function getOrCreateVisitorId(): string {
-  try {
-    const existing = localStorage.getItem(VISITOR_ID_STORAGE_KEY);
-    if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
-      return existing;
-    }
-    const generated = `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-    localStorage.setItem(VISITOR_ID_STORAGE_KEY, generated);
-    return generated;
-  } catch {
-    return `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const existing = safeStorageGet(VISITOR_ID_STORAGE_KEY);
+  if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
+    return existing;
   }
+  const generated = `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  safeStorageSet(VISITOR_ID_STORAGE_KEY, generated);
+  return generated;
 }
 
 function readLocalRatingsBackup(): Record<string, number> {
@@ -238,8 +243,8 @@ export function useStore() {
   const [communityStats, setCommunityStats] = useState<CommunityStatsSummary | null>(null);
 
   const ensureVoterToken = useCallback(async (forceRefresh = false): Promise<string | null> => {
+    const existing = forceRefresh ? "" : safeStorageGet(VOTER_TOKEN_STORAGE_KEY) || "";
     try {
-      const existing = forceRefresh ? "" : localStorage.getItem(VOTER_TOKEN_STORAGE_KEY) || "";
       const res = await fetch("/api/ratings/session", {
         method: "POST",
         headers: {
@@ -251,12 +256,12 @@ export function useStore() {
       if (!res.ok) return existing || null;
       const data = await res.json();
       if (typeof data?.token === "string" && data.token) {
-        localStorage.setItem(VOTER_TOKEN_STORAGE_KEY, data.token);
+        safeStorageSet(VOTER_TOKEN_STORAGE_KEY, data.token);
         return data.token;
       }
       return existing || null;
     } catch {
-      return localStorage.getItem(VOTER_TOKEN_STORAGE_KEY);
+      return safeStorageGet(VOTER_TOKEN_STORAGE_KEY);
     }
   }, []);
 
@@ -277,7 +282,7 @@ export function useStore() {
               myBackup[epId] = summary.myRating;
             }
           }
-          localStorage.setItem(LOCAL_RATINGS_STORAGE_KEY, JSON.stringify(myBackup));
+          safeStorageSetJson(LOCAL_RATINGS_STORAGE_KEY, myBackup);
         }
       }
     } catch (err) {
@@ -395,7 +400,7 @@ export function useStore() {
         const visitorId = getOrCreateVisitorId();
         const layoutMode =
           opts?.layoutMode ||
-          (localStorage.getItem("conan_phone_mode") === "true" ? "phone" : "desktop");
+          (safeStorageGet("conan_phone_mode") === "true" ? "phone" : "desktop");
         const accountType = opts?.accountType || "guest";
         const countVisit = opts?.countVisit ?? true;
         await fetch("/api/stats/visit", {
@@ -411,9 +416,9 @@ export function useStore() {
   );
 
   useEffect(() => {
-    const alreadyPingedSession = sessionStorage.getItem("conan_visit_pinged") === "1";
+    const alreadyPingedSession = safeSessionGet("conan_visit_pinged") === "1";
     if (!alreadyPingedSession) {
-      sessionStorage.setItem("conan_visit_pinged", "1");
+      safeSessionSet("conan_visit_pinged", "1");
     }
 
     const loadShowsTask = fetch("/api/config")
@@ -433,31 +438,12 @@ export function useStore() {
           .map(sanitizeShowImages);
 
         if (serverConanShows.length > 0) {
-          const localShows = getLocalStoredShows();
-          const mergedShows = serverConanShows.map((serverShow) => {
-            const localShow = localShows.find((ls) => ls.id === serverShow.id);
-            if (!localShow) return serverShow;
-            const epMap = new Map<string, Episode>();
-            for (const ep of serverShow.episodes) epMap.set(ep.id, ep);
-            for (const ep of localShow.episodes) epMap.set(ep.id, ep);
-            return {
-              ...serverShow,
-              episodes: Array.from(epMap.values()),
-            };
-          });
-
-          for (const ls of localShows) {
-            if (!mergedShows.some((ms) => ms.id === ls.id)) {
-              mergedShows.push(ls);
-            }
-          }
-
-          setShows(mergedShows);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(mergedShows));
+          setShows(serverConanShows);
+          safeStorageSetJson(STORAGE_KEY, serverConanShows);
         } else {
           const current = getLocalStoredShows();
           setShows(current);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+          safeStorageSetJson(STORAGE_KEY, current);
         }
 
         if (Array.isArray(fetchedData?.news)) {
@@ -465,9 +451,9 @@ export function useStore() {
             ...n,
             image: sanitizeImageRef(n.image),
           }));
-          if (serverNews.length > 0) {
+          if (serverNews.length > 0 || serverConanShows.length > 0) {
             setNews(serverNews);
-            localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(serverNews));
+            safeStorageSetJson(NEWS_STORAGE_KEY, serverNews);
           }
         }
       })
@@ -1035,7 +1021,7 @@ export function useStore() {
       } else {
         delete backup[episodeId];
       }
-      localStorage.setItem(LOCAL_RATINGS_STORAGE_KEY, JSON.stringify(backup));
+      safeStorageSetJson(LOCAL_RATINGS_STORAGE_KEY, backup);
 
       try {
         let token = await ensureVoterToken();
@@ -1084,7 +1070,7 @@ export function useStore() {
   const saveAndSync = async (newShows: Show[], newNews?: NewsItem[]) => {
     const cleanShows = newShows.filter(isConanShow).map(sanitizeShowImages);
     setShows(cleanShows);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cleanShows));
+    safeStorageSetJson(STORAGE_KEY, cleanShows);
     if (newNews) setNews(newNews);
 
     if (authToken && (role === "admin" || role === "moderator")) {
@@ -1159,12 +1145,49 @@ export function useStore() {
     await saveAndSync(newShows);
   };
 
-  const deleteEpisode = async (episodeId: string) => {
-    const newShows = shows.map((show) => ({
-      ...show,
-      episodes: show.episodes.filter((e) => e.id !== episodeId),
-    }));
-    await saveAndSync(newShows);
+  const deleteEpisode = async (episodeId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (authToken && (role === "admin" || role === "moderator")) {
+      try {
+        const res = await fetch(`/api/episodes/${encodeURIComponent(episodeId)}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          return {
+            ok: false,
+            error: data?.error || "تعذر حذف الحلقة من الخادم.",
+          };
+        }
+      } catch {
+        return {
+          ok: false,
+          error: "تعذر الاتصال بالخادم أثناء حذف الحلقة.",
+        };
+      }
+    }
+
+    const newShows = shows
+      .map((show) => ({
+        ...show,
+        episodes: show.episodes.filter((e) => e.id !== episodeId),
+      }))
+      .filter(isConanShow)
+      .map(sanitizeShowImages);
+
+    setShows(newShows);
+    safeStorageSetJson(STORAGE_KEY, newShows);
+
+    // Prune deleted episode from recently-viewed cache if present
+    const recent = safeStorageGetJson<Array<{ id?: string }>>("conan_recently_viewed", []);
+    if (Array.isArray(recent) && recent.some((item) => item?.id === episodeId)) {
+      safeStorageSetJson(
+        "conan_recently_viewed",
+        recent.filter((item) => item?.id !== episodeId)
+      );
+    }
+
+    return { ok: true };
   };
 
   const toggleEpisodeStatus = async (episodeId: string) => {
@@ -1227,7 +1250,7 @@ export function useStore() {
       image: sanitizeImageRef(n.image),
     }));
     setNews(cleanNews);
-    localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(cleanNews));
+    safeStorageSetJson(NEWS_STORAGE_KEY, cleanNews);
 
     if (authToken && (role === "admin" || role === "moderator")) {
       try {
@@ -1285,7 +1308,7 @@ export function useStore() {
 
   const logout = () => {
     firebaseLogout();
-    localStorage.removeItem("user_display_name");
+    safeStorageRemove("user_display_name");
     setMemberUser(null);
     setAuthToken(null);
     setRole("guest");
