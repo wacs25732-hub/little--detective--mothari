@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 import { Episode } from "../types";
 import { Language, t } from "../lib/i18n";
@@ -58,6 +59,7 @@ export default function SeasonMovieProgressTracker({
 }: SeasonMovieProgressTrackerProps) {
   const { watched, progressMap, toggleWatched, markSeasonWatched } = useLibrary();
   const [activeView, setActiveView] = useState<"seasons" | "movies">(defaultTab);
+  const prefersReduced = useReducedMotion();
 
   const seasonSummaries = useMemo(
     () => computeSeasonProgressList(episodes, watched, progressMap),
@@ -171,11 +173,13 @@ export default function SeasonMovieProgressTracker({
             </span>
           </div>
           <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
-            <div
-              className={`h-full transition-all duration-300 ${
+            <motion.div
+              className={`h-full transition-colors duration-300 ${
                 overallMetrics.episodePct === 100 ? "bg-emerald-500" : "bg-red-500"
               }`}
-              style={{ width: `${overallMetrics.episodePct}%` }}
+              initial={prefersReduced ? false : { width: 0 }}
+              animate={{ width: `${overallMetrics.episodePct}%` }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
             />
           </div>
         </div>
@@ -191,9 +195,10 @@ export default function SeasonMovieProgressTracker({
             </span>
           </div>
           <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-emerald-500 transition-all duration-300"
-              style={{
+            <motion.div
+              className="h-full bg-emerald-500"
+              initial={prefersReduced ? false : { width: 0 }}
+              animate={{
                 width: `${
                   overallMetrics.totalSeasons > 0
                     ? Math.round(
@@ -202,6 +207,7 @@ export default function SeasonMovieProgressTracker({
                     : 0
                 }%`,
               }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
             />
           </div>
         </div>
@@ -215,315 +221,406 @@ export default function SeasonMovieProgressTracker({
             </span>
           </div>
           <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
-            <div
-              className={`h-full transition-all duration-300 ${
+            <motion.div
+              className={`h-full transition-colors duration-300 ${
                 overallMetrics.moviePct === 100 ? "bg-emerald-500" : "bg-red-500"
               }`}
-              style={{ width: `${overallMetrics.moviePct}%` }}
+              initial={prefersReduced ? false : { width: 0 }}
+              animate={{ width: `${overallMetrics.moviePct}%` }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
             />
           </div>
         </div>
       </div>
 
-      {/* Seasons Breakdown */}
-      {activeView === "seasons" && (
-        <div
-          className={`grid gap-3 ${
-            phoneMode
-              ? "grid-cols-1"
-              : compact
-              ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
-              : "grid-cols-1 md:grid-cols-2"
-          }`}
-        >
-          {seasonSummaries.map((season) => {
-            const isComplete = season.status === "completed";
-            const isSelected = selectedSeason === season.seasonNumber;
-            return (
-              <div
-                key={`season-${season.seasonNumber}`}
-                className={`p-4 rounded-xl bg-[#07090E] border transition-colors flex flex-col justify-between gap-3 ${
-                  isSelected
-                    ? "border-red-500/60"
-                    : isComplete
-                    ? "border-emerald-500/35"
-                    : "border-white/10"
-                }`}
-              >
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      {isComplete ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                      ) : (
-                        <Layers className="w-4 h-4 text-red-400 shrink-0" />
-                      )}
-                      <h3 className="text-sm font-bold text-white truncate">
-                        {t(language, "seasonNumberLabel")} {season.seasonNumber}
-                      </h3>
-                    </div>
+      {/* Seasons & Movies Breakdown with Subtle View Transitions */}
+      <AnimatePresence mode="wait" initial={false}>
+        {activeView === "seasons" ? (
+          <motion.div
+            key="seasons-view"
+            initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className={`grid gap-3 ${
+              phoneMode
+                ? "grid-cols-1"
+                : compact
+                ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+                : "grid-cols-1 md:grid-cols-2"
+            }`}
+          >
+            {seasonSummaries.map((season, index) => {
+              const isComplete = season.status === "completed";
+              const isSelected = selectedSeason === season.seasonNumber;
+              return (
+                <motion.div
+                  key={`season-${season.seasonNumber}`}
+                  initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+                  animate={{
+                    opacity: 1,
+                    y: 0,
+                    boxShadow: isComplete
+                      ? "0 0 0 1px rgba(16, 185, 129, 0.2), 0 8px 20px -12px rgba(16, 185, 129, 0.22)"
+                      : "0 0 0 0px rgba(0, 0, 0, 0)",
+                  }}
+                  transition={{
+                    duration: 0.22,
+                    delay: prefersReduced ? 0 : Math.min(index, 10) * 0.025,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className={`p-4 rounded-xl bg-[#07090E] border transition-colors flex flex-col justify-between gap-3 ${
+                    isSelected
+                      ? "border-red-500/60"
+                      : isComplete
+                      ? "border-emerald-500/40"
+                      : "border-white/10"
+                  }`}
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <AnimatePresence mode="wait" initial={false}>
+                          {isComplete ? (
+                            <motion.span
+                              key="season-done-icon"
+                              initial={prefersReduced ? false : { scale: 0.65, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              exit={prefersReduced ? { opacity: 0 } : { scale: 0.75, opacity: 0 }}
+                              transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                              className="inline-flex shrink-0"
+                            >
+                              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                            </motion.span>
+                          ) : (
+                            <motion.span
+                              key="season-layers-icon"
+                              initial={prefersReduced ? false : { scale: 0.85, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              exit={prefersReduced ? { opacity: 0 } : { scale: 0.85, opacity: 0 }}
+                              transition={{ duration: 0.14 }}
+                              className="inline-flex shrink-0"
+                            >
+                              <Layers className="w-4 h-4 text-red-400" />
+                            </motion.span>
+                          )}
+                        </AnimatePresence>
+                        <h3 className="text-sm font-bold text-white truncate">
+                          {t(language, "seasonNumberLabel")} {season.seasonNumber}
+                        </h3>
+                      </div>
 
-                    <span
-                      className={`text-sm font-mono font-bold tabular-nums shrink-0 ${
-                        isComplete
-                          ? "text-emerald-400"
-                          : season.completionPct > 0
-                          ? "text-red-400"
-                          : "text-slate-400"
-                      }`}
-                    >
-                      {season.completionPct}%
-                    </span>
-                  </div>
-
-                  {/* Season Progress Bar */}
-                  <div className="h-2 w-full bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-300 ${
-                        isComplete ? "bg-emerald-500" : "bg-red-500"
-                      }`}
-                      style={{ width: `${season.completionPct}%` }}
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 tabular-nums">
-                    <span>
-                      {season.completedCount} / {season.totalCount}{" "}
-                      {t(language, "episodes")}
-                      {season.inProgressCount > 0 && (
-                        <>
-                          {" "}
-                          ·{" "}
-                          <span className="text-red-300">
-                            {season.inProgressCount} {t(language, "watchStatusInProgress")}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                    <span>
-                      {formatDurationCompact(season.watchedMinutes, language)} /{" "}
-                      {formatDurationCompact(season.totalMinutes, language)}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Action Row */}
-                <div className="pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {season.nextEpisode && (
-                      <button
-                        type="button"
-                        data-sfx="deduction"
-                        onClick={() =>
-                          onPlayEpisode(season.nextEpisode!, episodesCollectionTitle)
-                        }
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-600/15 hover:bg-red-600 border border-red-500/40 text-[11px] font-semibold text-red-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Play className="w-3 h-3 fill-current" />
-                        <span>
-                          {t(language, "ep")} {season.nextEpisode.episodeNumber}
-                        </span>
-                      </button>
-                    )}
-
-                    {onSelectSeasonFilter && (
-                      <button
-                        type="button"
-                        data-sfx="tab"
-                        onClick={() =>
-                          onSelectSeasonFilter(
-                            isSelected ? "all" : season.seasonNumber
-                          )
-                        }
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          isSelected
-                            ? "bg-red-600 border-red-500 text-white"
-                            : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-300 hover:text-white"
+                      <motion.span
+                        key={`season-pct-${season.seasonNumber}-${isComplete ? "done" : "open"}`}
+                        initial={prefersReduced || !isComplete ? false : { scale: 0.88 }}
+                        animate={{ scale: 1 }}
+                        transition={{ type: "spring", stiffness: 380, damping: 24 }}
+                        className={`text-sm font-mono font-bold tabular-nums shrink-0 ${
+                          isComplete
+                            ? "text-emerald-400"
+                            : season.completionPct > 0
+                            ? "text-red-400"
+                            : "text-slate-400"
                         }`}
                       >
-                        <Filter className="w-3 h-3" />
-                        <span>
-                          {isSelected
-                            ? t(language, "allSeasons")
-                            : language === "ar"
-                            ? "تصفية"
-                            : "Filter"}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    data-sfx="success"
-                    onClick={() => {
-                      const batch = season.episodes.map((ep) => ({
-                        id: ep.id,
-                        minutes: parseDurationMinutes(ep.duration, false),
-                      }));
-                      markSeasonWatched(batch, !isComplete);
-                      toast(
-                        t(
-                          language,
-                          !isComplete ? "markedWatchedToast" : "unmarkedWatchedToast"
-                        )
-                      );
-                    }}
-                    title={
-                      isComplete
-                        ? t(language, "resetSeasonProgress")
-                        : t(language, "markSeasonComplete")
-                    }
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      isComplete
-                        ? "bg-emerald-600/15 hover:bg-white/10 border-emerald-500/40 text-emerald-300"
-                        : "bg-white/5 hover:bg-emerald-600/20 border-white/10 text-slate-300 hover:text-emerald-300"
-                    }`}
-                  >
-                    {isComplete ? (
-                      <>
-                        <RotateCcw className="w-3 h-3" />
-                        <span>{t(language, "resetSeasonProgress")}</span>
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>{t(language, "markSeasonComplete")}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Individual Movies Completion Breakdown */}
-      {activeView === "movies" && (
-        <div
-          className={`grid gap-3 ${
-            phoneMode
-              ? "grid-cols-1"
-              : compact
-              ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
-              : "grid-cols-1 md:grid-cols-2"
-          }`}
-        >
-          {movieSummaries.map(({ movie, state }) => {
-            const movieLabelText = `${t(language, "movieLabel")} ${movie.episodeNumber
-              .toString()
-              .padStart(2, "0")}`;
-            return (
-              <div
-                key={`movie-progress-${movie.id}`}
-                className={`p-4 rounded-xl bg-[#07090E] border transition-colors flex flex-col justify-between gap-3 ${
-                  state.completed ? "border-emerald-500/35" : "border-white/10"
-                }`}
-              >
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-[11px] font-mono text-red-400 block tabular-nums">
-                        {movieLabelText}
-                        {movie.releaseDate ? ` · ${movie.releaseDate.slice(0, 4)}` : ""}
-                      </span>
-                      <h3 className="text-sm font-bold text-white truncate mt-0.5">
-                        {movie.title}
-                      </h3>
+                        {season.completionPct}%
+                      </motion.span>
                     </div>
 
-                    <span
-                      className={`text-sm font-mono font-bold tabular-nums shrink-0 ${
-                        state.completed
-                          ? "text-emerald-400"
-                          : state.progressPct > 0
-                          ? "text-red-400"
-                          : "text-slate-500"
+                    {/* Season Progress Bar */}
+                    <div className="h-2 w-full bg-white/10 rounded-full overflow-hidden">
+                      <motion.div
+                        className={`h-full transition-colors duration-300 ${
+                          isComplete ? "bg-emerald-500" : "bg-red-500"
+                        }`}
+                        initial={prefersReduced ? false : { width: 0 }}
+                        animate={{ width: `${season.completionPct}%` }}
+                        transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 tabular-nums">
+                      <span>
+                        {season.completedCount} / {season.totalCount}{" "}
+                        {t(language, "episodes")}
+                        {season.inProgressCount > 0 && (
+                          <>
+                            {" "}
+                            ·{" "}
+                            <span className="text-red-300">
+                              {season.inProgressCount} {t(language, "watchStatusInProgress")}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                      <span>
+                        {formatDurationCompact(season.watchedMinutes, language)} /{" "}
+                        {formatDurationCompact(season.totalMinutes, language)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Action Row */}
+                  <div className="pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {season.nextEpisode && (
+                        <button
+                          type="button"
+                          data-sfx="deduction"
+                          onClick={() =>
+                            onPlayEpisode(season.nextEpisode!, episodesCollectionTitle)
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-600/15 hover:bg-red-600 border border-red-500/40 text-[11px] font-semibold text-red-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          <span>
+                            {t(language, "ep")} {season.nextEpisode.episodeNumber}
+                          </span>
+                        </button>
+                      )}
+
+                      {onSelectSeasonFilter && (
+                        <button
+                          type="button"
+                          data-sfx="tab"
+                          onClick={() =>
+                            onSelectSeasonFilter(
+                              isSelected ? "all" : season.seasonNumber
+                            )
+                          }
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            isSelected
+                              ? "bg-red-600 border-red-500 text-white"
+                              : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-300 hover:text-white"
+                          }`}
+                        >
+                          <Filter className="w-3 h-3" />
+                          <span>
+                            {isSelected
+                              ? t(language, "allSeasons")
+                              : language === "ar"
+                              ? "تصفية"
+                              : "Filter"}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
+                    <motion.button
+                      type="button"
+                      data-sfx="success"
+                      whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                      onClick={() => {
+                        const batch = season.episodes.map((ep) => ({
+                          id: ep.id,
+                          minutes: parseDurationMinutes(ep.duration, false),
+                        }));
+                        markSeasonWatched(batch, !isComplete);
+                        toast(
+                          t(
+                            language,
+                            !isComplete ? "markedWatchedToast" : "unmarkedWatchedToast"
+                          )
+                        );
+                      }}
+                      title={
+                        isComplete
+                          ? t(language, "resetSeasonProgress")
+                          : t(language, "markSeasonComplete")
+                      }
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isComplete
+                          ? "bg-emerald-600/15 hover:bg-white/10 border-emerald-500/40 text-emerald-300"
+                          : "bg-white/5 hover:bg-emerald-600/20 border-white/10 text-slate-300 hover:text-emerald-300"
                       }`}
                     >
-                      {state.progressPct}%
-                    </span>
+                      {isComplete ? (
+                        <>
+                          <RotateCcw className="w-3 h-3" />
+                          <span>{t(language, "resetSeasonProgress")}</span>
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>{t(language, "markSeasonComplete")}</span>
+                        </>
+                      )}
+                    </motion.button>
+                  </div>
+                </motion.div>
+              );
+            })}
+          </motion.div>
+        ) : (
+          <motion.div
+            key="movies-view"
+            initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className={`grid gap-3 ${
+              phoneMode
+                ? "grid-cols-1"
+                : compact
+                ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+                : "grid-cols-1 md:grid-cols-2"
+            }`}
+          >
+            {movieSummaries.map(({ movie, state }, index) => {
+              const movieLabelText = `${t(language, "movieLabel")} ${movie.episodeNumber
+                .toString()
+                .padStart(2, "0")}`;
+              return (
+                <motion.div
+                  key={`movie-progress-${movie.id}`}
+                  initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+                  animate={{
+                    opacity: 1,
+                    y: 0,
+                    boxShadow: state.completed
+                      ? "0 0 0 1px rgba(16, 185, 129, 0.2), 0 8px 20px -12px rgba(16, 185, 129, 0.22)"
+                      : "0 0 0 0px rgba(0, 0, 0, 0)",
+                  }}
+                  transition={{
+                    duration: 0.22,
+                    delay: prefersReduced ? 0 : Math.min(index, 10) * 0.025,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className={`p-4 rounded-xl bg-[#07090E] border transition-colors flex flex-col justify-between gap-3 ${
+                    state.completed ? "border-emerald-500/40" : "border-white/10"
+                  }`}
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-mono text-red-400 block tabular-nums">
+                          {movieLabelText}
+                          {movie.releaseDate ? ` · ${movie.releaseDate.slice(0, 4)}` : ""}
+                        </span>
+                        <h3 className="text-sm font-bold text-white truncate mt-0.5">
+                          {movie.title}
+                        </h3>
+                      </div>
+
+                      <motion.span
+                        key={`movie-pct-${movie.id}-${state.completed ? "done" : "open"}`}
+                        initial={prefersReduced || !state.completed ? false : { scale: 0.88 }}
+                        animate={{ scale: 1 }}
+                        transition={{ type: "spring", stiffness: 380, damping: 24 }}
+                        className={`text-sm font-mono font-bold tabular-nums shrink-0 ${
+                          state.completed
+                            ? "text-emerald-400"
+                            : state.progressPct > 0
+                            ? "text-red-400"
+                            : "text-slate-500"
+                        }`}
+                      >
+                        {state.progressPct}%
+                      </motion.span>
+                    </div>
+
+                    {/* Movie Progress Bar */}
+                    <div className="h-2 w-full bg-white/10 rounded-full overflow-hidden">
+                      <motion.div
+                        className={`h-full transition-colors duration-300 ${
+                          state.completed ? "bg-emerald-500" : "bg-red-500"
+                        }`}
+                        initial={prefersReduced ? false : { width: 0 }}
+                        animate={{ width: `${state.progressPct}%` }}
+                        transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 tabular-nums">
+                      <span>
+                        {state.completed
+                          ? t(language, "watchStatusWatched")
+                          : state.status === "in_progress"
+                          ? `${t(language, "watchStatusInProgress")} · ${t(
+                              language,
+                              "remainingMinutesLabel"
+                            )} ${formatDurationCompact(state.remainingMinutes, language)}`
+                          : t(language, "watchStatusUnwatched")}
+                      </span>
+                      <span>{formatDurationCompact(state.totalMinutes, language)}</span>
+                    </div>
                   </div>
 
-                  {/* Movie Progress Bar */}
-                  <div className="h-2 w-full bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-300 ${
-                        state.completed ? "bg-emerald-500" : "bg-red-500"
-                      }`}
-                      style={{ width: `${state.progressPct}%` }}
-                    />
-                  </div>
+                  <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      data-sfx="deduction"
+                      onClick={() => onPlayEpisode(movie, moviesCollectionTitle)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600/15 hover:bg-red-600 border border-red-500/40 text-[11px] font-semibold text-red-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      <span>
+                        {state.status === "in_progress"
+                          ? t(language, "continueWatching")
+                          : t(language, "watchNow")}
+                      </span>
+                    </button>
 
-                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 tabular-nums">
-                    <span>
-                      {state.completed
-                        ? t(language, "watchStatusWatched")
-                        : state.status === "in_progress"
-                        ? `${t(language, "watchStatusInProgress")} · ${t(
+                    <motion.button
+                      type="button"
+                      data-sfx="success"
+                      whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                      onClick={() => {
+                        const nowWatched = toggleWatched(
+                          movie.id,
+                          parseDurationMinutes(movie.duration, true)
+                        );
+                        toast(
+                          t(
                             language,
-                            "remainingMinutesLabel"
-                          )} ${formatDurationCompact(state.remainingMinutes, language)}`
-                        : t(language, "watchStatusUnwatched")}
-                    </span>
-                    <span>{formatDurationCompact(state.totalMinutes, language)}</span>
+                            nowWatched ? "markedWatchedToast" : "unmarkedWatchedToast"
+                          )
+                        );
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        state.completed
+                          ? "bg-emerald-600/15 border-emerald-500/40 text-emerald-300 hover:bg-white/10"
+                          : "bg-white/5 hover:bg-emerald-600/20 border-white/10 text-slate-300 hover:text-emerald-300"
+                      }`}
+                    >
+                      <AnimatePresence mode="wait" initial={false}>
+                        {state.completed ? (
+                          <motion.span
+                            key="movie-checked"
+                            initial={prefersReduced ? false : { scale: 0.6, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            exit={prefersReduced ? { opacity: 0 } : { scale: 0.75, opacity: 0 }}
+                            transition={{ type: "spring", stiffness: 440, damping: 24 }}
+                            className="inline-flex shrink-0"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          </motion.span>
+                        ) : (
+                          <motion.span
+                            key="movie-unchecked"
+                            initial={prefersReduced ? false : { scale: 0.85, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            exit={prefersReduced ? { opacity: 0 } : { scale: 0.85, opacity: 0 }}
+                            transition={{ duration: 0.14 }}
+                            className="inline-flex shrink-0"
+                          >
+                            <Circle className="w-3.5 h-3.5" />
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+                      <span>
+                        {state.completed
+                          ? t(language, "markAsUnwatched")
+                          : t(language, "markAsWatched")}
+                      </span>
+                    </motion.button>
                   </div>
-                </div>
-
-                <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    data-sfx="deduction"
-                    onClick={() => onPlayEpisode(movie, moviesCollectionTitle)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600/15 hover:bg-red-600 border border-red-500/40 text-[11px] font-semibold text-red-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Play className="w-3 h-3 fill-current" />
-                    <span>
-                      {state.status === "in_progress"
-                        ? t(language, "continueWatching")
-                        : t(language, "watchNow")}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-sfx="success"
-                    onClick={() => {
-                      const nowWatched = toggleWatched(
-                        movie.id,
-                        parseDurationMinutes(movie.duration, true)
-                      );
-                      toast(
-                        t(
-                          language,
-                          nowWatched ? "markedWatchedToast" : "unmarkedWatchedToast"
-                        )
-                      );
-                    }}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      state.completed
-                        ? "bg-emerald-600/15 border-emerald-500/40 text-emerald-300 hover:bg-white/10"
-                        : "bg-white/5 hover:bg-emerald-600/20 border-white/10 text-slate-300 hover:text-emerald-300"
-                    }`}
-                  >
-                    {state.completed ? (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <Circle className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {state.completed
-                        ? t(language, "markAsUnwatched")
-                        : t(language, "markAsWatched")}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+                </motion.div>
+              );
+            })}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

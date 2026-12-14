@@ -4,7 +4,19 @@ import {
   initializeTestEnvironment,
   RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, getDocs, collection, setDoc, updateDoc, serverTimestamp, Timestamp } from "firebase/firestore";
+import {
+  doc,
+  getDoc,
+  getDocs,
+  collection,
+  limit,
+  query,
+  setDoc,
+  updateDoc,
+  serverTimestamp,
+  Timestamp,
+  where,
+} from "firebase/firestore";
 import fs from "fs";
 
 let testEnv: RulesTestEnvironment;
@@ -252,6 +264,7 @@ describe("Firestore Security Rules - Dirty Dozen", () => {
     await assertFails(getDocs(collection(attackerDb, "users", "victim", "bookmarks")));
     await assertFails(getDocs(collection(attackerDb, "users", "victim", "episodeStates")));
     await assertFails(getDocs(collection(attackerDb, "users", "victim", "watchDays")));
+    await assertFails(getDocs(collection(attackerDb, "users", "victim", "watchNotes")));
 
     const victimDb = verifiedAuth("victim");
     await assertFails(
@@ -267,4 +280,171 @@ describe("Firestore Security Rules - Dirty Dozen", () => {
       })
     );
   });
+
+  test("13. Enforces strict validation and owner-only isolation on watchNotes", async () => {
+    await seedValidUser("user1");
+    const db = verifiedAuth("user1");
+    await assertSucceeds(
+      setDoc(doc(db, "users", "user1", "watchNotes", "note-1"), {
+        ownerId: "user1",
+        noteId: "note-1",
+        episodeId: "conan-ep-1",
+        category: "theory",
+        title: "Black Coat Suspect",
+        content: "Gin and Vodka spotted near Tropical Land.",
+        timestampSeconds: 615,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "users", "user1", "watchNotes", "note-2"), {
+        ownerId: "user1",
+        noteId: "note-2",
+        episodeId: "conan-ep-1",
+        category: "invalid_cat",
+        title: "Test",
+        content: "Valid body",
+        timestampSeconds: -1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "users", "user1", "watchNotes", "note-3"), {
+        ownerId: "user1",
+        noteId: "note-3",
+        episodeId: "conan-ep-1",
+        category: "note",
+        title: "Too Big",
+        content: "x".repeat(2500),
+        timestampSeconds: -1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(db, "users", "user1", "watchNotes", "note-1"), {
+        episodeId: "conan-ep-2",
+        updatedAt: serverTimestamp(),
+      })
+    );
+    const attackerDb = verifiedAuth("attacker");
+    await assertFails(getDoc(doc(attackerDb, "users", "user1", "watchNotes", "note-1")));
+  });
+
+  test("14. Allows public reads on catalog but enforces verified staff RBAC and isolation on catalog mutations", async () => {
+    const primaryAdminDb = verifiedAuth("admin-uid", "wacs25732@gmail.com");
+    const regularUserDb = verifiedAuth("regular-user", "member@example.com");
+    const unverifiedAdminDb = testEnv
+      .authenticatedContext("spoof-uid", { email: "wacs25732@gmail.com", email_verified: false })
+      .firestore();
+
+    // Primary admin can create show, episode, tombstone, and staff-only note
+    await assertSucceeds(
+      setDoc(doc(primaryAdminDb, "catalogShows", "conan-episodes"), {
+        id: "conan-episodes",
+        title: "Detective Conan Episodes",
+        description: "Main anime episodes.",
+        coverImage: "conan-main",
+        releaseYear: "1996",
+        status: "ongoing",
+        imdbRating: "8.5",
+        genres: ["Mystery"],
+        updatedBy: "admin-uid",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(primaryAdminDb, "catalogShows", "conan-episodes", "episodes", "conan-ep-1"), {
+        id: "conan-ep-1",
+        showId: "conan-episodes",
+        title: "Roller Coaster Murder Case",
+        link: "https://drive.google.com/file/d/abc/view",
+        seasonNumber: 1,
+        episodeNumber: 1,
+        watchLinks: [{ quality: "Google Drive", url: "https://drive.google.com/file/d/abc/view" }],
+        downloadLinks: [],
+        staff: "Mothari Subs",
+        description: "First case.",
+        type: "manga",
+        coverImage: "conan-main",
+        duration: "24:00",
+        releaseDate: "1996-01-08",
+        status: "published",
+        arc: "Prologue",
+        orderIndex: 1,
+        updatedBy: "admin-uid",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(primaryAdminDb, "catalogEpisodeNotes", "conan-ep-1"), {
+        episodeId: "conan-ep-1",
+        adminNotes: "Internal staff check",
+        updatedBy: "admin-uid",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Public visitor & regular user can read & list bounded public catalog
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    await assertSucceeds(getDoc(doc(regularUserDb, "catalogShows", "conan-episodes")));
+    await assertSucceeds(getDoc(doc(regularUserDb, "catalogShows", "conan-episodes", "episodes", "conan-ep-1")));
+    await assertSucceeds(getDocs(query(collection(anonDb, "catalogTombstones"), limit(1500))));
+    await assertSucceeds(getDocs(query(collection(anonDb, "catalogShows"), limit(50))));
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(anonDb, "catalogShows", "conan-episodes", "episodes"),
+          where("showId", "==", "conan-episodes"),
+          limit(2000)
+        )
+      )
+    );
+    await assertFails(getDocs(collection(anonDb, "catalogTombstones")));
+
+    // Non-staff CANNOT read internal staff notes or write catalog/staff docs
+    await assertFails(getDoc(doc(regularUserDb, "catalogEpisodeNotes", "conan-ep-1")));
+    await assertFails(
+      setDoc(doc(regularUserDb, "catalogTombstones", "conan-ep-1"), {
+        episodeId: "conan-ep-1",
+        showId: "conan-episodes",
+        deletedBy: "regular-user",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(regularUserDb, "catalogStaff", "regular-user"), {
+        uid: "regular-user",
+        role: "admin",
+        label: "Self escalation",
+        grantedBy: "regular-user",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(unverifiedAdminDb, "catalogShows", "conan-movies"), {
+        id: "conan-movies",
+        title: "Movies",
+        description: "Movies",
+        coverImage: "",
+        releaseYear: "1997",
+        status: "ongoing",
+        imdbRating: "8.5",
+        genres: ["Movie"],
+        updatedBy: "spoof-uid",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
 });
+

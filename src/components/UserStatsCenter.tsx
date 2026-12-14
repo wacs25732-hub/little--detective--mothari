@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import { User } from "firebase/auth";
 import { toast } from "sonner";
 import { Episode, EpisodeRatingsMap, Show } from "../types";
@@ -8,6 +9,7 @@ import { exportUserStatsFile } from "../lib/exportStats";
 import ProfileStatsChart from "./ProfileStatsChart";
 import SeasonMovieProgressTracker from "./SeasonMovieProgressTracker";
 import NotificationSettingsSection from "./NotificationSettingsSection";
+import PersonalWatchNotesPanel from "./PersonalWatchNotesPanel";
 import {
   Award,
   BarChart3,
@@ -16,6 +18,7 @@ import {
   Download,
   FileJson,
   FileSpreadsheet,
+  FileText,
   Globe,
   Heart,
   Play,
@@ -58,7 +61,8 @@ export default function UserStatsCenter({
   phoneMode,
   onPlayEpisode,
 }: UserStatsCenterProps) {
-  const { favorites, watched, watchLog, bookmarks, progressMap } = useLibrary();
+  const { favorites, watched, watchLog, bookmarks, watchNotes, progressMap } = useLibrary();
+  const prefersReduced = useReducedMotion();
 
   const quizStats = useMemo(() => readQuizStats(), []);
 
@@ -149,6 +153,7 @@ export default function UserStatsCenter({
       favorites,
       watchLog,
       progressMap,
+      watchNotes,
       userName: memberUser?.displayName || (language === "ar" ? "ضيف" : "Guest"),
       userEmail: memberUser?.email || null,
     });
@@ -276,9 +281,14 @@ export default function UserStatsCenter({
           language={language}
         />
 
-        {/* Personal Milestones: Bookmarks, Quiz, Personal Ratings, Favorites */}
-        <div className={`grid gap-3 ${phoneMode ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4"}`}>
-          <div className="p-3.5 bg-[#07090E] border border-white/10 rounded-xl">
+        {/* Personal Milestones: Bookmarks, Quiz, Personal Ratings, Favorites, Watch Notes */}
+        <div className={`grid gap-3 ${phoneMode ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"}`}>
+          <motion.div
+            initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, delay: prefersReduced ? 0 : 0.02, ease: [0.22, 1, 0.36, 1] }}
+            className="p-3.5 bg-[#07090E] border border-white/10 rounded-xl"
+          >
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
               <Bookmark className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span className="truncate">{t(language, "savedBookmarks")}</span>
@@ -286,9 +296,14 @@ export default function UserStatsCenter({
             <p className="text-lg font-bold font-mono text-white mt-1 tabular-nums">
               {bookmarks.length}
             </p>
-          </div>
+          </motion.div>
 
-          <div className="p-3.5 bg-[#07090E] border border-white/10 rounded-xl">
+          <motion.div
+            initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, delay: prefersReduced ? 0 : 0.05, ease: [0.22, 1, 0.36, 1] }}
+            className="p-3.5 bg-[#07090E] border border-white/10 rounded-xl"
+          >
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
               <Brain className="w-3.5 h-3.5 text-red-400 shrink-0" />
               <span className="truncate">{t(language, "quizPerformance")}</span>
@@ -297,9 +312,14 @@ export default function UserStatsCenter({
               {quizStats.bestPct}%
               <span className="text-[11px] text-slate-500 ms-1">({quizStats.quizzesCompleted})</span>
             </p>
-          </div>
+          </motion.div>
 
-          <div className="p-3.5 bg-[#07090E] border border-white/10 rounded-xl">
+          <motion.div
+            initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, delay: prefersReduced ? 0 : 0.08, ease: [0.22, 1, 0.36, 1] }}
+            className="p-3.5 bg-[#07090E] border border-white/10 rounded-xl"
+          >
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
               <Star className="w-3.5 h-3.5 text-amber-400 fill-current shrink-0" />
               <span className="truncate">{t(language, "ratedCasesCount")}</span>
@@ -307,9 +327,14 @@ export default function UserStatsCenter({
             <p className="text-lg font-bold font-mono text-white mt-1 tabular-nums">
               {myRatedWorks.length}
             </p>
-          </div>
+          </motion.div>
 
-          <div className="p-3.5 bg-[#07090E] border border-white/10 rounded-xl">
+          <motion.div
+            initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, delay: prefersReduced ? 0 : 0.11, ease: [0.22, 1, 0.36, 1] }}
+            className="p-3.5 bg-[#07090E] border border-white/10 rounded-xl"
+          >
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
               <Heart className="w-3.5 h-3.5 text-red-500 fill-current shrink-0" />
               <span className="truncate">{t(language, "myFavorites")}</span>
@@ -317,7 +342,24 @@ export default function UserStatsCenter({
             <p className="text-lg font-bold font-mono text-white mt-1 tabular-nums">
               {favorites.length}
             </p>
-          </div>
+          </motion.div>
+
+          <motion.div
+            initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, delay: prefersReduced ? 0 : 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className={`p-3.5 bg-[#07090E] border border-white/10 rounded-xl ${
+              phoneMode ? "col-span-2" : "col-span-2 sm:col-span-1"
+            }`}
+          >
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+              <FileText className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="truncate">{t(language, "watchNotesCountLabel")}</span>
+            </div>
+            <p className="text-lg font-bold font-mono text-white mt-1 tabular-nums">
+              {watchNotes.length}
+            </p>
+          </motion.div>
         </div>
       </div>
 
@@ -329,6 +371,17 @@ export default function UserStatsCenter({
         moviesCollectionTitle={moviesShow?.title || t(language, "featuredMoviesTitle")}
         language={language}
         phoneMode={phoneMode}
+        onPlayEpisode={onPlayEpisode}
+      />
+
+      {/* Personal Watch Notes & Theories */}
+      <PersonalWatchNotesPanel
+        shows={shows}
+        language={language}
+        phoneMode={phoneMode}
+        memberUser={memberUser}
+        isMemberSigningIn={isMemberSigningIn}
+        onSignInGoogle={onSignInGoogle}
         onPlayEpisode={onPlayEpisode}
       />
 
@@ -356,15 +409,23 @@ export default function UserStatsCenter({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {myRatedWorks.slice(0, 8).map((entry) => {
+              {myRatedWorks.slice(0, 8).map((entry, index) => {
                 const label = entry.isMovie
                   ? `${t(language, "movieLabel")} ${entry.item.episodeNumber}`
                   : `${t(language, "ep")} ${entry.item.episodeNumber}`;
                 return (
-                  <button
+                  <motion.button
                     key={`my-rated-${entry.item.id}`}
                     type="button"
                     data-sfx="deduction"
+                    initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    whileTap={prefersReduced ? undefined : { scale: 0.985 }}
+                    transition={{
+                      duration: 0.18,
+                      delay: prefersReduced ? 0 : Math.min(index, 7) * 0.025,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
                     onClick={() => onPlayEpisode(entry.item, entry.collectionTitle)}
                     className="w-full text-start p-3 rounded-xl bg-[#07090E] hover:bg-white/[0.04] border border-white/10 hover:border-red-500/50 transition-colors flex items-center justify-between gap-3 cursor-pointer group"
                   >
@@ -381,7 +442,7 @@ export default function UserStatsCenter({
                       </span>
                       <Play className="w-3.5 h-3.5 text-slate-400 group-hover:text-red-400" />
                     </div>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -406,15 +467,23 @@ export default function UserStatsCenter({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {personalBookmarks.slice(0, 8).map((entry) => {
+              {personalBookmarks.slice(0, 8).map((entry, index) => {
                 const label = entry.isMovie
                   ? `${t(language, "movieLabel")} ${entry.item.episodeNumber}`
                   : `${t(language, "ep")} ${entry.item.episodeNumber}`;
                 return (
-                  <button
+                  <motion.button
                     key={entry.bookmark.id}
                     type="button"
                     data-sfx="deduction"
+                    initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    whileTap={prefersReduced ? undefined : { scale: 0.985 }}
+                    transition={{
+                      duration: 0.18,
+                      delay: prefersReduced ? 0 : Math.min(index, 7) * 0.025,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
                     onClick={() => onPlayEpisode(entry.item, entry.collectionTitle)}
                     className="w-full text-start p-3 rounded-xl bg-[#07090E] hover:bg-white/[0.04] border border-white/10 hover:border-red-500/50 transition-colors flex items-center justify-between gap-3 cursor-pointer group"
                   >
@@ -427,7 +496,7 @@ export default function UserStatsCenter({
                       </span>
                     </div>
                     <Play className="w-3.5 h-3.5 text-slate-400 group-hover:text-red-400 shrink-0" />
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>

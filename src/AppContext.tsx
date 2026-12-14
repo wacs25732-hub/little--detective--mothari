@@ -1,18 +1,50 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Language } from './lib/i18n';
 import { isConanSfxEnabled, playConanChime, setConanSfxEnabled } from './lib/conanSfx';
 import { getVerifiedCloudUid, updateUserPreferencesInCloud } from './lib/firestoreVault';
 import { safeStorageGet, safeStorageSet } from './lib/storage';
 
 type Theme = 'light' | 'dark';
+export type LayoutPreference = 'auto' | 'phone' | 'desktop';
+
+const LAYOUT_PREF_KEY = 'conan_layout_mode';
+
+export function detectMobileDeviceLayout(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const smallViewport = window.matchMedia('(max-width: 767px)').matches;
+    const coarseTablet =
+      window.matchMedia('(pointer: coarse)').matches && window.innerWidth <= 900;
+    return smallViewport || coarseTablet;
+  } catch {
+    return window.innerWidth <= 767;
+  }
+}
+
+function readInitialLayoutPreference(): LayoutPreference {
+  const saved = safeStorageGet(LAYOUT_PREF_KEY);
+  if (saved === 'auto' || saved === 'phone' || saved === 'desktop') {
+    return saved;
+  }
+  return 'auto';
+}
+
+function resolvePhoneMode(pref: LayoutPreference, detectedMobile: boolean): boolean {
+  if (pref === 'phone') return true;
+  if (pref === 'desktop') return false;
+  return detectedMobile;
+}
 
 interface AppContextType {
   theme: Theme;
   language: Language;
   phoneMode: boolean;
+  layoutPreference: LayoutPreference;
+  detectedMobile: boolean;
   soundEnabled: boolean;
   setTheme: (theme: Theme) => void;
   setLanguage: (lang: Language) => void;
+  setLayoutPreference: (pref: LayoutPreference) => void;
   setPhoneMode: (enabled: boolean) => void;
   toggleTheme: () => void;
   togglePhoneMode: () => void;
@@ -26,19 +58,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const saved = safeStorageGet('app-theme');
     return saved === 'light' || saved === 'dark' ? saved : 'dark';
   });
-  
+
   const [language, setLanguage] = useState<Language>(() => {
     const saved = safeStorageGet('app-lang');
     return saved === 'en' || saved === 'ar' ? saved : 'ar';
   });
 
-  const [phoneMode, setPhoneMode] = useState<boolean>(() => {
-    return safeStorageGet('conan_phone_mode') === 'true';
-  });
+  const [detectedMobile, setDetectedMobile] = useState<boolean>(() => detectMobileDeviceLayout());
+  const [layoutPreference, setLayoutPreferenceState] = useState<LayoutPreference>(() =>
+    readInitialLayoutPreference()
+  );
+
+  const phoneMode = resolvePhoneMode(layoutPreference, detectedMobile);
 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isConanSfxEnabled());
   const skipNextCloudPrefPushRef = useRef(false);
   const prefSyncTimerRef = useRef<number | null>(null);
+
+  // Continuously detect desktop vs mobile viewport/pointer changes automatically
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncViewport = () => {
+      setDetectedMobile(detectMobileDeviceLayout());
+    };
+    syncViewport();
+
+    const mqWidth = window.matchMedia('(max-width: 767px)');
+    const mqPointer = window.matchMedia('(pointer: coarse)');
+
+    mqWidth.addEventListener?.('change', syncViewport);
+    mqPointer.addEventListener?.('change', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      mqWidth.removeEventListener?.('change', syncViewport);
+      mqPointer.removeEventListener?.('change', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
+  }, []);
 
   useEffect(() => {
     const onCloudProfileSync = (e: Event) => {
@@ -48,9 +104,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (detail.language === 'ar' || detail.language === 'en') {
         setLanguage(detail.language);
       }
-      if (typeof detail.phoneMode === 'boolean') {
-        setPhoneMode(detail.phoneMode);
-      }
+      // Note: Do NOT overwrite automatic per-device layout detection on cloud sign-in,
+      // so signing in on Desktop never forces Desktop layout onto a Phone (or vice versa).
       window.setTimeout(() => {
         skipNextCloudPrefPushRef.current = false;
       }, 150);
@@ -72,9 +127,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [language]);
 
   useEffect(() => {
+    safeStorageSet(LAYOUT_PREF_KEY, layoutPreference);
     safeStorageSet('conan_phone_mode', String(phoneMode));
     document.documentElement.dataset.phoneMode = phoneMode ? 'true' : 'false';
-  }, [phoneMode]);
+    document.documentElement.dataset.layoutPreference = layoutPreference;
+  }, [layoutPreference, phoneMode]);
 
   useEffect(() => {
     if (skipNextCloudPrefPushRef.current) return;
@@ -99,10 +156,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setConanSfxEnabled(soundEnabled);
   }, [soundEnabled]);
 
-  const toggleTheme = () => setTheme(prev => prev === 'dark' ? 'light' : 'dark');
-  const togglePhoneMode = () => setPhoneMode(prev => !prev);
+  const setLayoutPreference = useCallback((pref: LayoutPreference) => {
+    setLayoutPreferenceState(pref);
+  }, []);
+
+  const setPhoneMode = useCallback((enabled: boolean) => {
+    setLayoutPreferenceState(enabled ? 'phone' : 'desktop');
+  }, []);
+
+  const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+
+  const togglePhoneMode = useCallback(() => {
+    const currentIsMobile = detectMobileDeviceLayout();
+    const currentlyPhone = resolvePhoneMode(layoutPreference, currentIsMobile);
+    const nextPhone = !currentlyPhone;
+    // If toggling back to the device's natural layout, return to 'auto' so future resizes adapt automatically
+    if (nextPhone === currentIsMobile) {
+      setLayoutPreferenceState('auto');
+    } else {
+      setLayoutPreferenceState(nextPhone ? 'phone' : 'desktop');
+    }
+  }, [layoutPreference]);
+
   const toggleSound = () => {
-    setSoundEnabled(prev => {
+    setSoundEnabled((prev) => {
       const next = !prev;
       setConanSfxEnabled(next);
       if (next) {
@@ -118,9 +195,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         theme,
         language,
         phoneMode,
+        layoutPreference,
+        detectedMobile,
         soundEnabled,
         setTheme,
         setLanguage,
+        setLayoutPreference,
         setPhoneMode,
         toggleTheme,
         togglePhoneMode,

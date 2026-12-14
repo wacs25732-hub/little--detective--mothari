@@ -2,12 +2,17 @@ import { useState, useEffect, useCallback } from "react";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "./auth";
 import {
+  BLUEPRINT_MAX_NOTE_CONTENT,
+  BLUEPRINT_MAX_NOTE_TITLE,
   deleteBookmarkFromCloud,
+  deleteWatchNoteFromCloud,
   getVerifiedCloudUid,
   loadCloudLibrary,
   syncBookmarkToCloud,
   syncEpisodeStateToCloud,
   syncWatchDayToCloud,
+  syncWatchNoteToCloud,
+  WatchNoteCategory,
 } from "./firestoreVault";
 import { safeStorageSetJson } from "./storage";
 
@@ -15,12 +20,25 @@ const FAVORITES_KEY = "conan_favorites";
 const WATCHED_KEY = "conan_watched";
 const WATCH_LOG_KEY = "conan_watch_log";
 const BOOKMARKS_KEY = "conan_timestamp_bookmarks";
+const WATCH_NOTES_KEY = "conan_watch_notes";
 const PROGRESS_MAP_KEY = "conan_episode_progress";
 const QUIZ_STATS_KEY = "conan_quiz_stats";
 const SYNC_EVENT = "conan-library-sync";
 
+export type { WatchNoteCategory };
 export type WatchLogMap = Record<string, number>;
 export type PlaybackSourceType = "drive" | "mega" | "manual";
+
+export interface PersonalWatchNote {
+  id: string;
+  episodeId: string;
+  category: WatchNoteCategory;
+  title: string;
+  content: string;
+  timestampSeconds: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
 
 export interface TimestampBookmark {
   id: string;
@@ -79,6 +97,48 @@ const readBookmarks = (): TimestampBookmark[] => {
   }
 };
 
+function normalizeNoteCategory(raw: unknown): WatchNoteCategory {
+  if (raw === "theory" || raw === "clue" || raw === "review") return raw;
+  return "note";
+}
+
+const readWatchNotes = (): PersonalWatchNote[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem(WATCH_NOTES_KEY) || "[]");
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter(
+        (n): n is Partial<PersonalWatchNote> =>
+          Boolean(n) &&
+          typeof n.id === "string" &&
+          typeof n.episodeId === "string" &&
+          typeof n.content === "string" &&
+          n.content.trim().length > 0
+      )
+      .map((n) => {
+        const createdAt = typeof n.createdAt === "number" && Number.isFinite(n.createdAt) ? n.createdAt : Date.now();
+        const updatedAt = typeof n.updatedAt === "number" && Number.isFinite(n.updatedAt) ? n.updatedAt : createdAt;
+        const ts =
+          typeof n.timestampSeconds === "number" && Number.isFinite(n.timestampSeconds) && n.timestampSeconds >= 0
+            ? Math.floor(n.timestampSeconds)
+            : null;
+        return {
+          id: n.id!,
+          episodeId: n.episodeId!,
+          category: normalizeNoteCategory(n.category),
+          title: typeof n.title === "string" ? n.title.trim().slice(0, BLUEPRINT_MAX_NOTE_TITLE) : "",
+          content: n.content!.trim().slice(0, BLUEPRINT_MAX_NOTE_CONTENT),
+          timestampSeconds: ts,
+          createdAt,
+          updatedAt,
+        };
+      })
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch {
+    return [];
+  }
+};
+
 function normalizeSource(raw: unknown): PlaybackSourceType {
   if (raw === "drive" || raw === "mega") return raw;
   return "manual";
@@ -124,6 +184,11 @@ const writeWatchLog = (log: WatchLogMap) => {
 const writeBookmarks = (bookmarks: TimestampBookmark[]) => {
   safeStorageSetJson(BOOKMARKS_KEY, bookmarks);
   window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: { key: BOOKMARKS_KEY, bookmarks } }));
+};
+
+const writeWatchNotes = (watchNotes: PersonalWatchNote[]) => {
+  safeStorageSetJson(WATCH_NOTES_KEY, watchNotes);
+  window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: { key: WATCH_NOTES_KEY, watchNotes } }));
 };
 
 const writeProgressMap = (progressMap: EpisodeProgressMap) => {
@@ -210,6 +275,7 @@ async function mergeCloudWithLocal(user: User) {
   const localWatched = readList(WATCHED_KEY);
   const localProgress = readProgressMap();
   const localBookmarks = readBookmarks();
+  const localWatchNotes = readWatchNotes();
   const localWatchLog = readWatchLog();
 
   const cloudStateMap = new Map(snapshot.episodeStates.map((s) => [s.episodeId, s]));
@@ -292,6 +358,33 @@ async function mergeCloudWithLocal(user: User) {
   }
   const mergedBookmarks = Array.from(bmMap.values()).sort((a, b) => a.seconds - b.seconds);
   const bookmarksToPush = localBookmarks.filter((b) => !cloudBmIds.has(b.id));
+
+  // Merge personal watch notes & theories (last-updated wins)
+  const noteMap = new Map<string, PersonalWatchNote>();
+  for (const ln of localWatchNotes) {
+    noteMap.set(ln.id, ln);
+  }
+  const cloudNoteMap = new Map(snapshot.watchNotes.map((cn) => [cn.noteId, cn]));
+  for (const cn of snapshot.watchNotes) {
+    const existingLocal = noteMap.get(cn.noteId);
+    if (!existingLocal || cn.updatedAtMs > existingLocal.updatedAt) {
+      noteMap.set(cn.noteId, {
+        id: cn.noteId,
+        episodeId: cn.episodeId,
+        category: cn.category,
+        title: cn.title,
+        content: cn.content,
+        timestampSeconds: cn.timestampSeconds,
+        createdAt: cn.createdAtMs,
+        updatedAt: cn.updatedAtMs,
+      });
+    }
+  }
+  const mergedWatchNotes = Array.from(noteMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+  const notesToPush = localWatchNotes.filter((ln) => {
+    const cn = cloudNoteMap.get(ln.id);
+    return !cn || ln.updatedAt > cn.updatedAtMs;
+  });
 
   // Merge watch days
   const mergedLog: WatchLogMap = { ...localWatchLog };
@@ -381,6 +474,7 @@ async function mergeCloudWithLocal(user: User) {
   writeList(WATCHED_KEY, Array.from(watchedSet));
   writeProgressMap(mergedProgress);
   writeBookmarks(mergedBookmarks);
+  writeWatchNotes(mergedWatchNotes);
   writeWatchLog(prunedLog);
 
   // Push any local-only items up to Firestore in capped batches
@@ -400,6 +494,9 @@ async function mergeCloudWithLocal(user: User) {
   }
   for (const bm of bookmarksToPush.slice(0, 40)) {
     pushTasks.push(syncBookmarkToCloud(uid, bm));
+  }
+  for (const note of notesToPush.slice(0, 40)) {
+    pushTasks.push(syncWatchNoteToCloud(uid, note));
   }
   for (const [dayKey, mins] of daysToPush.slice(-30)) {
     pushTasks.push(syncWatchDayToCloud(uid, dayKey, mins));
@@ -490,6 +587,7 @@ export function useLibrary() {
   const [watched, setWatched] = useState<string[]>(() => readList(WATCHED_KEY));
   const [watchLog, setWatchLog] = useState<WatchLogMap>(() => readWatchLog());
   const [bookmarks, setBookmarks] = useState<TimestampBookmark[]>(() => readBookmarks());
+  const [watchNotes, setWatchNotes] = useState<PersonalWatchNote[]>(() => readWatchNotes());
   const [progressMap, setProgressMap] = useState<EpisodeProgressMap>(() => readProgressMap());
 
   useEffect(() => {
@@ -499,6 +597,7 @@ export function useLibrary() {
         list?: string[];
         log?: WatchLogMap;
         bookmarks?: TimestampBookmark[];
+        watchNotes?: PersonalWatchNote[];
         progressMap?: EpisodeProgressMap;
       }>;
       if (!custom.detail) return;
@@ -510,6 +609,8 @@ export function useLibrary() {
         setWatchLog(custom.detail.log);
       } else if (custom.detail.key === BOOKMARKS_KEY && custom.detail.bookmarks) {
         setBookmarks(custom.detail.bookmarks);
+      } else if (custom.detail.key === WATCH_NOTES_KEY && custom.detail.watchNotes) {
+        setWatchNotes(custom.detail.watchNotes);
       } else if (custom.detail.key === PROGRESS_MAP_KEY && custom.detail.progressMap) {
         setProgressMap(custom.detail.progressMap);
       }
@@ -524,6 +625,8 @@ export function useLibrary() {
         setWatchLog(readWatchLog());
       } else if (e.key === BOOKMARKS_KEY) {
         setBookmarks(readBookmarks());
+      } else if (e.key === WATCH_NOTES_KEY) {
+        setWatchNotes(readWatchNotes());
       } else if (e.key === PROGRESS_MAP_KEY) {
         setProgressMap(readProgressMap());
       }
@@ -594,6 +697,112 @@ export function useLibrary() {
     if (uid) {
       void deleteBookmarkFromCloud(uid, bookmarkId).catch((err) => {
         console.warn("Cloud bookmark delete failed:", err);
+      });
+    }
+  }, []);
+
+  const addWatchNote = useCallback(
+    (input: {
+      episodeId: string;
+      category?: WatchNoteCategory;
+      title?: string;
+      content: string;
+      timestampSeconds?: number | null;
+    }): PersonalWatchNote | null => {
+      const cleanContent = input.content.trim().slice(0, BLUEPRINT_MAX_NOTE_CONTENT);
+      if (!cleanContent || !input.episodeId) return null;
+      const now = Date.now();
+      const newNote: PersonalWatchNote = {
+        id: `note-${now}-${Math.random().toString(36).slice(2, 7)}`,
+        episodeId: input.episodeId,
+        category: normalizeNoteCategory(input.category),
+        title: (input.title || "").trim().slice(0, BLUEPRINT_MAX_NOTE_TITLE),
+        content: cleanContent,
+        timestampSeconds:
+          typeof input.timestampSeconds === "number" &&
+          Number.isFinite(input.timestampSeconds) &&
+          input.timestampSeconds >= 0
+            ? Math.floor(input.timestampSeconds)
+            : null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const current = readWatchNotes();
+      const next = [newNote, ...current];
+      setWatchNotes(next);
+      writeWatchNotes(next);
+
+      const uid = getVerifiedCloudUid();
+      if (uid) {
+        void syncWatchNoteToCloud(uid, newNote).catch((err) => {
+          console.warn("Cloud watch note sync failed:", err);
+        });
+      }
+      return newNote;
+    },
+    []
+  );
+
+  const updateWatchNote = useCallback(
+    (
+      noteId: string,
+      updates: {
+        category?: WatchNoteCategory;
+        title?: string;
+        content: string;
+        timestampSeconds?: number | null;
+      }
+    ): PersonalWatchNote | null => {
+      const cleanContent = updates.content.trim().slice(0, BLUEPRINT_MAX_NOTE_CONTENT);
+      if (!cleanContent) return null;
+      const current = readWatchNotes();
+      const target = current.find((n) => n.id === noteId);
+      if (!target) return null;
+      const updatedNote: PersonalWatchNote = {
+        ...target,
+        category: updates.category ? normalizeNoteCategory(updates.category) : target.category,
+        title:
+          typeof updates.title === "string"
+            ? updates.title.trim().slice(0, BLUEPRINT_MAX_NOTE_TITLE)
+            : target.title,
+        content: cleanContent,
+        timestampSeconds:
+          updates.timestampSeconds === undefined
+            ? target.timestampSeconds
+            : typeof updates.timestampSeconds === "number" &&
+              Number.isFinite(updates.timestampSeconds) &&
+              updates.timestampSeconds >= 0
+            ? Math.floor(updates.timestampSeconds)
+            : null,
+        updatedAt: Date.now(),
+      };
+      const next = current
+        .map((n) => (n.id === noteId ? updatedNote : n))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      setWatchNotes(next);
+      writeWatchNotes(next);
+
+      const uid = getVerifiedCloudUid();
+      if (uid) {
+        void syncWatchNoteToCloud(uid, updatedNote).catch((err) => {
+          console.warn("Cloud watch note update failed:", err);
+        });
+      }
+      return updatedNote;
+    },
+    []
+  );
+
+  const deleteWatchNote = useCallback((noteId: string) => {
+    const current = readWatchNotes();
+    const next = current.filter((n) => n.id !== noteId);
+    setWatchNotes(next);
+    writeWatchNotes(next);
+
+    const uid = getVerifiedCloudUid();
+    if (uid) {
+      void deleteWatchNoteFromCloud(uid, noteId).catch((err) => {
+        console.warn("Cloud watch note delete failed:", err);
       });
     }
   }, []);
@@ -831,12 +1040,16 @@ export function useLibrary() {
     watched,
     watchLog,
     bookmarks,
+    watchNotes,
     progressMap,
     toggleFavorite,
     clearFavorites,
     isFavorite,
     addBookmark,
     removeBookmark,
+    addWatchNote,
+    updateWatchNote,
+    deleteWatchNote,
     markWatched,
     unmarkWatched,
     toggleWatched,

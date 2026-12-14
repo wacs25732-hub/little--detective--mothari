@@ -67,6 +67,14 @@ import {
   Send,
   Unlink,
 } from "lucide-react";
+import { User } from "firebase/auth";
+import { CatalogCloudStatus } from "../store";
+import {
+  CatalogStaffRecord,
+  grantCatalogStaffMember,
+  listCatalogStaffMembers,
+  revokeCatalogStaffMember,
+} from "../lib/firestoreCatalog";
 import {
   connectGmailAlerts,
   disconnectGmailAlerts,
@@ -78,6 +86,49 @@ import {
   GmailSubscribersPreview,
   toGmailEpisodePayload,
 } from "../lib/gmail";
+
+function compressImageDataUrl(dataUrl: string, maxChars = 190000): Promise<string> {
+  if (!dataUrl.startsWith("data:image/") || dataUrl.length <= maxChars) {
+    return Promise.resolve(dataUrl);
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 900;
+        let width = img.naturalWidth || img.width || 800;
+        let height = img.naturalHeight || img.height || 600;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        let compressed = canvas.toDataURL("image/jpeg", 0.82);
+        if (compressed.length > maxChars) {
+          compressed = canvas.toDataURL("image/jpeg", 0.65);
+        }
+        resolve(compressed.length < dataUrl.length ? compressed : dataUrl);
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
 
 interface AdminPanelProps {
   mode: "admin" | "moderator";
@@ -171,6 +222,11 @@ interface AdminPanelProps {
   communityStats: CommunityStatsSummary | null;
   onRefreshCommunityStats: () => Promise<CommunityStatsSummary | null>;
   episodeRatings: EpisodeRatingsMap;
+  catalogCloudStatus?: CatalogCloudStatus;
+  onSyncCatalogNow?: () => Promise<{ ok: boolean; error?: string }>;
+  memberUser?: User | null;
+  isMemberSigningIn?: boolean;
+  onSignInGoogle?: () => Promise<boolean>;
 }
 
 const CHARACTER_AFFILIATION_OPTIONS: Array<{
@@ -244,12 +300,24 @@ export default function AdminPanel({
   communityStats,
   onRefreshCommunityStats,
   episodeRatings,
+  catalogCloudStatus,
+  onSyncCatalogNow,
+  memberUser,
+  isMemberSigningIn,
+  onSignInGoogle,
 }: AdminPanelProps) {
   const isAdmin = mode === "admin";
   const [activeTab, setActiveTab] = useState<
     "list" | "form" | "characters" | "news" | "trivia" | "users_stats" | "images" | "settings"
   >(initialOneTimeCode && isAdmin ? "settings" : "list");
   const [isRefreshingUsersStats, setIsRefreshingUsersStats] = useState(false);
+  const [isManualCloudSyncing, setIsManualCloudSyncing] = useState(false);
+  const [staffRecords, setStaffRecords] = useState<CatalogStaffRecord[]>([]);
+  const [isLoadingStaff, setIsLoadingStaff] = useState(false);
+  const [newStaffUid, setNewStaffUid] = useState("");
+  const [newStaffRole, setNewStaffRole] = useState<"moderator" | "admin">("moderator");
+  const [newStaffLabel, setNewStaffLabel] = useState("");
+  const [isSavingStaff, setIsSavingStaff] = useState(false);
 
   const [editingEpisodeId, setEditingEpisodeId] = useState<string | null>(null);
   const [selectedShowId, setSelectedShowId] = useState<string>(
@@ -586,9 +654,10 @@ export default function AdminPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       if (typeof event.target?.result === "string") {
-        setCoverImageUrl(event.target.result);
+        const compressed = await compressImageDataUrl(event.target.result);
+        setCoverImageUrl(compressed);
       }
     };
     reader.readAsDataURL(file);
@@ -598,9 +667,10 @@ export default function AdminPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       if (typeof event.target?.result === "string") {
-        setLibImageUrl(event.target.result);
+        const compressed = await compressImageDataUrl(event.target.result);
+        setLibImageUrl(compressed);
       }
     };
     reader.readAsDataURL(file);
@@ -625,9 +695,10 @@ export default function AdminPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       if (typeof event.target?.result === "string") {
-        setNewsImage(event.target.result);
+        const compressed = await compressImageDataUrl(event.target.result);
+        setNewsImage(compressed);
       }
     };
     reader.readAsDataURL(file);
@@ -1437,6 +1508,127 @@ export default function AdminPanel({
 
       {/* Main Content */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-8 max-w-5xl w-full mx-auto">
+        {catalogCloudStatus && (
+          <div
+            className={`mb-5 rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              catalogCloudStatus.staffStatus.isStaff
+                ? "bg-emerald-950/30 border-emerald-500/35 text-emerald-100"
+                : "bg-amber-950/30 border-amber-500/35 text-amber-100"
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Cloud
+                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  catalogCloudStatus.staffStatus.isStaff ? "text-emerald-400" : "text-amber-400"
+                }`}
+              />
+              <div className="text-xs leading-relaxed min-w-0">
+                {catalogCloudStatus.staffStatus.isStaff ? (
+                  <>
+                    <p className="font-bold text-white">
+                      متصل بـ Firebase Firestore — الإضافات والتعديلات والحذف محفوظة سحابياً بشكل دائم
+                    </p>
+                    <p className="text-[11px] text-emerald-200/85 mt-0.5">
+                      الحساب المعتمد: {catalogCloudStatus.staffStatus.email || memberUser?.email}
+                      {catalogCloudStatus.pendingOpsCount > 0
+                        ? ` · يوجد ${catalogCloudStatus.pendingOpsCount} تعديل بانتظار المزامنة`
+                        : " · جميع التعديلات والحذف متزامنة الآن"}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-bold text-white">
+                      المزامنة السحابية الدائمة عبر Firebase بانتظار ربط حساب المشرف المعتمد
+                    </p>
+                    <p className="text-[11px] text-amber-200/90 mt-0.5">
+                      {!memberUser
+                        ? `أي إضافة أو حذف حالياً يُحفظ في الخادم والجهاز (${catalogCloudStatus.pendingOpsCount} عملية معلقة). اربط حساب Google المعتمد لتثبيت التغييرات في Firestore بشكل دائم.`
+                        : `الحساب الحالي (${memberUser.email}) غير مضاف كمشرف كتالوج في Firestore بعد. سجّل الدخول بحساب الإدارة الرئيسي أو أضف المعرّف: ${memberUser.uid}`}
+                    </p>
+                  </>
+                )}
+                {catalogCloudStatus.lastError && (
+                  <p className="text-[11px] text-red-300 mt-1">{catalogCloudStatus.lastError}</p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              {!catalogCloudStatus.staffStatus.isStaff && memberUser && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(memberUser.uid);
+                    showToast("تم نسخ معرّف حسابك (UID).");
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-medium cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>نسخ UID</span>
+                </button>
+              )}
+
+              {!catalogCloudStatus.staffStatus.isStaff && onSignInGoogle && (
+                <button
+                  type="button"
+                  disabled={isMemberSigningIn}
+                  onClick={async () => {
+                    const ok = await onSignInGoogle();
+                    if (ok && onSyncCatalogNow) {
+                      const res = await onSyncCatalogNow();
+                      if (res.ok) {
+                        showToast("تم الربط ومزامنة الكتالوج مع Firebase بنجاح.");
+                      }
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>
+                    {isMemberSigningIn
+                      ? "جاري الربط..."
+                      : memberUser
+                      ? "تبديل إلى حساب الإدارة في Google"
+                      : "ربط حساب Google للتخزين الدائم (Firebase)"}
+                  </span>
+                </button>
+              )}
+
+              {catalogCloudStatus.staffStatus.isStaff && onSyncCatalogNow && (
+                <button
+                  type="button"
+                  disabled={isManualCloudSyncing || catalogCloudStatus.isSyncing}
+                  onClick={async () => {
+                    setIsManualCloudSyncing(true);
+                    try {
+                      const res = await onSyncCatalogNow();
+                      if (res.ok) {
+                        showToast("تمت مزامنة الحلقات وسجل المحذوفات مع Firebase Firestore.");
+                      } else {
+                        showToast(res.error || "تعذرت المزامنة مع Firebase.", "error");
+                      }
+                    } finally {
+                      setIsManualCloudSyncing(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/35 text-emerald-100 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      isManualCloudSyncing || catalogCloudStatus.isSyncing ? "animate-spin" : ""
+                    }`}
+                  />
+                  <span>
+                    {catalogCloudStatus.pendingOpsCount > 0
+                      ? `مزامنة الآن (${catalogCloudStatus.pendingOpsCount})`
+                      : "تحديث من السحابة"}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {activeTab === "form" && (
           <div className="bg-[#0D111A] border border-white/10 rounded-xl p-6 sm:p-8">
             <div className="flex items-center justify-between pb-5 border-b border-white/10 mb-6">
@@ -4569,6 +4761,136 @@ export default function AdminPanel({
                 </form>
               )}
             </div>
+
+            {catalogCloudStatus?.staffStatus.isPrimaryAdmin && (
+              <div className="bg-[#0D111A] border border-emerald-500/25 rounded-xl p-6 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-bold text-base text-white flex items-center gap-2">
+                      <Cloud className="w-4 h-4 text-emerald-400" />
+                      <span>صلاحيات مشرفي الكتالوج في Firebase</span>
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-1">
+                      امنح مشرفين آخرين صلاحية إضافة وحذف الحلقات في Firestore عبر معرّف حسابهم (UID).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isLoadingStaff}
+                    onClick={async () => {
+                      setIsLoadingStaff(true);
+                      try {
+                        const rows = await listCatalogStaffMembers();
+                        setStaffRecords(rows);
+                      } finally {
+                        setIsLoadingStaff(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-200 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingStaff ? "animate-spin" : ""}`} />
+                    <span>تحديث القائمة</span>
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const uidTrim = newStaffUid.trim();
+                    if (!uidTrim) {
+                      showToast("يرجى إدخال معرّف UID الخاص بالمشرف.", "error");
+                      return;
+                    }
+                    setIsSavingStaff(true);
+                    try {
+                      await grantCatalogStaffMember(
+                        uidTrim,
+                        newStaffRole,
+                        newStaffLabel.trim() || "Moderator"
+                      );
+                      setNewStaffUid("");
+                      setNewStaffLabel("");
+                      const rows = await listCatalogStaffMembers();
+                      setStaffRecords(rows);
+                      showToast("تمت إضافة صلاحية المشرف في Firebase بنجاح.");
+                    } catch {
+                      showToast("تعذر حفظ الصلاحية. تأكد من صحة المعرّف (UID).", "error");
+                    } finally {
+                      setIsSavingStaff(false);
+                    }
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-12 gap-2.5"
+                >
+                  <input
+                    type="text"
+                    value={newStaffUid}
+                    onChange={(e) => setNewStaffUid(e.target.value)}
+                    placeholder="Firebase User UID..."
+                    dir="ltr"
+                    className="sm:col-span-5 bg-[#07090E] border border-white/15 focus:border-emerald-500 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={newStaffLabel}
+                    onChange={(e) => setNewStaffLabel(e.target.value)}
+                    placeholder="الاسم أو الوصف (اختياري)"
+                    className="sm:col-span-3 bg-[#07090E] border border-white/15 focus:border-emerald-500 rounded-lg px-3 py-2 text-xs text-white outline-none"
+                  />
+                  <select
+                    value={newStaffRole}
+                    onChange={(e) =>
+                      setNewStaffRole(e.target.value === "admin" ? "admin" : "moderator")
+                    }
+                    className="sm:col-span-2 bg-[#07090E] border border-white/15 rounded-lg px-2.5 py-2 text-xs text-white outline-none"
+                  >
+                    <option value="moderator">مشرف</option>
+                    <option value="admin">مدير</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={isSavingStaff}
+                    className="sm:col-span-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg px-3 py-2 text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {isSavingStaff ? "حفظ..." : "منح الصلاحية"}
+                  </button>
+                </form>
+
+                {staffRecords.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-white/10">
+                    {staffRecords.map((rec) => (
+                      <div
+                        key={rec.uid}
+                        className="flex items-center justify-between gap-3 bg-[#07090E] border border-white/10 rounded-lg px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold text-white block truncate">
+                            {rec.label || "مشرف"} ({rec.role === "admin" ? "مدير" : "مشرف"})
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-400 truncate block" dir="ltr">
+                            {rec.uid}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await revokeCatalogStaffMember(rec.uid);
+                              setStaffRecords((prev) => prev.filter((item) => item.uid !== rec.uid));
+                              showToast("تم سحب صلاحية المشرف.");
+                            } catch {
+                              showToast("تعذر سحب الصلاحية.", "error");
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded bg-red-600/20 hover:bg-red-600 text-red-300 hover:text-white text-[11px] font-medium cursor-pointer shrink-0"
+                        >
+                          إزالة
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

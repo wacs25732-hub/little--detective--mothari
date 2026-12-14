@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 import { Episode, EpisodeRatingSummary, ImageLibraryItem } from "../types";
 import {
@@ -25,6 +26,7 @@ import {
 } from "../lib/useLibrary";
 import { getEpisodeWatchState } from "../lib/watchProgress";
 import { getVerifiedCloudUid, updateUserPreferencesInCloud } from "../lib/firestoreVault";
+import PersonalWatchNotesPanel from "./PersonalWatchNotesPanel";
 import {
   X,
   ExternalLink,
@@ -125,6 +127,7 @@ export default function GoogleDrivePlayer({
   hasNext = false,
 }: GoogleDrivePlayerProps) {
   const { language, phoneMode, togglePhoneMode } = useAppContext();
+  const prefersReduced = useReducedMotion();
   const {
     favorites,
     watched,
@@ -1131,9 +1134,10 @@ export default function GoogleDrivePlayer({
                   )}
                 </div>
 
-                <button
+                <motion.button
                   type="button"
                   data-sfx="success"
+                  whileTap={prefersReduced ? undefined : { scale: 0.94 }}
                   onClick={() => {
                     const nowWatched = toggleWatched(
                       item.id,
@@ -1165,7 +1169,19 @@ export default function GoogleDrivePlayer({
                       : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-200 hover:text-white"
                   }`}
                 >
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <motion.span
+                    key={itemWatchState.completed ? "player-done" : "player-open"}
+                    initial={
+                      prefersReduced || !itemWatchState.completed
+                        ? false
+                        : { scale: 0.68, opacity: 0.6 }
+                    }
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={{ type: "spring", stiffness: 440, damping: 22 }}
+                    className="inline-flex shrink-0"
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  </motion.span>
                   <span className="hidden xl:inline font-mono tabular-nums">
                     {itemWatchState.completed
                       ? t(language, "watchStatusWatched")
@@ -1173,7 +1189,7 @@ export default function GoogleDrivePlayer({
                       ? `${itemWatchState.progressPct}%`
                       : t(language, "markAsWatched")}
                   </span>
-                </button>
+                </motion.button>
 
                 <button
                   type="button"
@@ -1826,6 +1842,24 @@ export default function GoogleDrivePlayer({
               )}
             </div>
 
+            {/* Personal Watch Notes & Theories Panel */}
+            <div className="mt-5 bg-[#0B0F18] border border-white/10 rounded-xl p-4">
+              <PersonalWatchNotesPanel
+                language={language}
+                phoneMode={phoneMode}
+                lockedEpisode={{ episode: item, collectionTitle }}
+                compact
+                onTimestampClick={(seconds, note) => {
+                  playerViewportRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                  toast(
+                    `${t(language, "jumpToScene")}: ${formatTimestamp(seconds)}${
+                      note.title ? ` · ${note.title}` : ""
+                    }`
+                  );
+                }}
+              />
+            </div>
+
             {/* Captured Screenshots Gallery Tray */}
             {screenshots.length > 0 && (
               <div className="mt-5 bg-[#0B0F18] border border-white/10 rounded-xl p-4">
@@ -2054,11 +2088,13 @@ export default function GoogleDrivePlayer({
                           )}
                           {epState.progressPct > 0 && (
                             <div className="absolute bottom-0 inset-x-0 h-1 bg-black/60">
-                              <div
-                                className={`h-full ${
+                              <motion.div
+                                className={`h-full transition-colors duration-300 ${
                                   epState.completed ? "bg-emerald-500" : "bg-red-500"
                                 }`}
-                                style={{ width: `${epState.progressPct}%` }}
+                                initial={false}
+                                animate={{ width: `${epState.progressPct}%` }}
+                                transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
                               />
                             </div>
                           )}
@@ -2073,9 +2109,20 @@ export default function GoogleDrivePlayer({
                             }`}
                           >
                             <span>{epNumText}</span>
-                            {epState.completed && (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                            )}
+                            <AnimatePresence mode="wait" initial={false}>
+                              {epState.completed && (
+                                <motion.span
+                                  key="pl-done"
+                                  initial={prefersReduced ? false : { scale: 0.65, opacity: 0 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  exit={prefersReduced ? { opacity: 0 } : { scale: 0.75, opacity: 0 }}
+                                  transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                                  className="inline-flex shrink-0"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                                </motion.span>
+                              )}
+                            </AnimatePresence>
                             {!epState.completed && epState.progressPct > 0 && (
                               <span className="text-[10px] font-mono text-red-400 tabular-nums">
                                 {epState.progressPct}%

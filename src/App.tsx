@@ -1,4 +1,5 @@
 import { useState, useEffect, lazy, Suspense, useCallback } from "react";
+import { MotionConfig } from "motion/react";
 import { Toaster, toast } from "sonner";
 import ScrollUI from "./components/ScrollUI";
 import ReactiveBackground from "./components/ReactiveBackground";
@@ -102,6 +103,8 @@ export default function App() {
     setMemberAuthError,
     signInMemberWithGoogle,
     signOutMember,
+    catalogCloudStatus,
+    syncCatalogNowToFirestore,
     loadingConfig,
     imageLibrary,
     addLibraryImage,
@@ -135,12 +138,14 @@ export default function App() {
     language,
     setLanguage,
     phoneMode,
-    setPhoneMode,
+    layoutPreference,
+    detectedMobile,
+    setLayoutPreference,
     togglePhoneMode,
     soundEnabled,
     toggleSound,
   } = useAppContext();
-  const { favorites, watched, watchLog, progressMap } = useLibrary();
+  const { favorites, watched, watchLog, watchNotes, progressMap } = useLibrary();
 
   const [activeTab, setActiveTab] = useState<DashboardTab>("all");
   const [showOnboarding, setShowOnboarding] = useState<boolean>(shouldShowInitialOnboarding);
@@ -457,6 +462,7 @@ export default function App() {
   }
 
   return (
+    <MotionConfig reducedMotion="user">
     <div
       className={`relative min-h-screen bg-[#07090E] text-slate-100 flex flex-col font-sans selection:bg-red-600/30 ${
         phoneMode
@@ -993,6 +999,7 @@ export default function App() {
                         favorites,
                         watchLog,
                         progressMap,
+                        watchNotes,
                         userName: memberUser.displayName,
                         userEmail: memberUser.email,
                       });
@@ -1018,6 +1025,7 @@ export default function App() {
                         favorites,
                         watchLog,
                         progressMap,
+                        watchNotes,
                         userName: memberUser.displayName,
                         userEmail: memberUser.email,
                       });
@@ -1545,8 +1553,9 @@ export default function App() {
             open={showOnboarding}
             language={language}
             onToggleLanguage={() => setLanguage(language === "ar" ? "en" : "ar")}
-            phoneMode={phoneMode}
-            onSelectPhoneMode={(enabled) => setPhoneMode(enabled)}
+            layoutPreference={layoutPreference}
+            detectedMobile={detectedMobile}
+            onSelectLayoutPreference={setLayoutPreference}
             memberUser={memberUser}
             isMemberSigningIn={isMemberSigningIn}
             memberAuthError={memberAuthError}
@@ -1611,9 +1620,15 @@ export default function App() {
             communityStats={communityStats}
             onRefreshCommunityStats={refreshCommunityStats}
             episodeRatings={episodeRatings}
+            catalogCloudStatus={catalogCloudStatus}
+            onSyncCatalogNow={syncCatalogNowToFirestore}
+            memberUser={memberUser}
+            isMemberSigningIn={isMemberSigningIn}
+            onSignInGoogle={signInMemberWithGoogle}
           />
         </Suspense>
       )}
     </div>
+    </MotionConfig>
   );
 }

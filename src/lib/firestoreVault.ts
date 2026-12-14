@@ -23,8 +23,12 @@ export const BLUEPRINT_MAX_DISPLAY_NAME = 120;
 export const BLUEPRINT_MAX_EMAIL = 254;
 export const BLUEPRINT_MAX_PHOTO_URL = 500;
 export const BLUEPRINT_MAX_LABEL = 140;
+export const BLUEPRINT_MAX_NOTE_TITLE = 120;
+export const BLUEPRINT_MAX_NOTE_CONTENT = 2000;
 export const BLUEPRINT_MAX_SECONDS = 86400;
 export const BLUEPRINT_MAX_MINUTES = 1440;
+
+export type WatchNoteCategory = 'note' | 'theory' | 'clue' | 'review';
 
 export type AlertFrequency = 'instant' | 'daily' | 'weekly';
 
@@ -78,11 +82,23 @@ export interface CloudBookmark {
   createdAtMs: number;
 }
 
+export interface CloudWatchNote {
+  noteId: string;
+  episodeId: string;
+  category: WatchNoteCategory;
+  title: string;
+  content: string;
+  timestampSeconds: number | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
 export interface CloudLibrarySnapshot {
   profile: CloudUserProfile;
   episodeStates: CloudEpisodeState[];
   bookmarks: CloudBookmark[];
   watchDays: Record<string, number>;
+  watchNotes: CloudWatchNote[];
 }
 
 export function isValidBlueprintId(id: string): boolean {
@@ -237,12 +253,14 @@ export async function loadCloudLibrary(user: User): Promise<CloudLibrarySnapshot
   const statesPath = `users/${uid}/episodeStates`;
   const bookmarksPath = `users/${uid}/bookmarks`;
   const watchDaysPath = `users/${uid}/watchDays`;
+  const watchNotesPath = `users/${uid}/watchNotes`;
 
   try {
-    const [statesSnap, bookmarksSnap, watchDaysSnap] = await Promise.all([
+    const [statesSnap, bookmarksSnap, watchDaysSnap, watchNotesSnap] = await Promise.all([
       getDocs(query(collection(db, 'users', uid, 'episodeStates'), where('ownerId', '==', uid), limit(500))),
       getDocs(query(collection(db, 'users', uid, 'bookmarks'), where('ownerId', '==', uid), limit(300))),
       getDocs(query(collection(db, 'users', uid, 'watchDays'), where('ownerId', '==', uid), limit(60))),
+      getDocs(query(collection(db, 'users', uid, 'watchNotes'), where('ownerId', '==', uid), limit(300))),
     ]);
 
     const episodeStates: CloudEpisodeState[] = [];
@@ -289,7 +307,34 @@ export async function loadCloudLibrary(user: User): Promise<CloudLibrarySnapshot
       if (mins > 0) watchDays[docSnap.id] = mins;
     });
 
-    return { profile, episodeStates, bookmarks, watchDays };
+    const watchNotes: CloudWatchNote[] = [];
+    watchNotesSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (!isValidBlueprintId(docSnap.id) || typeof d.episodeId !== 'string' || !isValidBlueprintId(d.episodeId)) {
+        return;
+      }
+      const content = typeof d.content === 'string' ? d.content.trim().slice(0, BLUEPRINT_MAX_NOTE_CONTENT) : '';
+      if (!content) return;
+      const title = typeof d.title === 'string' ? d.title.trim().slice(0, BLUEPRINT_MAX_NOTE_TITLE) : '';
+      const category: WatchNoteCategory =
+        d.category === 'theory' || d.category === 'clue' || d.category === 'review' ? d.category : 'note';
+      const rawTs = typeof d.timestampSeconds === 'number' && Number.isFinite(d.timestampSeconds) ? Math.round(d.timestampSeconds) : -1;
+      const timestampSeconds = rawTs >= 0 ? clampInt(rawTs, 0, BLUEPRINT_MAX_SECONDS) : null;
+      const createdAtMs = d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : Date.now();
+      const updatedAtMs = d.updatedAt instanceof Timestamp ? d.updatedAt.toMillis() : createdAtMs;
+      watchNotes.push({
+        noteId: docSnap.id,
+        episodeId: d.episodeId,
+        category,
+        title,
+        content,
+        timestampSeconds,
+        createdAtMs,
+        updatedAtMs,
+      });
+    });
+
+    return { profile, episodeStates, bookmarks, watchDays, watchNotes };
   } catch (error) {
     // Identify collection context cleanly
     const errMsg = error instanceof Error ? error.message : String(error);
@@ -297,6 +342,8 @@ export async function loadCloudLibrary(user: User): Promise<CloudLibrarySnapshot
       handleFirestoreError(error, OperationType.LIST, bookmarksPath);
     } else if (errMsg.includes('watchDays')) {
       handleFirestoreError(error, OperationType.LIST, watchDaysPath);
+    } else if (errMsg.includes('watchNotes')) {
+      handleFirestoreError(error, OperationType.LIST, watchNotesPath);
     } else {
       handleFirestoreError(error, OperationType.LIST, statesPath);
     }
@@ -388,6 +435,73 @@ export async function deleteBookmarkFromCloud(uid: string, bookmarkId: string): 
   const docPath = `users/${uid}/bookmarks/${bookmarkId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'bookmarks', bookmarkId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+export async function syncWatchNoteToCloud(
+  uid: string,
+  note: {
+    id: string;
+    episodeId: string;
+    category: WatchNoteCategory;
+    title: string;
+    content: string;
+    timestampSeconds: number | null;
+  }
+): Promise<void> {
+  if (!isValidBlueprintId(uid) || !isValidBlueprintId(note.id) || !isValidBlueprintId(note.episodeId)) {
+    return;
+  }
+  const cleanContent = note.content.trim().slice(0, BLUEPRINT_MAX_NOTE_CONTENT);
+  if (!cleanContent) return;
+  const cleanTitle = note.title.trim().slice(0, BLUEPRINT_MAX_NOTE_TITLE);
+  const cleanCategory: WatchNoteCategory =
+    note.category === 'theory' || note.category === 'clue' || note.category === 'review'
+      ? note.category
+      : 'note';
+  const cleanTs =
+    typeof note.timestampSeconds === 'number' && Number.isFinite(note.timestampSeconds) && note.timestampSeconds >= 0
+      ? clampInt(note.timestampSeconds, 0, BLUEPRINT_MAX_SECONDS)
+      : -1;
+
+  const docPath = `users/${uid}/watchNotes/${note.id}`;
+  const ref = doc(db, 'users', uid, 'watchNotes', note.id);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        category: cleanCategory,
+        title: cleanTitle,
+        content: cleanContent,
+        timestampSeconds: cleanTs,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        noteId: note.id,
+        episodeId: note.episodeId,
+        category: cleanCategory,
+        title: cleanTitle,
+        content: cleanContent,
+        timestampSeconds: cleanTs,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function deleteWatchNoteFromCloud(uid: string, noteId: string): Promise<void> {
+  if (!isValidBlueprintId(uid) || !isValidBlueprintId(noteId)) return;
+  const docPath = `users/${uid}/watchNotes/${noteId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'watchNotes', noteId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, docPath);
   }

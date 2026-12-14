@@ -185,6 +185,43 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidWatchNote(data, userId, noteId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'noteId',
+          'episodeId',
+          'category',
+          'title',
+          'content',
+          'timestampSeconds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'noteId',
+          'episodeId',
+          'category',
+          'title',
+          'content',
+          'timestampSeconds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.noteId)
+        && data.noteId == noteId
+        && isValidId(data.episodeId)
+        && data.category is string && data.category.size() <= 16 && data.category in ['note', 'theory', 'clue', 'review']
+        && data.title is string && data.title.size() <= 120
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 2000
+        && data.timestampSeconds is int && data.timestampSeconds >= -1 && data.timestampSeconds <= 86400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Users Root & Private Subcollections (Strict Owner-Only PII Isolation)
     // =========================================================================
@@ -330,6 +367,409 @@ service cloud.firestore {
           && existing().ownerId == request.auth.uid
           && hasParentUser(userId);
       }
+
+      match /watchNotes/{noteId} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidWatchNote(incoming(), userId, noteId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidWatchNote(incoming(), userId, noteId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().noteId == existing().noteId
+          && incoming().episodeId == existing().episodeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'category',
+            'title',
+            'content',
+            'timestampSeconds',
+            'updatedAt'
+          ])
+          && hasParentUser(userId);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+      }
+    }
+
+    // =========================================================================
+    // Catalog Staff RBAC Helpers (Primary Admin Email or /catalogStaff/{uid})
+    // =========================================================================
+    function isPrimaryCatalogAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() <= 254
+        && request.auth.token.email == 'wacs25732@gmail.com';
+    }
+
+    function isCatalogStaff() {
+      return isVerifiedUser() && (
+        isPrimaryCatalogAdmin()
+        || exists(/databases/$(database)/documents/catalogStaff/$(request.auth.uid))
+      );
+    }
+
+    function hasCatalogShow(showId) {
+      return exists(/databases/$(database)/documents/catalogShows/$(showId));
+    }
+
+    // =========================================================================
+    // Catalog Validation Blueprints (Synchronicity with firebase-blueprint.json)
+    // =========================================================================
+    function isValidCatalogShow(data, showId) {
+      return data.keys().hasAll([
+          'id',
+          'title',
+          'description',
+          'coverImage',
+          'releaseYear',
+          'status',
+          'imdbRating',
+          'genres',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'title',
+          'description',
+          'coverImage',
+          'releaseYear',
+          'status',
+          'imdbRating',
+          'genres',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == showId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.description is string && data.description.size() <= 3000
+        && data.coverImage is string && data.coverImage.size() <= 250000
+        && data.releaseYear is string && data.releaseYear.size() <= 20
+        && data.status is string && data.status.size() <= 20 && data.status in ['ongoing', 'completed', 'coming_soon']
+        && data.imdbRating is string && data.imdbRating.size() <= 16
+        && data.genres is list && data.genres.size() <= 20
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogEpisode(data, showId, episodeId) {
+      return data.keys().hasAll([
+          'id',
+          'showId',
+          'title',
+          'link',
+          'seasonNumber',
+          'episodeNumber',
+          'watchLinks',
+          'downloadLinks',
+          'staff',
+          'description',
+          'type',
+          'coverImage',
+          'duration',
+          'releaseDate',
+          'status',
+          'arc',
+          'orderIndex',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'showId',
+          'title',
+          'link',
+          'seasonNumber',
+          'episodeNumber',
+          'watchLinks',
+          'downloadLinks',
+          'staff',
+          'description',
+          'type',
+          'coverImage',
+          'duration',
+          'releaseDate',
+          'status',
+          'arc',
+          'orderIndex',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == episodeId
+        && isValidId(data.showId)
+        && data.showId == showId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && data.link is string && data.link.size() <= 2000
+        && data.seasonNumber is int && data.seasonNumber >= 0 && data.seasonNumber <= 500
+        && data.episodeNumber is int && data.episodeNumber >= 0 && data.episodeNumber <= 100000
+        && data.watchLinks is list && data.watchLinks.size() <= 20
+        && data.downloadLinks is list && data.downloadLinks.size() <= 20
+        && data.staff is string && data.staff.size() <= 300
+        && data.description is string && data.description.size() <= 4000
+        && data.type is string && data.type.size() <= 30 && data.type in ['manga', 'filler', 'anime_original', 'mixed', 'special', 'movie', '']
+        && data.coverImage is string && data.coverImage.size() <= 250000
+        && data.duration is string && data.duration.size() <= 40
+        && data.releaseDate is string && data.releaseDate.size() <= 40
+        && data.status is string && data.status.size() <= 20 && data.status in ['published', 'draft']
+        && data.arc is string && data.arc.size() <= 200
+        && data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 9000000000000000
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogTombstone(data, episodeId) {
+      return data.keys().hasAll(['episodeId', 'showId', 'deletedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['episodeId', 'showId', 'deletedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.episodeId)
+        && data.episodeId == episodeId
+        && isValidId(data.showId)
+        && isValidId(data.deletedBy)
+        && data.deletedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogEpisodeNote(data, episodeId) {
+      return data.keys().hasAll(['episodeId', 'adminNotes', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['episodeId', 'adminNotes', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.episodeId)
+        && data.episodeId == episodeId
+        && data.adminNotes is string && data.adminNotes.size() <= 4000
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogMetaState(data, metaId) {
+      return data.keys().hasAll(['id', 'seeded', 'version', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'seeded', 'version', 'updatedBy', 'createdAt', 'updatedAt'])
+        && metaId == 'catalog_v1'
+        && data.id is string && data.id.size() <= 20 && data.id == 'catalog_v1'
+        && data.seeded is bool
+        && data.version is int && data.version >= 1 && data.version <= 100
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogStaffMember(data, userId) {
+      return data.keys().hasAll(['uid', 'role', 'label', 'grantedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'role', 'label', 'grantedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.role is string && data.role.size() <= 20 && data.role in ['admin', 'moderator']
+        && data.label is string && data.label.size() <= 120
+        && isValidId(data.grantedBy)
+        && data.grantedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Persistent Public Catalog (Zero PII) & Staff-Restricted Writes
+    // =========================================================================
+    match /catalogShows/{showId} {
+      allow get: if isValidId(showId);
+      allow list: if request.query.limit != null && request.query.limit <= 100;
+      allow create: if isVerifiedUser()
+        && isValidId(showId)
+        && isValidCatalogShow(incoming(), showId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isCatalogStaff();
+      allow update: if isVerifiedUser()
+        && isValidId(showId)
+        && isValidCatalogShow(incoming(), showId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'description',
+          'coverImage',
+          'releaseYear',
+          'status',
+          'imdbRating',
+          'genres',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isCatalogStaff();
+      allow delete: if false;
+
+      match /episodes/{episodeId} {
+        allow get: if isValidId(showId) && isValidId(episodeId) && hasCatalogShow(showId);
+        allow list: if isValidId(showId)
+          && existing().showId == showId
+          && request.query.limit != null
+          && request.query.limit <= 2000;
+        allow create: if isVerifiedUser()
+          && isValidId(showId)
+          && isValidId(episodeId)
+          && isValidCatalogEpisode(incoming(), showId, episodeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasCatalogShow(showId)
+          && isCatalogStaff();
+        allow update: if isVerifiedUser()
+          && isValidId(showId)
+          && isValidId(episodeId)
+          && isValidCatalogEpisode(incoming(), showId, episodeId)
+          && incoming().id == existing().id
+          && incoming().showId == existing().showId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'link',
+              'seasonNumber',
+              'episodeNumber',
+              'watchLinks',
+              'downloadLinks',
+              'staff',
+              'description',
+              'type',
+              'coverImage',
+              'duration',
+              'releaseDate',
+              'status',
+              'arc',
+              'orderIndex',
+              'updatedBy',
+              'updatedAt'
+            ])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedBy', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'updatedBy', 'updatedAt'])
+          )
+          && hasCatalogShow(showId)
+          && isCatalogStaff();
+        allow delete: if isVerifiedUser()
+          && isValidId(showId)
+          && isValidId(episodeId)
+          && hasCatalogShow(showId)
+          && isCatalogStaff();
+      }
+    }
+
+    match /catalogTombstones/{episodeId} {
+      allow get: if isValidId(episodeId);
+      allow list: if request.query.limit != null && request.query.limit <= 2000;
+      allow create: if isVerifiedUser()
+        && isValidId(episodeId)
+        && isValidCatalogTombstone(incoming(), episodeId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isCatalogStaff();
+      allow update: if isVerifiedUser()
+        && isValidId(episodeId)
+        && isValidCatalogTombstone(incoming(), episodeId)
+        && incoming().episodeId == existing().episodeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['showId', 'deletedBy', 'updatedAt'])
+        && isCatalogStaff();
+      allow delete: if isVerifiedUser()
+        && isValidId(episodeId)
+        && isCatalogStaff();
+    }
+
+    match /catalogEpisodeNotes/{episodeId} {
+      allow get: if isVerifiedUser() && isValidId(episodeId) && isCatalogStaff();
+      allow list: if isVerifiedUser()
+        && isCatalogStaff()
+        && request.query.limit != null
+        && request.query.limit <= 2000;
+      allow create: if isVerifiedUser()
+        && isValidId(episodeId)
+        && isValidCatalogEpisodeNote(incoming(), episodeId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isCatalogStaff();
+      allow update: if isVerifiedUser()
+        && isValidId(episodeId)
+        && isValidCatalogEpisodeNote(incoming(), episodeId)
+        && incoming().episodeId == existing().episodeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['adminNotes', 'updatedBy', 'updatedAt'])
+        && isCatalogStaff();
+      allow delete: if isVerifiedUser()
+        && isValidId(episodeId)
+        && isCatalogStaff();
+    }
+
+    match /catalogMeta/{metaId} {
+      allow get: if metaId == 'catalog_v1';
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && metaId == 'catalog_v1'
+        && isValidCatalogMetaState(incoming(), metaId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isCatalogStaff();
+      allow update: if isVerifiedUser()
+        && metaId == 'catalog_v1'
+        && isValidCatalogMetaState(incoming(), metaId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'version', 'updatedBy', 'updatedAt'])
+        && isCatalogStaff();
+      allow delete: if false;
+    }
+
+    match /catalogStaff/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isVerifiedOwner(userId) || isPrimaryCatalogAdmin());
+      allow list: if isVerifiedUser()
+        && isPrimaryCatalogAdmin()
+        && request.query.limit != null
+        && request.query.limit <= 100;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidCatalogStaffMember(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isPrimaryCatalogAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidCatalogStaffMember(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'label', 'grantedBy', 'updatedAt'])
+        && isPrimaryCatalogAdmin();
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && isPrimaryCatalogAdmin();
     }
   }
 }

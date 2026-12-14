@@ -23,7 +23,7 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
-app.use(express.json({ limit: "4mb" }));
+app.use(express.json({ limit: "8mb" }));
 
 // Basic security headers (no X-Frame-Options so the app still works inside AI Studio previews)
 app.use((_req, res, next) => {
@@ -117,6 +117,12 @@ db.exec(`
     watchLinks TEXT,
     downloadLinks TEXT,
     FOREIGN KEY(showId) REFERENCES shows(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS deleted_episodes (
+    id TEXT PRIMARY KEY,
+    showId TEXT DEFAULT '',
+    deletedAt INTEGER NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS news (
@@ -403,9 +409,13 @@ seedInitialCharactersIfNeeded();
 
 function seedInitialShowsIfNeeded() {
   const countRow = db.prepare("SELECT COUNT(*) as total FROM shows").get() as { total: number };
-  const epCountRow = db.prepare("SELECT COUNT(*) as total FROM episodes").get() as { total: number };
+  const seededFlag = db
+    .prepare("SELECT id FROM security_settings WHERE id = 'catalog_seeded_v1'")
+    .get();
+  const deletedRows = db.prepare("SELECT id FROM deleted_episodes").all() as Array<{ id: string }>;
+  const deletedSet = new Set(deletedRows.map((r) => r.id));
 
-  if (countRow.total === 0 || epCountRow.total === 0) {
+  if (countRow.total === 0 && !seededFlag) {
     const insertShow = db.prepare(
       "INSERT OR REPLACE INTO shows (id, title, description, coverImage, releaseYear, status, genres, imdbRating) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     );
@@ -426,6 +436,7 @@ function seedInitialShowsIfNeeded() {
           s.imdbRating || "8.5"
         );
         for (const ep of s.episodes || []) {
+          if (deletedSet.has(ep.id)) continue;
           insertEpisode.run(
             ep.id,
             s.id,
@@ -448,8 +459,16 @@ function seedInitialShowsIfNeeded() {
           );
         }
       }
+      db.prepare(
+        "INSERT OR REPLACE INTO security_settings (id, lastRotatedAt) VALUES ('catalog_seeded_v1', ?)"
+      ).run(Date.now());
     })();
   } else {
+    if (!seededFlag && countRow.total > 0) {
+      db.prepare(
+        "INSERT OR REPLACE INTO security_settings (id, lastRotatedAt) VALUES ('catalog_seeded_v1', ?)"
+      ).run(Date.now());
+    }
     try {
       const isLegacyMediaUrl = (url?: string) => {
         if (!url) return false;
@@ -3177,7 +3196,30 @@ app.post("/api/shows/sync", requireRole(["admin", "moderator"]), (req, res) => {
     "INSERT INTO episodes (id, showId, title, videoUrl, seasonNumber, episodeNumber, watchLinks, downloadLinks, staff, description, type, coverImage, duration, releaseDate, status, adminNotes, orderIndex, arc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
 
+  const incomingIds = new Set<string>();
+  for (const s of shows) {
+    if (Array.isArray(s?.episodes)) {
+      for (const ep of s.episodes) {
+        if (ep?.id) incomingIds.add(String(ep.id));
+      }
+    }
+  }
+  const previousEpisodeRows = db
+    .prepare("SELECT id, showId FROM episodes")
+    .all() as Array<{ id: string; showId?: string }>;
+
   const transaction = db.transaction((showsList) => {
+    const now = Date.now();
+    const recordDeleted = db.prepare(
+      "INSERT OR REPLACE INTO deleted_episodes (id, showId, deletedAt) VALUES (?, ?, ?)"
+    );
+    const clearDeleted = db.prepare("DELETE FROM deleted_episodes WHERE id = ?");
+    for (const prev of previousEpisodeRows) {
+      if (prev.id && !incomingIds.has(prev.id)) {
+        recordDeleted.run(prev.id, prev.showId || "", now);
+      }
+    }
+
     deleteEpisodes.run();
     deleteShows.run();
 
@@ -3197,6 +3239,7 @@ app.post("/api/shows/sync", requireRole(["admin", "moderator"]), (req, res) => {
       if (s.episodes && Array.isArray(s.episodes)) {
         for (const ep of s.episodes) {
           if (!ep.id) continue;
+          clearDeleted.run(ep.id);
           const watchStr = ep.watchLinks ? JSON.stringify(ep.watchLinks) : "[]";
           const downloadStr = ep.downloadLinks ? JSON.stringify(ep.downloadLinks) : "[]";
           insertEpisode.run(
@@ -3222,6 +3265,9 @@ app.post("/api/shows/sync", requireRole(["admin", "moderator"]), (req, res) => {
         }
       }
     }
+    db.prepare(
+      "INSERT OR REPLACE INTO security_settings (id, lastRotatedAt) VALUES ('catalog_seeded_v1', ?)"
+    ).run(now);
   });
 
   const existingPublishedIds = new Set(
@@ -3305,7 +3351,11 @@ app.get("/api/shows", async (_req, res) => {
       news = db.prepare("SELECT * FROM news").all() as any[];
     }
 
-    const episodes = db.prepare("SELECT * FROM episodes").all() as any[];
+    const deletedRows = db.prepare("SELECT id FROM deleted_episodes").all() as Array<{ id: string }>;
+    const deletedSet = new Set(deletedRows.map((r) => r.id));
+    const episodes = (db.prepare("SELECT * FROM episodes").all() as any[]).filter(
+      (ep) => !deletedSet.has(ep.id)
+    );
     const parsedEpisodes = episodes.map((ep) => {
       let watch = [];
       let download = [];
@@ -3433,37 +3483,49 @@ app.post("/api/episodes", requireRole(["admin", "moderator"]), (req, res) => {
     orderIndex,
     arc,
   } = req.body;
+  const targetShowId = String(showId || "conan-episodes").trim();
+  const targetId = String(id || "").trim();
+  if (!targetId) {
+    return res.status(400).json({ error: "Episode ID is required." });
+  }
   const url = sanitizeUrlInput(videoUrl || link);
-  const watchLinksStr = watchLinks ? JSON.stringify(watchLinks) : null;
-  const downloadLinksStr = downloadLinks ? JSON.stringify(downloadLinks) : null;
-  const stmt = db.prepare(
-    "INSERT INTO episodes (id, showId, title, videoUrl, seasonNumber, episodeNumber, watchLinks, downloadLinks, staff, description, type, coverImage, duration, releaseDate, status, adminNotes, orderIndex, arc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-  );
-  stmt.run(
-    id,
-    showId,
-    title,
-    url,
-    seasonNumber,
-    episodeNumber,
-    watchLinksStr,
-    downloadLinksStr,
-    staff || "",
-    description || "",
-    type || "",
-    sanitizeUrlInput(coverImage),
-    duration || "",
-    releaseDate || "",
-    status || "published",
-    adminNotes || "",
-    orderIndex || 0,
-    arc || ""
-  );
+  const watchLinksStr = watchLinks ? JSON.stringify(watchLinks) : "[]";
+  const downloadLinksStr = downloadLinks ? JSON.stringify(downloadLinks) : "[]";
+
+  db.transaction(() => {
+    db.prepare(
+      "INSERT OR IGNORE INTO shows (id, title, description, coverImage, releaseYear, status, genres, imdbRating) VALUES (?, ?, '', '', '1996', 'ongoing', 'المحقق كونان', '8.5')"
+    ).run(targetShowId, targetShowId === "conan-movies" ? "أفلام المحقق كونان" : "المحقق كونان — الحلقات");
+    db.prepare("DELETE FROM deleted_episodes WHERE id = ?").run(targetId);
+    db.prepare(
+      "INSERT OR REPLACE INTO episodes (id, showId, title, videoUrl, seasonNumber, episodeNumber, watchLinks, downloadLinks, staff, description, type, coverImage, duration, releaseDate, status, adminNotes, orderIndex, arc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).run(
+      targetId,
+      targetShowId,
+      title || "",
+      url,
+      seasonNumber || 1,
+      episodeNumber || 1,
+      watchLinksStr,
+      downloadLinksStr,
+      staff || "",
+      description || "",
+      type || "",
+      sanitizeUrlInput(coverImage),
+      duration || "",
+      releaseDate || "",
+      status || "published",
+      adminNotes || "",
+      orderIndex || 0,
+      arc || ""
+    );
+  })();
+
   if (status !== "draft") {
     void dispatchNewEpisodeEmailAlerts([
       {
-        id: String(id),
-        showId: String(showId || ""),
+        id: targetId,
+        showId: targetShowId,
         title: String(title || ""),
         episodeNumber: Number(episodeNumber || 1),
         type: typeof type === "string" ? type : "",
@@ -3480,6 +3542,7 @@ app.put("/api/episodes/:id", requireRole(["admin", "moderator"]), (req, res) => 
     .get(req.params.id) as { showId?: string; status?: string } | undefined;
 
   const {
+    showId,
     title,
     videoUrl,
     link,
@@ -3498,36 +3561,70 @@ app.put("/api/episodes/:id", requireRole(["admin", "moderator"]), (req, res) => 
     orderIndex,
     arc,
   } = req.body;
+  const targetShowId = String(showId || prevRow?.showId || "conan-episodes").trim();
   const url = sanitizeUrlInput(videoUrl || link);
-  const watchLinksStr = watchLinks ? JSON.stringify(watchLinks) : null;
-  const downloadLinksStr = downloadLinks ? JSON.stringify(downloadLinks) : null;
-  const stmt = db.prepare(
-    "UPDATE episodes SET title = ?, videoUrl = ?, seasonNumber = ?, episodeNumber = ?, watchLinks = ?, downloadLinks = ?, staff = ?, description = ?, type = ?, coverImage = ?, duration = ?, releaseDate = ?, status = ?, adminNotes = ?, orderIndex = ?, arc = ? WHERE id = ?"
-  );
-  stmt.run(
-    title,
-    url,
-    seasonNumber,
-    episodeNumber,
-    watchLinksStr,
-    downloadLinksStr,
-    staff || "",
-    description || "",
-    type || "",
-    sanitizeUrlInput(coverImage),
-    duration || "",
-    releaseDate || "",
-    status || "published",
-    adminNotes || "",
-    orderIndex || 0,
-    arc || "",
-    req.params.id
-  );
+  const watchLinksStr = watchLinks ? JSON.stringify(watchLinks) : "[]";
+  const downloadLinksStr = downloadLinks ? JSON.stringify(downloadLinks) : "[]";
+
+  db.transaction(() => {
+    db.prepare("DELETE FROM deleted_episodes WHERE id = ?").run(req.params.id);
+    if (prevRow) {
+      db.prepare(
+        "UPDATE episodes SET showId = ?, title = ?, videoUrl = ?, seasonNumber = ?, episodeNumber = ?, watchLinks = ?, downloadLinks = ?, staff = ?, description = ?, type = ?, coverImage = ?, duration = ?, releaseDate = ?, status = ?, adminNotes = ?, orderIndex = ?, arc = ? WHERE id = ?"
+      ).run(
+        targetShowId,
+        title || "",
+        url,
+        seasonNumber || 1,
+        episodeNumber || 1,
+        watchLinksStr,
+        downloadLinksStr,
+        staff || "",
+        description || "",
+        type || "",
+        sanitizeUrlInput(coverImage),
+        duration || "",
+        releaseDate || "",
+        status || "published",
+        adminNotes || "",
+        orderIndex || 0,
+        arc || "",
+        req.params.id
+      );
+    } else {
+      db.prepare(
+        "INSERT OR IGNORE INTO shows (id, title, description, coverImage, releaseYear, status, genres, imdbRating) VALUES (?, ?, '', '', '1996', 'ongoing', 'المحقق كونان', '8.5')"
+      ).run(targetShowId, targetShowId === "conan-movies" ? "أفلام المحقق كونان" : "المحقق كونان — الحلقات");
+      db.prepare(
+        "INSERT OR REPLACE INTO episodes (id, showId, title, videoUrl, seasonNumber, episodeNumber, watchLinks, downloadLinks, staff, description, type, coverImage, duration, releaseDate, status, adminNotes, orderIndex, arc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      ).run(
+        req.params.id,
+        targetShowId,
+        title || "",
+        url,
+        seasonNumber || 1,
+        episodeNumber || 1,
+        watchLinksStr,
+        downloadLinksStr,
+        staff || "",
+        description || "",
+        type || "",
+        sanitizeUrlInput(coverImage),
+        duration || "",
+        releaseDate || "",
+        status || "published",
+        adminNotes || "",
+        orderIndex || 0,
+        arc || ""
+      );
+    }
+  })();
+
   if (prevRow?.status === "draft" && (status || "published") !== "draft") {
     void dispatchNewEpisodeEmailAlerts([
       {
         id: String(req.params.id),
-        showId: String(prevRow.showId || ""),
+        showId: targetShowId,
         title: String(title || ""),
         episodeNumber: Number(episodeNumber || 1),
         type: typeof type === "string" ? type : "",
@@ -3543,14 +3640,16 @@ app.delete("/api/episodes/:id", requireRole(["admin", "moderator"]), (req, res) 
   if (!episodeId) {
     return res.status(400).json({ error: "Episode ID is required." });
   }
-  const runDelete = db.transaction((id: string) => {
+  db.transaction((id: string) => {
+    const existing = db.prepare("SELECT showId FROM episodes WHERE id = ?").get(id) as
+      | { showId?: string }
+      | undefined;
+    db.prepare(
+      "INSERT OR REPLACE INTO deleted_episodes (id, showId, deletedAt) VALUES (?, ?, ?)"
+    ).run(id, existing?.showId || "", Date.now());
     db.prepare("DELETE FROM episode_ratings WHERE episodeId = ?").run(id);
-    return db.prepare("DELETE FROM episodes WHERE id = ?").run(id);
-  });
-  const info = runDelete(episodeId);
-  if (info.changes === 0) {
-    return res.status(404).json({ error: "Episode not found." });
-  }
+    db.prepare("DELETE FROM episodes WHERE id = ?").run(id);
+  })(episodeId);
   res.json({ success: true, deletedId: episodeId });
 });
 

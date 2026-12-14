@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { User } from "firebase/auth";
 import {
   Show,
@@ -17,11 +17,24 @@ import {
 } from "./types";
 import { fetchShowsAndEpisodes, setCachedSpreadsheetId, syncToGoogleSheets } from "./lib/sheets";
 import {
+  auth,
   initAuth,
   memberGoogleSignIn,
   logout as firebaseLogout,
   getAccessToken,
 } from "./lib/auth";
+import {
+  CatalogStaffStatus,
+  checkCatalogStaffStatus,
+  deleteEpisodeFromFirestore,
+  loadCatalogFromFirestore,
+  reorderShowEpisodesInFirestore,
+  seedInitialCatalogToFirestore,
+  subscribeCatalogUpdates,
+  toggleEpisodeStatusInFirestore,
+  upsertEpisodeInFirestore,
+  upsertShowInFirestore,
+} from "./lib/firestoreCatalog";
 import { HERO_FEATURE_IMAGE, INITIAL_SHOWS } from "./lib/initialData";
 import { INITIAL_TRIVIA_QUESTIONS } from "./lib/initialTrivia";
 import { CONAN_CHARACTERS } from "./lib/charactersData";
@@ -37,12 +50,74 @@ import {
 } from "./lib/storage";
 
 const STORAGE_KEY = "conan_archive_v5";
+const DELETED_EPISODES_KEY = "conan_deleted_episode_ids";
+const PENDING_CATALOG_OPS_KEY = "conan_pending_catalog_ops_v1";
 const CONFIG_STORAGE_KEY = "conan_platform_config";
 const NEWS_STORAGE_KEY = "conan_news_cache";
 const VOTER_TOKEN_STORAGE_KEY = "conan_voter_token";
 const LOCAL_RATINGS_STORAGE_KEY = "conan_user_ratings";
 const VISITOR_ID_STORAGE_KEY = "conan_visitor_id";
 const ALLOWED_CONAN_IDS = new Set(["conan-episodes", "conan-movies"]);
+
+export interface CatalogCloudStatus {
+  firestoreSeeded: boolean;
+  staffStatus: CatalogStaffStatus;
+  pendingOpsCount: number;
+  isSyncing: boolean;
+  lastSyncedAt: number | null;
+  lastError: string | null;
+}
+
+interface PendingCatalogOps {
+  upserts: Record<string, Episode>;
+  deletes: string[];
+  showUpserts: Record<string, Show>;
+  reorderShowIds: string[];
+}
+
+const EMPTY_PENDING_OPS: PendingCatalogOps = {
+  upserts: {},
+  deletes: [],
+  showUpserts: {},
+  reorderShowIds: [],
+};
+
+function readDeletedIds(): string[] {
+  const raw = safeStorageGetJson<string[]>(DELETED_EPISODES_KEY, []);
+  if (!Array.isArray(raw)) return [];
+  return Array.from(new Set(raw.filter((id) => typeof id === "string" && id.trim().length > 0)));
+}
+
+function writeDeletedIds(ids: Set<string> | string[]): void {
+  const arr = Array.from(new Set(Array.isArray(ids) ? ids : Array.from(ids)));
+  safeStorageSetJson(DELETED_EPISODES_KEY, arr);
+}
+
+function readPendingCatalogOps(): PendingCatalogOps {
+  const raw = safeStorageGetJson<Partial<PendingCatalogOps>>(PENDING_CATALOG_OPS_KEY, {});
+  return {
+    upserts: raw?.upserts && typeof raw.upserts === "object" ? raw.upserts : {},
+    deletes: Array.isArray(raw?.deletes) ? raw.deletes.filter((x) => typeof x === "string") : [],
+    showUpserts:
+      raw?.showUpserts && typeof raw.showUpserts === "object" ? raw.showUpserts : {},
+    reorderShowIds: Array.isArray(raw?.reorderShowIds)
+      ? raw.reorderShowIds.filter((x) => typeof x === "string")
+      : [],
+  };
+}
+
+function writePendingCatalogOps(ops: PendingCatalogOps): void {
+  safeStorageSetJson(PENDING_CATALOG_OPS_KEY, ops);
+}
+
+function countPendingOps(ops: PendingCatalogOps): number {
+  return (
+    Object.keys(ops.upserts).length +
+    ops.deletes.length +
+    Object.keys(ops.showUpserts).length +
+    ops.reorderShowIds.length
+  );
+}
 
 function getOrCreateVisitorId(): string {
   const existing = safeStorageGet(VISITOR_ID_STORAGE_KEY);
@@ -156,7 +231,58 @@ function isConanShow(show: Show): boolean {
   return text.includes("conan") || text.includes("كونان");
 }
 
+function applyTombstonesAndPendingOps(
+  baseShows: Show[],
+  deletedIds: Set<string>,
+  pending: PendingCatalogOps
+): Show[] {
+  const combinedDeletes = new Set<string>(deletedIds);
+  for (const d of pending.deletes) combinedDeletes.add(d);
+
+  const showMap = new Map<string, Show>();
+  for (const show of baseShows) {
+    if (!isConanShow(show)) continue;
+    const cleaned = sanitizeShowImages(show);
+    showMap.set(cleaned.id, {
+      ...cleaned,
+      episodes: cleaned.episodes.filter((ep) => !combinedDeletes.has(ep.id)),
+    });
+  }
+
+  for (const [showId, pendingShow] of Object.entries(pending.showUpserts)) {
+    if (!showMap.has(showId) && isConanShow(pendingShow)) {
+      showMap.set(showId, sanitizeShowImages(pendingShow));
+    }
+  }
+
+  for (const ep of Object.values(pending.upserts)) {
+    if (!ep?.id || combinedDeletes.has(ep.id)) continue;
+    const targetShowId = ep.showId || "conan-episodes";
+    const existingShow = showMap.get(targetShowId) || Array.from(showMap.values())[0];
+    if (!existingShow) continue;
+
+    const cleanEp = sanitizeEpisodeVideoUrl({
+      ...ep,
+      showId: existingShow.id,
+      coverImage: sanitizeImageRef(ep.coverImage),
+    });
+
+    const filteredEps = existingShow.episodes.filter((item) => item.id !== cleanEp.id);
+    const prevIdx = existingShow.episodes.findIndex((item) => item.id === cleanEp.id);
+    if (prevIdx >= 0) {
+      filteredEps.splice(prevIdx, 0, cleanEp);
+    } else {
+      filteredEps.unshift(cleanEp);
+    }
+    showMap.set(existingShow.id, { ...existingShow, episodes: filteredEps });
+  }
+
+  return Array.from(showMap.values());
+}
+
 function getLocalStoredShows(): Show[] {
+  const deletedSet = new Set(readDeletedIds());
+  const pending = readPendingCatalogOps();
   try {
     localStorage.removeItem("mothari_shows_cache");
     localStorage.removeItem("conan_archive_v3");
@@ -168,16 +294,13 @@ function getLocalStoredShows(): Show[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        const filtered = parsed.filter(isConanShow).map(sanitizeShowImages);
-        if (filtered.length > 0) {
-          return filtered;
-        }
+        return applyTombstonesAndPendingOps(parsed, deletedSet, pending);
       }
     }
   } catch (e) {
     console.warn("Failed to parse local stored shows:", e);
   }
-  return INITIAL_SHOWS;
+  return applyTombstonesAndPendingOps(INITIAL_SHOWS, deletedSet, pending);
 }
 
 function mapFirebaseAuthError(error: unknown): string | null {
@@ -223,6 +346,30 @@ export function useStore() {
   const [news, setNews] = useState<NewsItem[]>(getLocalStoredNews);
   const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(getStoredPlatformConfig);
 
+  const showsRef = useRef<Show[]>(shows);
+  useEffect(() => {
+    showsRef.current = shows;
+  }, [shows]);
+
+  const deletedIdsRef = useRef<Set<string>>(new Set(readDeletedIds()));
+  const firestoreSeededRef = useRef<boolean>(false);
+
+  const [catalogCloudStatus, setCatalogCloudStatus] = useState<CatalogCloudStatus>(() => ({
+    firestoreSeeded: false,
+    staffStatus: {
+      signedIn: false,
+      emailVerified: false,
+      isStaff: false,
+      isPrimaryAdmin: false,
+      uid: null,
+      email: null,
+    },
+    pendingOpsCount: countPendingOps(readPendingCatalogOps()),
+    isSyncing: false,
+    lastSyncedAt: null,
+    lastError: null,
+  }));
+
   // In-memory session token and role (never stored in localStorage/sessionStorage)
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [role, setRole] = useState<Role>("guest");
@@ -241,6 +388,187 @@ export function useStore() {
   const [characters, setCharacters] = useState<ConanCharacter[]>(CONAN_CHARACTERS);
   const [episodeRatings, setEpisodeRatings] = useState<EpisodeRatingsMap>(getInitialEpisodeRatings);
   const [communityStats, setCommunityStats] = useState<CommunityStatsSummary | null>(null);
+
+  const commitShows = useCallback((nextShows: Show[]) => {
+    const cleaned = nextShows.filter(isConanShow).map(sanitizeShowImages);
+    showsRef.current = cleaned;
+    setShows(cleaned);
+    safeStorageSetJson(STORAGE_KEY, cleaned);
+    return cleaned;
+  }, []);
+
+  const updatePendingOps = useCallback((mutator: (ops: PendingCatalogOps) => PendingCatalogOps) => {
+    const next = mutator(readPendingCatalogOps());
+    writePendingCatalogOps(next);
+    setCatalogCloudStatus((prev) => ({
+      ...prev,
+      pendingOpsCount: countPendingOps(next),
+    }));
+    return next;
+  }, []);
+
+  const flushPendingOpsToFirestore = useCallback(
+    async (currentShows: Show[]): Promise<boolean> => {
+      const staff = await checkCatalogStaffStatus(auth.currentUser);
+      setCatalogCloudStatus((prev) => ({ ...prev, staffStatus: staff }));
+      if (!staff.isStaff) return false;
+
+      setCatalogCloudStatus((prev) => ({ ...prev, isSyncing: true, lastError: null }));
+      try {
+        // Ensure Firestore is seeded first if not yet seeded
+        if (!firestoreSeededRef.current) {
+          const check = await loadCatalogFromFirestore(false);
+          if (!check.seeded) {
+            await seedInitialCatalogToFirestore(
+              currentShows,
+              Array.from(deletedIdsRef.current)
+            );
+            firestoreSeededRef.current = true;
+            writePendingCatalogOps(EMPTY_PENDING_OPS);
+            setCatalogCloudStatus((prev) => ({
+              ...prev,
+              firestoreSeeded: true,
+              pendingOpsCount: 0,
+              isSyncing: false,
+              lastSyncedAt: Date.now(),
+              lastError: null,
+            }));
+            return true;
+          }
+          firestoreSeededRef.current = true;
+        }
+
+        const pending = readPendingCatalogOps();
+        if (countPendingOps(pending) === 0) {
+          setCatalogCloudStatus((prev) => ({
+            ...prev,
+            firestoreSeeded: true,
+            isSyncing: false,
+          }));
+          return true;
+        }
+
+        for (const show of Object.values(pending.showUpserts)) {
+          await upsertShowInFirestore(show);
+        }
+
+        for (const epId of pending.deletes) {
+          const parentShow = currentShows.find((s) =>
+            s.episodes.some((e) => e.id === epId)
+          );
+          await deleteEpisodeFromFirestore(parentShow?.id || "conan-episodes", epId);
+        }
+
+        for (const ep of Object.values(pending.upserts)) {
+          if (pending.deletes.includes(ep.id)) continue;
+          const targetShowId = ep.showId || "conan-episodes";
+          const parentShow =
+            currentShows.find((s) => s.id === targetShowId) ||
+            currentShows[0] ||
+            INITIAL_SHOWS[0];
+          await upsertEpisodeInFirestore(parentShow, ep);
+        }
+
+        for (const showId of pending.reorderShowIds) {
+          const targetShow = currentShows.find((s) => s.id === showId);
+          if (targetShow) {
+            await reorderShowEpisodesInFirestore(targetShow, targetShow.episodes);
+          }
+        }
+
+        writePendingCatalogOps(EMPTY_PENDING_OPS);
+        setCatalogCloudStatus((prev) => ({
+          ...prev,
+          firestoreSeeded: true,
+          pendingOpsCount: 0,
+          isSyncing: false,
+          lastSyncedAt: Date.now(),
+          lastError: null,
+        }));
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to sync catalog to Firestore";
+        setCatalogCloudStatus((prev) => ({
+          ...prev,
+          isSyncing: false,
+          lastError: msg,
+        }));
+        return false;
+      }
+    },
+    []
+  );
+
+  const refreshCatalogFromFirestore = useCallback(
+    async (overrideUser?: User | null) => {
+      const staff = await checkCatalogStaffStatus(overrideUser);
+      setCatalogCloudStatus((prev) => ({ ...prev, staffStatus: staff }));
+      try {
+        const cloud = await loadCatalogFromFirestore(staff.isStaff);
+        const mergedDeleted = new Set(deletedIdsRef.current);
+        for (const tid of cloud.tombstones) mergedDeleted.add(tid);
+        const pending = readPendingCatalogOps();
+        for (const d of pending.deletes) mergedDeleted.add(d);
+        deletedIdsRef.current = mergedDeleted;
+        writeDeletedIds(mergedDeleted);
+
+        if (cloud.seeded && cloud.shows.length > 0) {
+          firestoreSeededRef.current = true;
+          const mergedShows = applyTombstonesAndPendingOps(cloud.shows, mergedDeleted, pending);
+          commitShows(mergedShows);
+          setCatalogCloudStatus((prev) => ({
+            ...prev,
+            firestoreSeeded: true,
+            lastSyncedAt: Date.now(),
+            lastError: null,
+          }));
+          if (staff.isStaff && countPendingOps(pending) > 0) {
+            void flushPendingOpsToFirestore(mergedShows);
+          }
+        } else {
+          firestoreSeededRef.current = false;
+          const prunedLocal = applyTombstonesAndPendingOps(
+            showsRef.current,
+            mergedDeleted,
+            pending
+          );
+          commitShows(prunedLocal);
+          setCatalogCloudStatus((prev) => ({
+            ...prev,
+            firestoreSeeded: false,
+          }));
+          if (staff.isStaff) {
+            void flushPendingOpsToFirestore(prunedLocal);
+          }
+        }
+      } catch (err) {
+        console.warn("Firestore catalog refresh skipped or failed:", err);
+      }
+    },
+    [commitShows, flushPendingOpsToFirestore]
+  );
+
+  const syncCatalogNowToFirestore = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    const staff = await checkCatalogStaffStatus(auth.currentUser);
+    setCatalogCloudStatus((prev) => ({ ...prev, staffStatus: staff }));
+    if (!staff.isStaff) {
+      return {
+        ok: false,
+        error: staff.signedIn
+          ? "هذا الحساب غير مخوّل لتعديل كتالوج Firebase. سجّل بحساب الإدارة الرسمي أو أضف UID من الإعدادات."
+          : "يرجى تسجيل الدخول بحساب Google المعتمد لتفعيل المزامنة السحابية.",
+      };
+    }
+    const ok = await flushPendingOpsToFirestore(showsRef.current);
+    if (!ok) {
+      return { ok: false, error: "تعذر إتمام المزامنة مع Firebase Firestore." };
+    }
+    await refreshCatalogFromFirestore(auth.currentUser);
+    return { ok: true };
+  }, [flushPendingOpsToFirestore, refreshCatalogFromFirestore]);
 
   const ensureVoterToken = useCallback(async (forceRefresh = false): Promise<string | null> => {
     const existing = forceRefresh ? "" : safeStorageGet(VOTER_TOKEN_STORAGE_KEY) || "";
@@ -294,7 +622,8 @@ export function useStore() {
     async (overrideToken?: string | null, overrideRole?: Role) => {
       const activeToken = overrideToken !== undefined ? overrideToken : authToken;
       const activeRole = overrideRole !== undefined ? overrideRole : role;
-      const canManage = Boolean(activeToken) && (activeRole === "admin" || activeRole === "moderator");
+      const canManage =
+        Boolean(activeToken) && (activeRole === "admin" || activeRole === "moderator");
       try {
         const res = await fetch(canManage ? "/api/trivia/manage" : "/api/trivia", {
           headers: canManage && activeToken ? { Authorization: `Bearer ${activeToken}` } : undefined,
@@ -398,9 +727,12 @@ export function useStore() {
     }) => {
       try {
         const visitorId = getOrCreateVisitorId();
+        const domPhone =
+          typeof document !== "undefined" &&
+          document.documentElement.dataset.phoneMode === "true";
         const layoutMode =
           opts?.layoutMode ||
-          (safeStorageGet("conan_phone_mode") === "true" ? "phone" : "desktop");
+          (domPhone || safeStorageGet("conan_phone_mode") === "true" ? "phone" : "desktop");
         const accountType = opts?.accountType || "guest";
         const countVisit = opts?.countVisit ?? true;
         await fetch("/api/stats/visit", {
@@ -421,6 +753,8 @@ export function useStore() {
       safeSessionSet("conan_visit_pinged", "1");
     }
 
+    const loadFirestoreFirstTask = refreshCatalogFromFirestore(auth.currentUser);
+
     const loadShowsTask = fetch("/api/config")
       .then((res) => res.json())
       .then((data) => {
@@ -432,18 +766,26 @@ export function useStore() {
         }
         return fetchShowsAndEpisodes();
       })
-      .then((fetchedData) => {
+      .then(async (fetchedData) => {
+        await loadFirestoreFirstTask;
         const serverConanShows = (fetchedData?.shows || [])
           .filter(isConanShow)
           .map(sanitizeShowImages);
 
-        if (serverConanShows.length > 0) {
-          setShows(serverConanShows);
-          safeStorageSetJson(STORAGE_KEY, serverConanShows);
-        } else {
-          const current = getLocalStoredShows();
-          setShows(current);
-          safeStorageSetJson(STORAGE_KEY, current);
+        // Firestore is the permanent source of truth once seeded — never overwrite with stale SQLite defaults
+        if (!firestoreSeededRef.current) {
+          const pending = readPendingCatalogOps();
+          if (serverConanShows.length > 0) {
+            const merged = applyTombstonesAndPendingOps(
+              serverConanShows,
+              deletedIdsRef.current,
+              pending
+            );
+            commitShows(merged);
+          } else {
+            const current = getLocalStoredShows();
+            commitShows(current);
+          }
         }
 
         if (Array.isArray(fetchedData?.news)) {
@@ -498,8 +840,13 @@ export function useStore() {
       refreshEpisodeRatings(),
       recordVisitPing({ countVisit: !alreadyPingedSession }),
       loadPlatformConfigTask,
+      loadFirestoreFirstTask,
       loadShowsTask,
     ]);
+
+    const unsubscribeCatalog = subscribeCatalogUpdates(() => {
+      void refreshCatalogFromFirestore(auth.currentUser);
+    });
 
     const unsubscribe = initAuth(
       (user) => {
@@ -507,18 +854,25 @@ export function useStore() {
         setAuthInitialized(true);
         if (user) {
           void recordVisitPing({ accountType: "google", countVisit: false });
+          void refreshCatalogFromFirestore(user);
         }
       },
       () => {
         setMemberUser(null);
         setAuthInitialized(true);
+        void checkCatalogStaffStatus(null).then((staffStatus) => {
+          setCatalogCloudStatus((prev) => ({ ...prev, staffStatus }));
+        });
       }
     );
 
     return () => {
+      unsubscribeCatalog();
       if (typeof unsubscribe === "function") unsubscribe();
     };
   }, [
+    commitShows,
+    refreshCatalogFromFirestore,
     refreshSecurityStatus,
     refreshImageLibrary,
     refreshTriviaQuestions,
@@ -692,6 +1046,7 @@ export function useStore() {
     try {
       const user = await memberGoogleSignIn();
       setMemberUser(user);
+      void refreshCatalogFromFirestore(user);
       return true;
     } catch (err) {
       const code = (err as { code?: string })?.code || "";
@@ -1068,9 +1423,7 @@ export function useStore() {
   );
 
   const saveAndSync = async (newShows: Show[], newNews?: NewsItem[]) => {
-    const cleanShows = newShows.filter(isConanShow).map(sanitizeShowImages);
-    setShows(cleanShows);
-    safeStorageSetJson(STORAGE_KEY, cleanShows);
+    const cleanShows = commitShows(newShows);
     if (newNews) setNews(newNews);
 
     if (authToken && (role === "admin" || role === "moderator")) {
@@ -1097,86 +1450,188 @@ export function useStore() {
   };
 
   const addEpisode = async (showId: string, episodeData: Omit<Episode, "id">) => {
+    const currentShows = showsRef.current;
     const targetShowId = showId || "conan-episodes";
-    const newEpisode: Episode = {
+    const newEpisode: Episode = sanitizeEpisodeVideoUrl({
       ...episodeData,
       coverImage: sanitizeImageRef(episodeData.coverImage),
       id: "conan-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7),
       showId: targetShowId,
       status: episodeData.status || "published",
       orderIndex: episodeData.orderIndex !== undefined ? episodeData.orderIndex : Date.now(),
-    };
+    });
 
-    let found = false;
-    const newShows = shows.map((show) => {
+    if (deletedIdsRef.current.has(newEpisode.id)) {
+      deletedIdsRef.current.delete(newEpisode.id);
+      writeDeletedIds(deletedIdsRef.current);
+    }
+
+    let targetShow: Show | undefined;
+    const newShows = currentShows.map((show) => {
       if (show.id === targetShowId) {
-        found = true;
-        return { ...show, episodes: [newEpisode, ...show.episodes] };
+        targetShow = { ...show, episodes: [newEpisode, ...show.episodes] };
+        return targetShow;
       }
       return show;
     });
 
-    if (!found && shows.length > 0) {
-      newShows[0] = {
+    if (!targetShow && newShows.length > 0) {
+      targetShow = {
         ...newShows[0],
         episodes: [newEpisode, ...newShows[0].episodes],
       };
+      newShows[0] = targetShow;
+      newEpisode.showId = targetShow.id;
     }
 
-    await saveAndSync(newShows);
+    const cleanShows = commitShows(newShows);
+
+    // 1. Targeted server SQLite persistence
+    if (authToken && (role === "admin" || role === "moderator")) {
+      try {
+        const res = await fetch("/api/episodes", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(newEpisode),
+        });
+        if (!res.ok) {
+          console.warn("POST /api/episodes failed with status:", res.status);
+        }
+      } catch (err) {
+        console.warn("POST /api/episodes network error:", err);
+      }
+    }
+
+    // 2. Permanent Firebase Firestore persistence
+    let syncedToFirestore = false;
+    try {
+      const staff = await checkCatalogStaffStatus(auth.currentUser);
+      setCatalogCloudStatus((prev) => ({ ...prev, staffStatus: staff }));
+      if (staff.isStaff && targetShow) {
+        if (!firestoreSeededRef.current) {
+          await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current));
+          firestoreSeededRef.current = true;
+        } else {
+          await upsertEpisodeInFirestore(targetShow, newEpisode);
+        }
+        syncedToFirestore = true;
+        setCatalogCloudStatus((prev) => ({
+          ...prev,
+          firestoreSeeded: true,
+          lastSyncedAt: Date.now(),
+          lastError: null,
+        }));
+      }
+    } catch (err) {
+      console.warn("Firestore addEpisode sync failed, queuing locally:", err);
+    }
+
+    if (!syncedToFirestore) {
+      updatePendingOps((ops) => ({
+        ...ops,
+        deletes: ops.deletes.filter((id) => id !== newEpisode.id),
+        upserts: { ...ops.upserts, [newEpisode.id]: newEpisode },
+      }));
+    }
+
     return newEpisode;
   };
 
   const updateEpisode = async (episodeId: string, updatedData: Partial<Episode>) => {
-    const newShows = shows.map((show) => {
+    const currentShows = showsRef.current;
+    let updatedEpisode: Episode | null = null;
+    let parentShow: Show | null = null;
+
+    const newShows = currentShows.map((show) => {
       const epIndex = show.episodes.findIndex((e) => e.id === episodeId);
       if (epIndex === -1) return show;
       const updatedEpisodes = [...show.episodes];
-      updatedEpisodes[epIndex] = {
+      const merged = sanitizeEpisodeVideoUrl({
         ...updatedEpisodes[epIndex],
         ...updatedData,
+        showId: show.id,
         coverImage:
           updatedData.coverImage !== undefined
             ? sanitizeImageRef(updatedData.coverImage)
             : updatedEpisodes[epIndex].coverImage,
-      };
-      return { ...show, episodes: updatedEpisodes };
+      });
+      updatedEpisodes[epIndex] = merged;
+      updatedEpisode = merged;
+      const nextShow = { ...show, episodes: updatedEpisodes };
+      parentShow = nextShow;
+      return nextShow;
     });
-    await saveAndSync(newShows);
-  };
 
-  const deleteEpisode = async (episodeId: string): Promise<{ ok: boolean; error?: string }> => {
+    const cleanShows = commitShows(newShows);
+    if (!updatedEpisode || !parentShow) return;
+
     if (authToken && (role === "admin" || role === "moderator")) {
       try {
         const res = await fetch(`/api/episodes/${encodeURIComponent(episodeId)}`, {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${authToken}` },
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(updatedEpisode),
         });
         if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          return {
-            ok: false,
-            error: data?.error || "تعذر حذف الحلقة من الخادم.",
-          };
+          console.warn("PUT /api/episodes failed with status:", res.status);
         }
-      } catch {
-        return {
-          ok: false,
-          error: "تعذر الاتصال بالخادم أثناء حذف الحلقة.",
-        };
+      } catch (err) {
+        console.warn("PUT /api/episodes network error:", err);
       }
     }
 
-    const newShows = shows
-      .map((show) => ({
-        ...show,
-        episodes: show.episodes.filter((e) => e.id !== episodeId),
-      }))
-      .filter(isConanShow)
-      .map(sanitizeShowImages);
+    let syncedToFirestore = false;
+    try {
+      const staff = await checkCatalogStaffStatus(auth.currentUser);
+      setCatalogCloudStatus((prev) => ({ ...prev, staffStatus: staff }));
+      if (staff.isStaff) {
+        if (!firestoreSeededRef.current) {
+          await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current));
+          firestoreSeededRef.current = true;
+        } else {
+          await upsertEpisodeInFirestore(parentShow, updatedEpisode);
+        }
+        syncedToFirestore = true;
+        setCatalogCloudStatus((prev) => ({
+          ...prev,
+          firestoreSeeded: true,
+          lastSyncedAt: Date.now(),
+          lastError: null,
+        }));
+      }
+    } catch (err) {
+      console.warn("Firestore updateEpisode sync failed, queuing locally:", err);
+    }
 
-    setShows(newShows);
-    safeStorageSetJson(STORAGE_KEY, newShows);
+    if (!syncedToFirestore && updatedEpisode) {
+      const epSnapshot = updatedEpisode;
+      updatePendingOps((ops) => ({
+        ...ops,
+        upserts: { ...ops.upserts, [episodeId]: epSnapshot },
+      }));
+    }
+  };
+
+  const deleteEpisode = async (episodeId: string): Promise<{ ok: boolean; error?: string }> => {
+    const currentShows = showsRef.current;
+    const parentShow = currentShows.find((s) => s.episodes.some((e) => e.id === episodeId));
+    const targetShowId = parentShow?.id || "conan-episodes";
+
+    // Record persistent deletion tombstone immediately so stale server/seed never resurrects it
+    deletedIdsRef.current.add(episodeId);
+    writeDeletedIds(deletedIdsRef.current);
+
+    const newShows = currentShows.map((show) => ({
+      ...show,
+      episodes: show.episodes.filter((e) => e.id !== episodeId),
+    }));
+    const cleanShows = commitShows(newShows);
 
     // Prune deleted episode from recently-viewed cache if present
     const recent = safeStorageGetJson<Array<{ id?: string }>>("conan_recently_viewed", []);
@@ -1187,25 +1642,137 @@ export function useStore() {
       );
     }
 
+    if (authToken && (role === "admin" || role === "moderator")) {
+      try {
+        const res = await fetch(`/api/episodes/${encodeURIComponent(episodeId)}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok) {
+          console.warn("DELETE /api/episodes returned status:", res.status);
+        }
+      } catch (err) {
+        console.warn("DELETE /api/episodes network error:", err);
+      }
+    }
+
+    let syncedToFirestore = false;
+    try {
+      const staff = await checkCatalogStaffStatus(auth.currentUser);
+      setCatalogCloudStatus((prev) => ({ ...prev, staffStatus: staff }));
+      if (staff.isStaff) {
+        if (!firestoreSeededRef.current) {
+          await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current));
+          firestoreSeededRef.current = true;
+        } else {
+          await deleteEpisodeFromFirestore(targetShowId, episodeId);
+        }
+        syncedToFirestore = true;
+        setCatalogCloudStatus((prev) => ({
+          ...prev,
+          firestoreSeeded: true,
+          lastSyncedAt: Date.now(),
+          lastError: null,
+        }));
+      }
+    } catch (err) {
+      console.warn("Firestore deleteEpisode sync failed, queuing locally:", err);
+    }
+
+    if (!syncedToFirestore) {
+      updatePendingOps((ops) => {
+        const nextUpserts = { ...ops.upserts };
+        delete nextUpserts[episodeId];
+        return {
+          ...ops,
+          upserts: nextUpserts,
+          deletes: Array.from(new Set([...ops.deletes, episodeId])),
+        };
+      });
+    }
+
     return { ok: true };
   };
 
   const toggleEpisodeStatus = async (episodeId: string) => {
-    const newShows: Show[] = shows.map((show) => ({
-      ...show,
-      episodes: show.episodes.map((e) => {
+    const currentShows = showsRef.current;
+    let toggledEp: Episode | null = null;
+    let parentShow: Show | null = null;
+
+    const newShows: Show[] = currentShows.map((show) => {
+      const idx = show.episodes.findIndex((e) => e.id === episodeId);
+      if (idx === -1) return show;
+      const updatedEps = show.episodes.map((e) => {
         if (e.id === episodeId) {
           const nextStatus: "published" | "draft" = e.status === "draft" ? "published" : "draft";
-          return { ...e, status: nextStatus };
+          const nextEp = { ...e, status: nextStatus };
+          toggledEp = nextEp;
+          return nextEp;
         }
         return e;
-      }),
-    }));
-    await saveAndSync(newShows);
+      });
+      const nextShow = { ...show, episodes: updatedEps };
+      parentShow = nextShow;
+      return nextShow;
+    });
+
+    const cleanShows = commitShows(newShows);
+    if (!toggledEp || !parentShow) return;
+    const epSnapshot: Episode = toggledEp;
+
+    if (authToken && (role === "admin" || role === "moderator")) {
+      try {
+        await fetch(`/api/episodes/${encodeURIComponent(episodeId)}`, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(epSnapshot),
+        });
+      } catch (err) {
+        console.warn("Toggle status server sync error:", err);
+      }
+    }
+
+    let syncedToFirestore = false;
+    try {
+      const staff = await checkCatalogStaffStatus(auth.currentUser);
+      if (staff.isStaff) {
+        if (!firestoreSeededRef.current) {
+          await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current));
+          firestoreSeededRef.current = true;
+        } else {
+          await toggleEpisodeStatusInFirestore(
+            parentShow,
+            epSnapshot,
+            epSnapshot.status === "draft" ? "draft" : "published"
+          );
+        }
+        syncedToFirestore = true;
+        setCatalogCloudStatus((prev) => ({
+          ...prev,
+          firestoreSeeded: true,
+          lastSyncedAt: Date.now(),
+          lastError: null,
+        }));
+      }
+    } catch (err) {
+      console.warn("Firestore toggleEpisodeStatus sync failed, queuing locally:", err);
+    }
+
+    if (!syncedToFirestore) {
+      updatePendingOps((ops) => ({
+        ...ops,
+        upserts: { ...ops.upserts, [episodeId]: epSnapshot },
+      }));
+    }
   };
 
   const reorderEpisodes = async (showId: string, episodeId: string, direction: "up" | "down") => {
-    const newShows = shows.map((show) => {
+    const currentShows = showsRef.current;
+    let reorderedShow: Show | null = null;
+    const newShows = currentShows.map((show) => {
       if (show.id !== showId) return show;
       const eps = [...show.episodes];
       const index = eps.findIndex((e) => e.id === episodeId);
@@ -1218,16 +1785,66 @@ export function useStore() {
       eps[index] = eps[targetIndex];
       eps[targetIndex] = temp;
 
-      eps.forEach((ep, idx) => {
-        ep.orderIndex = idx;
-      });
-
-      return { ...show, episodes: eps };
+      const normalized = eps.map((ep, idx) => ({ ...ep, orderIndex: idx }));
+      const nextShow = { ...show, episodes: normalized };
+      reorderedShow = nextShow;
+      return nextShow;
     });
-    await saveAndSync(newShows);
+
+    const cleanShows = commitShows(newShows);
+    if (!reorderedShow) return;
+    const targetShowSnapshot: Show = reorderedShow;
+
+    if (authToken && (role === "admin" || role === "moderator")) {
+      try {
+        await fetch("/api/shows/sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(cleanShows),
+        });
+      } catch (err) {
+        console.warn("Reorder server sync error:", err);
+      }
+    }
+
+    let syncedToFirestore = false;
+    try {
+      const staff = await checkCatalogStaffStatus(auth.currentUser);
+      if (staff.isStaff) {
+        if (!firestoreSeededRef.current) {
+          await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current));
+          firestoreSeededRef.current = true;
+        } else {
+          await reorderShowEpisodesInFirestore(
+            targetShowSnapshot,
+            targetShowSnapshot.episodes
+          );
+        }
+        syncedToFirestore = true;
+        setCatalogCloudStatus((prev) => ({
+          ...prev,
+          firestoreSeeded: true,
+          lastSyncedAt: Date.now(),
+          lastError: null,
+        }));
+      }
+    } catch (err) {
+      console.warn("Firestore reorderEpisodes sync failed, queuing locally:", err);
+    }
+
+    if (!syncedToFirestore) {
+      updatePendingOps((ops) => ({
+        ...ops,
+        reorderShowIds: Array.from(new Set([...ops.reorderShowIds, showId])),
+      }));
+    }
   };
 
   const addShow = async (showData: Partial<Show>) => {
+    const currentShows = showsRef.current;
     const newShow: Show = {
       id: showData.id || "conan-arc-" + Date.now(),
       title: showData.title || "المحقق كونان — مجموعة جديدة",
@@ -1239,8 +1856,47 @@ export function useStore() {
       genres: showData.genres || ["المحقق كونان"],
       episodes: [],
     };
-    const newShows = [...shows, newShow];
-    await saveAndSync(newShows);
+    const newShows = [...currentShows, newShow];
+    const cleanShows = commitShows(newShows);
+
+    if (authToken && role === "admin") {
+      try {
+        await fetch("/api/shows", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(newShow),
+        });
+      } catch (err) {
+        console.warn("POST /api/shows failed:", err);
+      }
+    }
+
+    let syncedToFirestore = false;
+    try {
+      const staff = await checkCatalogStaffStatus(auth.currentUser);
+      if (staff.isStaff) {
+        if (!firestoreSeededRef.current) {
+          await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current));
+          firestoreSeededRef.current = true;
+        } else {
+          await upsertShowInFirestore(newShow);
+        }
+        syncedToFirestore = true;
+      }
+    } catch (err) {
+      console.warn("Firestore addShow failed:", err);
+    }
+
+    if (!syncedToFirestore) {
+      updatePendingOps((ops) => ({
+        ...ops,
+        showUpserts: { ...ops.showUpserts, [newShow.id]: newShow },
+      }));
+    }
+
     return newShow;
   };
 
@@ -1267,7 +1923,7 @@ export function useStore() {
         }
         const token = await getAccessToken();
         if (token) {
-          await syncToGoogleSheets(shows, cleanNews);
+          await syncToGoogleSheets(showsRef.current, cleanNews);
         }
       } catch (err) {
         console.warn("Failed to sync news with backend, local storage is updated:", err);
@@ -1338,6 +1994,8 @@ export function useStore() {
     setMemberAuthError,
     signInMemberWithGoogle,
     signOutMember,
+    catalogCloudStatus,
+    syncCatalogNowToFirestore,
     spreadsheetId,
     loadingConfig,
     spreadsheetError,

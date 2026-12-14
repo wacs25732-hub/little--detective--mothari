@@ -4,7 +4,6 @@ const EVICTABLE_CACHE_KEYS = [
   "conan_news_cache",
   "conan_recently_viewed",
   "conan_known_episode_ids",
-  "conan_archive_v5",
 ] as const;
 
 export function safeStorageGet(key: string): string | null {

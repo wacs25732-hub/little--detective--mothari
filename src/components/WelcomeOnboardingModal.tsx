@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { User } from "firebase/auth";
 import { Language, t } from "../lib/i18n";
+import { LayoutPreference } from "../AppContext";
 import { playConanChime, playDeductionChord } from "../lib/conanSfx";
 import {
   AlertCircle,
@@ -17,8 +18,9 @@ interface WelcomeOnboardingModalProps {
   open: boolean;
   language: Language;
   onToggleLanguage: () => void;
-  phoneMode: boolean;
-  onSelectPhoneMode: (enabled: boolean) => void;
+  layoutPreference: LayoutPreference;
+  detectedMobile: boolean;
+  onSelectLayoutPreference: (pref: LayoutPreference) => void;
   memberUser: User | null;
   isMemberSigningIn: boolean;
   memberAuthError: string | null;
@@ -42,8 +44,9 @@ export default function WelcomeOnboardingModal({
   open,
   language,
   onToggleLanguage,
-  phoneMode,
-  onSelectPhoneMode,
+  layoutPreference,
+  detectedMobile,
+  onSelectLayoutPreference,
   memberUser,
   isMemberSigningIn,
   memberAuthError,
@@ -65,9 +68,9 @@ export default function WelcomeOnboardingModal({
 
   if (!open) return null;
 
-  const handleChooseLayout = (isPhone: boolean) => {
+  const handleChooseLayout = (pref: LayoutPreference) => {
     playConanChime();
-    onSelectPhoneMode(isPhone);
+    onSelectLayoutPreference(pref);
   };
 
   const handleGoogleAction = async () => {
@@ -149,28 +152,74 @@ export default function WelcomeOnboardingModal({
 
         {/* Configuration Steps */}
         <div className="p-5 sm:p-7 space-y-6">
-          {/* Step 1: Layout Choice (Desktop vs Phone) */}
+          {/* Step 1: Layout Choice (Auto / Desktop / Phone) */}
           <div className="space-y-3">
-            <h2 className="text-xs sm:text-sm font-bold text-white flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-red-400 shrink-0" />
-              <span>{t(language, "chooseLayoutStep")}</span>
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs sm:text-sm font-bold text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-red-400 shrink-0" />
+                <span>{t(language, "chooseLayoutStep")}</span>
+              </h2>
+              <span className="text-[11px] font-mono text-emerald-400">
+                {detectedMobile
+                  ? t(language, "autoDetectedPhone")
+                  : t(language, "autoDetectedDesktop")}
+              </span>
+            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* Auto by Device */}
               <button
                 type="button"
                 data-sfx="none"
-                onClick={() => handleChooseLayout(false)}
-                aria-pressed={!phoneMode}
-                className={`text-start p-4 rounded-xl border transition-all cursor-pointer flex items-start gap-3.5 ${
-                  !phoneMode
+                onClick={() => handleChooseLayout("auto")}
+                aria-pressed={layoutPreference === "auto"}
+                className={`text-start p-4 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
+                  layoutPreference === "auto"
                     ? "bg-red-600/15 border-red-500 shadow-lg shadow-red-950/30"
                     : "bg-[#07090E] border-white/10 hover:border-white/25"
                 }`}
               >
                 <div
                   className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
-                    !phoneMode
+                    layoutPreference === "auto"
+                      ? "bg-red-600 text-white border-red-400"
+                      : "bg-white/5 text-slate-300 border-white/10"
+                  }`}
+                >
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-white">
+                      {t(language, "autoLayoutTitle")}
+                    </span>
+                    {layoutPreference === "auto" && (
+                      <span className="w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0">
+                        <Check className="w-3 h-3" />
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                    {t(language, "autoLayoutDesc")}
+                  </p>
+                </div>
+              </button>
+
+              {/* Desktop Mode */}
+              <button
+                type="button"
+                data-sfx="none"
+                onClick={() => handleChooseLayout("desktop")}
+                aria-pressed={layoutPreference === "desktop"}
+                className={`text-start p-4 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
+                  layoutPreference === "desktop"
+                    ? "bg-red-600/15 border-red-500 shadow-lg shadow-red-950/30"
+                    : "bg-[#07090E] border-white/10 hover:border-white/25"
+                }`}
+              >
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                    layoutPreference === "desktop"
                       ? "bg-red-600 text-white border-red-400"
                       : "bg-white/5 text-slate-300 border-white/10"
                   }`}
@@ -182,7 +231,7 @@ export default function WelcomeOnboardingModal({
                     <span className="text-sm font-bold text-white">
                       {t(language, "desktopLayoutTitle")}
                     </span>
-                    {!phoneMode && (
+                    {layoutPreference === "desktop" && (
                       <span className="w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0">
                         <Check className="w-3 h-3" />
                       </span>
@@ -194,20 +243,21 @@ export default function WelcomeOnboardingModal({
                 </div>
               </button>
 
+              {/* Phone Mode */}
               <button
                 type="button"
                 data-sfx="none"
-                onClick={() => handleChooseLayout(true)}
-                aria-pressed={phoneMode}
-                className={`text-start p-4 rounded-xl border transition-all cursor-pointer flex items-start gap-3.5 ${
-                  phoneMode
+                onClick={() => handleChooseLayout("phone")}
+                aria-pressed={layoutPreference === "phone"}
+                className={`text-start p-4 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
+                  layoutPreference === "phone"
                     ? "bg-red-600/15 border-red-500 shadow-lg shadow-red-950/30"
                     : "bg-[#07090E] border-white/10 hover:border-white/25"
                 }`}
               >
                 <div
                   className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
-                    phoneMode
+                    layoutPreference === "phone"
                       ? "bg-red-600 text-white border-red-400"
                       : "bg-white/5 text-slate-300 border-white/10"
                   }`}
@@ -219,7 +269,7 @@ export default function WelcomeOnboardingModal({
                     <span className="text-sm font-bold text-white">
                       {t(language, "phoneLayoutTitle")}
                     </span>
-                    {phoneMode && (
+                    {layoutPreference === "phone" && (
                       <span className="w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0">
                         <Check className="w-3 h-3" />
                       </span>

@@ -264,6 +264,435 @@
         }
       },
       "required": ["ownerId", "dateKey", "minutes", "createdAt", "updatedAt"]
+    },
+    "WatchNote": {
+      "title": "WatchNote",
+      "description": "Private personal watch note or detective theory attached by a member to an episode or movie.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "noteId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Note ID matching the document ID."
+        },
+        "episodeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target episode or movie ID."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["note", "theory", "clue", "review"],
+          "maxLength": 16,
+          "description": "Classification of the personal entry."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional short headline for the note or theory."
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Private body text of the member's note or theory."
+        },
+        "timestampSeconds": {
+          "type": "integer",
+          "description": "Optional video timestamp in seconds (-1 when unattached)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "noteId",
+        "episodeId",
+        "category",
+        "title",
+        "content",
+        "timestampSeconds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CatalogShow": {
+      "title": "CatalogShow",
+      "description": "Public Detective Conan show collection metadata (non-PII catalog container).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Show ID matching the document ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Collection display title."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 3000,
+          "description": "Collection synopsis."
+        },
+        "coverImage": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "Cover image key, URL, or compressed data URI."
+        },
+        "releaseYear": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Release year string."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ongoing", "completed", "coming_soon"],
+          "maxLength": 20,
+          "description": "Collection publication status."
+        },
+        "imdbRating": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Display rating string."
+        },
+        "genres": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "maxLength": 60 },
+          "description": "Collection genre tags."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Verified staff Firebase Auth UID that last modified the show."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "coverImage",
+        "releaseYear",
+        "status",
+        "imdbRating",
+        "genres",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CatalogEpisode": {
+      "title": "CatalogEpisode",
+      "description": "Public episode or movie record stored permanently under a show (contains zero PII and no internal admin notes).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Episode ID matching the document ID."
+        },
+        "showId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent show ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Episode or movie title."
+        },
+        "link": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Primary stream link."
+        },
+        "seasonNumber": {
+          "type": "integer",
+          "description": "Season number."
+        },
+        "episodeNumber": {
+          "type": "integer",
+          "description": "Episode or film number."
+        },
+        "watchLinks": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "List of Drive/MEGA watch source objects."
+        },
+        "downloadLinks": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "List of optional download source objects."
+        },
+        "staff": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Fansub/translation credit text."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "Episode plot summary."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["manga", "filler", "anime_original", "mixed", "special", "movie", ""],
+          "maxLength": 30,
+          "description": "Episode classification type."
+        },
+        "coverImage": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "Cover image key, URL, or compressed data URI."
+        },
+        "duration": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Formatted runtime string."
+        },
+        "releaseDate": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Release date string."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["published", "draft"],
+          "maxLength": 20,
+          "description": "Publication visibility status."
+        },
+        "arc": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Story arc label."
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Manual sort order index."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Verified staff Firebase Auth UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "showId",
+        "title",
+        "link",
+        "seasonNumber",
+        "episodeNumber",
+        "watchLinks",
+        "downloadLinks",
+        "staff",
+        "description",
+        "type",
+        "coverImage",
+        "duration",
+        "releaseDate",
+        "status",
+        "arc",
+        "orderIndex",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CatalogTombstone": {
+      "title": "CatalogTombstone",
+      "description": "Permanent deletion marker preventing deleted episodes or movies from ever being re-seeded.",
+      "type": "object",
+      "properties": {
+        "episodeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deleted episode ID matching the document ID."
+        },
+        "showId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Former parent show ID."
+        },
+        "deletedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Verified staff Firebase Auth UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server deletion timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["episodeId", "showId", "deletedBy", "createdAt", "updatedAt"]
+    },
+    "CatalogEpisodeNote": {
+      "title": "CatalogEpisodeNote",
+      "description": "Staff-only internal admin/moderator notes for an episode, strictly isolated from public visitors.",
+      "type": "object",
+      "properties": {
+        "episodeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Episode ID matching the document ID."
+        },
+        "adminNotes": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "Internal staff notes."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Verified staff Firebase Auth UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["episodeId", "adminNotes", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "CatalogMetaState": {
+      "title": "CatalogMetaState",
+      "description": "Singleton sentinel marking the Firestore catalog as initialized so starter defaults never overwrite edits or deletions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["catalog_v1"],
+          "maxLength": 20,
+          "description": "Singleton document ID."
+        },
+        "seeded": {
+          "type": "boolean",
+          "description": "Whether the catalog has been initialized."
+        },
+        "version": {
+          "type": "integer",
+          "description": "Catalog schema version."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Verified staff Firebase Auth UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server initialization timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["id", "seeded", "version", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "CatalogStaffMember": {
+      "title": "CatalogStaffMember",
+      "description": "Trusted staff authorization record granting catalog edit/delete rights to a verified Google UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authorized staff Firebase Auth UID matching document ID."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "moderator"],
+          "maxLength": 20,
+          "description": "Assigned catalog role."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display label or note for the staff member."
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Primary admin UID that granted this access."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "role", "label", "grantedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -282,6 +711,34 @@
     "/users/{userId}/watchDays/{dateKey}": {
       "schema": { "$ref": "#/entities/WatchDayLog" },
       "description": "Daily watch-time log entries owned by the user."
+    },
+    "/users/{userId}/watchNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/WatchNote" },
+      "description": "Private personal watch notes and detective theories attached to episodes or movies by the user."
+    },
+    "/catalogShows/{showId}": {
+      "schema": { "$ref": "#/entities/CatalogShow" },
+      "description": "Public Detective Conan show collections persisted in Firestore."
+    },
+    "/catalogShows/{showId}/episodes/{episodeId}": {
+      "schema": { "$ref": "#/entities/CatalogEpisode" },
+      "description": "Public Detective Conan episodes and movies stored permanently under each show."
+    },
+    "/catalogTombstones/{episodeId}": {
+      "schema": { "$ref": "#/entities/CatalogTombstone" },
+      "description": "Deletion markers preventing removed episodes from ever reappearing."
+    },
+    "/catalogEpisodeNotes/{episodeId}": {
+      "schema": { "$ref": "#/entities/CatalogEpisodeNote" },
+      "description": "Staff-only internal admin/moderator episode notes."
+    },
+    "/catalogMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/CatalogMetaState" },
+      "description": "Catalog initialization sentinel (catalog_v1)."
+    },
+    "/catalogStaff/{userId}": {
+      "schema": { "$ref": "#/entities/CatalogStaffMember" },
+      "description": "Staff accounts authorized by the primary owner to write catalog changes."
     }
   }
 }

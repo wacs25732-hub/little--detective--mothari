@@ -9,6 +9,7 @@ import {
   Suspense,
   memo,
 } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 import { User } from "firebase/auth";
 import {
@@ -66,6 +67,7 @@ import {
   BarChart3,
   Layers,
   ArrowUpRight,
+  FileText,
 } from "lucide-react";
 
 const GoogleDrivePlayer = lazy(() => import("./GoogleDrivePlayer"));
@@ -74,6 +76,7 @@ const DetectiveQuizModal = lazy(() => import("./DetectiveQuizModal"));
 const CharacterDirectory = lazy(() => import("./CharacterDirectory"));
 const UserStatsCenter = lazy(() => import("./UserStatsCenter"));
 const SeasonMovieProgressTracker = lazy(() => import("./SeasonMovieProgressTracker"));
+const PersonalWatchNotesPanel = lazy(() => import("./PersonalWatchNotesPanel"));
 
 export type DashboardTab =
   | "all"
@@ -355,6 +358,7 @@ export default function ConanDashboard({
   onSignInGoogle,
 }: ConanDashboardProps) {
   const { language, setLanguage, phoneMode } = useAppContext();
+  const prefersReduced = useReducedMotion();
   const pageSize = phoneMode ? 24 : 36;
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -366,11 +370,29 @@ export default function ConanDashboard({
   const [selectedSeason, setSelectedSeason] = useState<number | "all">("all");
   const [showProgressTracker, setShowProgressTracker] = useState<boolean>(false);
   const deferredQuery = useDeferredValue(searchQuery);
-  const { favorites, watched, progressMap, toggleFavorite, clearFavorites, toggleWatched } =
-    useLibrary();
+  const {
+    favorites,
+    watched,
+    watchNotes,
+    progressMap,
+    toggleFavorite,
+    clearFavorites,
+    toggleWatched,
+  } = useLibrary();
   const watchedSet = useMemo(() => new Set(watched), [watched]);
+  const noteCountsByEpisodeId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const note of watchNotes) {
+      counts[note.episodeId] = (counts[note.episodeId] || 0) + 1;
+    }
+    return counts;
+  }, [watchNotes]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
+  const [notesModalTarget, setNotesModalTarget] = useState<{
+    episode: Episode;
+    collectionTitle: string;
+  } | null>(null);
   const [quizModalState, setQuizModalState] = useState<{ open: boolean; episode: Episode | null }>({
     open: false,
     episode: null,
@@ -1017,6 +1039,83 @@ export default function ConanDashboard({
                   })}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Episode / Movie Personal Watch Notes & Theories Modal */}
+      {notesModalTarget && (
+        <div
+          className={`fixed inset-0 z-[96] flex bg-black/80 backdrop-blur-md modal-fade ${
+            phoneMode ? "items-end justify-center p-0" : "items-center justify-center p-4"
+          }`}
+          onClick={() => setNotesModalTarget(null)}
+        >
+          <div
+            className={`w-full glass-surface border border-white/15 shadow-2xl flex flex-col overflow-hidden ${
+              phoneMode
+                ? "max-w-[430px] max-h-[88vh] rounded-t-3xl rounded-b-none mobile-sheet-up"
+                : "max-w-2xl max-h-[84vh] rounded-2xl modal-pop"
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {phoneMode && (
+              <div className="pt-2.5 pb-1 bg-[#0D121D]/90 flex justify-center shrink-0">
+                <span className="w-10 h-1 rounded-full bg-white/25" aria-hidden="true" />
+              </div>
+            )}
+
+            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3 bg-[#0D121D]/90 backdrop-blur-xl shrink-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-amber-400 shrink-0" />
+                  <h2 className="text-base font-bold text-white truncate">
+                    {t(language, "personalNotesModalTitle")}
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-400 truncate mt-0.5 font-mono tabular-nums">
+                  {notesModalTarget.episode.type === "movie" ||
+                  notesModalTarget.episode.showId === "conan-movies"
+                    ? `${t(language, "movieLabel")} ${notesModalTarget.episode.episodeNumber
+                        .toString()
+                        .padStart(2, "0")}`
+                    : `${t(language, "ep")} ${notesModalTarget.episode.episodeNumber
+                        .toString()
+                        .padStart(2, "0")}`}{" "}
+                  · {notesModalTarget.episode.title}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setNotesModalTarget(null)}
+                className="glass-btn p-2 text-slate-300 hover:text-white rounded-xl cursor-pointer shrink-0"
+                aria-label={t(language, "close")}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+              <Suspense
+                fallback={
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    {language === "ar" ? "جاري التحميل..." : "Loading..."}
+                  </div>
+                }
+              >
+                <PersonalWatchNotesPanel
+                  language={language}
+                  phoneMode={phoneMode}
+                  memberUser={memberUser}
+                  isMemberSigningIn={isMemberSigningIn}
+                  onSignInGoogle={onSignInGoogle}
+                  lockedEpisode={notesModalTarget}
+                  compact
+                  showHeader={false}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -2035,7 +2134,7 @@ export default function ConanDashboard({
             </div>
 
             <div className={`flex gap-4 overflow-x-auto pb-2 hide-scrollbar ${phoneMode ? "snap-x snap-mandatory" : ""}`}>
-              {recentlyViewed.map((rv) => {
+              {recentlyViewed.map((rv, index) => {
                 const sourceShow = rv.showId === "conan-movies" ? moviesShow : episodesShow;
                 const matchedEp = sourceShow?.episodes.find((e) => e.id === rv.id);
                 if (!matchedEp || (!canManage && matchedEp.status === "draft")) {
@@ -2049,10 +2148,21 @@ export default function ConanDashboard({
                 const epWatch = getEpisodeWatchState(matchedEp, watchedSet, progressMap);
 
                 return (
-                  <div
+                  <motion.div
                     key={rv.id}
+                    initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.2,
+                      delay: prefersReduced ? 0 : Math.min(index, 8) * 0.03,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
                     onClick={() => openStream(matchedEp, rv.collectionTitle)}
-                    className={`group flex-none text-start glass-surface card-lift border border-white/12 hover:border-red-500/55 rounded-2xl overflow-hidden cursor-pointer ${
+                    className={`group flex-none text-start glass-surface card-lift border transition-colors rounded-2xl overflow-hidden cursor-pointer ${
+                      epWatch.completed
+                        ? "border-emerald-500/35 hover:border-emerald-400/60"
+                        : "border-white/12 hover:border-red-500/55"
+                    } ${
                       phoneMode ? "w-56 snap-start" : "w-64"
                     }`}
                   >
@@ -2079,11 +2189,13 @@ export default function ConanDashboard({
                       )}
                       {epWatch.progressPct > 0 && (
                         <div className="absolute inset-x-0 bottom-0 h-1 bg-black/70 pointer-events-none">
-                          <div
-                            className={`h-full transition-all duration-300 ${
+                          <motion.div
+                            className={`h-full transition-colors duration-300 ${
                               epWatch.completed ? "bg-emerald-500" : "bg-red-500"
                             }`}
-                            style={{ width: `${epWatch.progressPct}%` }}
+                            initial={prefersReduced ? false : { width: 0 }}
+                            animate={{ width: `${epWatch.progressPct}%` }}
+                            transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
                           />
                         </div>
                       )}
@@ -2091,22 +2203,33 @@ export default function ConanDashboard({
                     <div className="p-3.5">
                       <div className="flex items-center justify-between gap-2 text-xs font-mono tabular-nums">
                         <span className="text-red-400">{numStr}</span>
-                        {epWatch.completed ? (
-                          <CheckCircle2
-                            className="w-3.5 h-3.5 text-emerald-400 shrink-0"
-                            aria-label={t(language, "watchStatusWatched")}
-                          />
-                        ) : epWatch.progressPct > 0 ? (
-                          <span className="text-[11px] text-red-400 font-semibold">
-                            {epWatch.progressPct}%
-                          </span>
-                        ) : null}
+                        <AnimatePresence mode="wait" initial={false}>
+                          {epWatch.completed ? (
+                            <motion.span
+                              key="rv-done"
+                              initial={prefersReduced ? false : { scale: 0.6, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              exit={prefersReduced ? { opacity: 0 } : { scale: 0.75, opacity: 0 }}
+                              transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                              className="inline-flex shrink-0"
+                            >
+                              <CheckCircle2
+                                className="w-3.5 h-3.5 text-emerald-400"
+                                aria-label={t(language, "watchStatusWatched")}
+                              />
+                            </motion.span>
+                          ) : epWatch.progressPct > 0 ? (
+                            <span className="text-[11px] text-red-400 font-semibold">
+                              {epWatch.progressPct}%
+                            </span>
+                          ) : null}
+                        </AnimatePresence>
                       </div>
                       <p className="text-sm font-semibold text-white truncate mt-0.5 group-hover:text-red-400 transition-colors">
                         {matchedEp.title}
                       </p>
                     </div>
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>
@@ -2341,11 +2464,13 @@ export default function ConanDashboard({
                           )}
                           {movieState.progressPct > 0 && (
                             <div className="absolute inset-x-0 bottom-0 h-1 bg-black/75 pointer-events-none">
-                              <div
-                                className={`h-full transition-all duration-300 ${
+                              <motion.div
+                                className={`h-full transition-colors duration-300 ${
                                   movieState.completed ? "bg-emerald-500" : "bg-red-500"
                                 }`}
-                                style={{ width: `${movieState.progressPct}%` }}
+                                initial={false}
+                                animate={{ width: `${movieState.progressPct}%` }}
+                                transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
                               />
                             </div>
                           )}
@@ -2354,19 +2479,30 @@ export default function ConanDashboard({
                         <div className="p-4 sm:p-5">
                           <div className="flex items-center gap-1.5 text-xs text-slate-400 font-mono tabular-nums">
                             <span className="text-red-400">{movieNumLabel}</span>
-                            {movieState.completed ? (
-                              <CheckCircle2
-                                className="w-3.5 h-3.5 text-emerald-400 shrink-0"
-                                aria-label={t(language, "watchStatusWatched")}
-                              />
-                            ) : movieState.progressPct > 0 ? (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="text-red-400 font-semibold">
-                                  {movieState.progressPct}%
+                            <AnimatePresence mode="wait" initial={false}>
+                              {movieState.completed ? (
+                                <motion.span
+                                  key="movie-meta-done"
+                                  initial={prefersReduced ? false : { scale: 0.6, opacity: 0 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  exit={prefersReduced ? { opacity: 0 } : { scale: 0.75, opacity: 0 }}
+                                  transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                                  className="inline-flex shrink-0"
+                                >
+                                  <CheckCircle2
+                                    className="w-3.5 h-3.5 text-emerald-400"
+                                    aria-label={t(language, "watchStatusWatched")}
+                                  />
+                                </motion.span>
+                              ) : movieState.progressPct > 0 ? (
+                                <span key="movie-meta-pct" className="inline-flex items-center gap-1.5">
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-red-400 font-semibold">
+                                    {movieState.progressPct}%
+                                  </span>
                                 </span>
-                              </>
-                            ) : null}
+                              ) : null}
+                            </AnimatePresence>
                             {yearText && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -2429,9 +2565,10 @@ export default function ConanDashboard({
                           </span>
                         </button>
 
-                        <button
+                        <motion.button
                           type="button"
                           data-sfx="success"
+                          whileTap={prefersReduced ? undefined : { scale: 0.92 }}
                           onClick={(e) => {
                             e.stopPropagation();
                             const nowWatched = toggleWatched(
@@ -2454,7 +2591,7 @@ export default function ConanDashboard({
                             language,
                             movieState.completed ? "markAsUnwatched" : "markAsWatched"
                           )}
-                          className={`glass-btn inline-flex items-center justify-center rounded-xl cursor-pointer shrink-0 ${
+                          className={`glass-btn inline-flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
                             phoneMode ? "min-w-[44px] min-h-[44px] p-2.5" : "p-2"
                           } ${
                             movieState.completed
@@ -2462,8 +2599,20 @@ export default function ConanDashboard({
                               : "text-slate-300 hover:text-emerald-300"
                           }`}
                         >
-                          <CheckCircle2 className="w-4 h-4" />
-                        </button>
+                          <motion.span
+                            key={movieState.completed ? "movie-btn-done" : "movie-btn-idle"}
+                            initial={
+                              prefersReduced || !movieState.completed
+                                ? false
+                                : { scale: 0.68, opacity: 0.6 }
+                            }
+                            animate={{ scale: 1, opacity: 1 }}
+                            transition={{ type: "spring", stiffness: 440, damping: 22 }}
+                            className="inline-flex"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                          </motion.span>
+                        </motion.button>
 
                         <button
                           type="button"
@@ -2486,6 +2635,35 @@ export default function ConanDashboard({
                             <Check className="w-4 h-4" />
                           ) : (
                             <Share2 className="w-4 h-4" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          data-sfx="click"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setNotesModalTarget({
+                              episode: movie,
+                              collectionTitle:
+                                moviesShow?.title || t(language, "featuredMoviesTitle"),
+                            });
+                          }}
+                          aria-label={t(language, "episodeWatchNotesBtn")}
+                          title={t(language, "episodeWatchNotesBtn")}
+                          className={`glass-btn inline-flex items-center justify-center gap-1 rounded-xl cursor-pointer shrink-0 ${
+                            phoneMode ? "min-w-[44px] min-h-[44px] px-2.5 py-2.5" : "px-2 py-2"
+                          } ${
+                            (noteCountsByEpisodeId[movie.id] || 0) > 0
+                              ? "text-amber-300 border-amber-500/45 bg-amber-500/15"
+                              : "text-slate-300 hover:text-amber-300"
+                          }`}
+                        >
+                          <FileText className="w-4 h-4" />
+                          {(noteCountsByEpisodeId[movie.id] || 0) > 0 && (
+                            <span className="text-[11px] font-mono font-bold tabular-nums">
+                              {noteCountsByEpisodeId[movie.id]}
+                            </span>
                           )}
                         </button>
 
@@ -2557,11 +2735,13 @@ export default function ConanDashboard({
 
             {selectedSeasonSummary && (
               <div className="mb-6 h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-300 ${
+                <motion.div
+                  className={`h-full transition-colors duration-300 ${
                     selectedSeasonSummary.status === "completed" ? "bg-emerald-500" : "bg-red-500"
                   }`}
-                  style={{ width: `${selectedSeasonSummary.completionPct}%` }}
+                  initial={false}
+                  animate={{ width: `${selectedSeasonSummary.completionPct}%` }}
+                  transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
                 />
               </div>
             )}
@@ -2629,11 +2809,13 @@ export default function ConanDashboard({
                           )}
                           {epState.progressPct > 0 && (
                             <div className="absolute inset-x-0 bottom-0 h-1 bg-black/75 pointer-events-none">
-                              <div
-                                className={`h-full transition-all duration-300 ${
+                              <motion.div
+                                className={`h-full transition-colors duration-300 ${
                                   epState.completed ? "bg-emerald-500" : "bg-red-500"
                                 }`}
-                                style={{ width: `${epState.progressPct}%` }}
+                                initial={false}
+                                animate={{ width: `${epState.progressPct}%` }}
+                                transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
                               />
                             </div>
                           )}
@@ -2643,19 +2825,30 @@ export default function ConanDashboard({
                         <div className="p-4 sm:p-5">
                           <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400 font-mono tabular-nums">
                             <span className="text-red-500 font-semibold">{epLabel}</span>
-                            {epState.completed ? (
-                              <CheckCircle2
-                                className="w-3.5 h-3.5 text-emerald-400"
-                                aria-label={t(language, "watchStatusWatched")}
-                              />
-                            ) : epState.progressPct > 0 ? (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="text-red-400 font-semibold">
-                                  {epState.progressPct}%
+                            <AnimatePresence mode="wait" initial={false}>
+                              {epState.completed ? (
+                                <motion.span
+                                  key="ep-meta-done"
+                                  initial={prefersReduced ? false : { scale: 0.6, opacity: 0 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  exit={prefersReduced ? { opacity: 0 } : { scale: 0.75, opacity: 0 }}
+                                  transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                                  className="inline-flex shrink-0"
+                                >
+                                  <CheckCircle2
+                                    className="w-3.5 h-3.5 text-emerald-400"
+                                    aria-label={t(language, "watchStatusWatched")}
+                                  />
+                                </motion.span>
+                              ) : epState.progressPct > 0 ? (
+                                <span key="ep-meta-pct" className="inline-flex items-center gap-1.5">
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-red-400 font-semibold">
+                                    {epState.progressPct}%
+                                  </span>
                                 </span>
-                              </>
-                            ) : null}
+                              ) : null}
+                            </AnimatePresence>
                             {ep.type && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -2731,9 +2924,10 @@ export default function ConanDashboard({
                           </span>
                         </button>
 
-                        <button
+                        <motion.button
                           type="button"
                           data-sfx="success"
+                          whileTap={prefersReduced ? undefined : { scale: 0.92 }}
                           onClick={() => {
                             const nowWatched = toggleWatched(
                               ep.id,
@@ -2755,7 +2949,7 @@ export default function ConanDashboard({
                             language,
                             epState.completed ? "markAsUnwatched" : "markAsWatched"
                           )}
-                          className={`glass-btn inline-flex items-center justify-center p-2.5 rounded-xl cursor-pointer shrink-0 ${
+                          className={`glass-btn inline-flex items-center justify-center p-2.5 rounded-xl transition-colors cursor-pointer shrink-0 ${
                             phoneMode ? "min-w-[44px] min-h-[44px]" : ""
                           } ${
                             epState.completed
@@ -2763,8 +2957,20 @@ export default function ConanDashboard({
                               : "text-slate-300 hover:text-emerald-300"
                           }`}
                         >
-                          <CheckCircle2 className="w-4 h-4" />
-                        </button>
+                          <motion.span
+                            key={epState.completed ? "ep-btn-done" : "ep-btn-idle"}
+                            initial={
+                              prefersReduced || !epState.completed
+                                ? false
+                                : { scale: 0.68, opacity: 0.6 }
+                            }
+                            animate={{ scale: 1, opacity: 1 }}
+                            transition={{ type: "spring", stiffness: 440, damping: 22 }}
+                            className="inline-flex"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                          </motion.span>
+                        </motion.button>
 
                         <button
                           type="button"
@@ -2784,6 +2990,33 @@ export default function ConanDashboard({
                             <Check className="w-4 h-4" />
                           ) : (
                             <Share2 className="w-4 h-4" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          data-sfx="click"
+                          onClick={() =>
+                            setNotesModalTarget({
+                              episode: ep,
+                              collectionTitle: episodesShow?.title || t(language, "episodes"),
+                            })
+                          }
+                          aria-label={t(language, "episodeWatchNotesBtn")}
+                          title={t(language, "episodeWatchNotesBtn")}
+                          className={`glass-btn inline-flex items-center justify-center gap-1 p-2.5 rounded-xl cursor-pointer shrink-0 ${
+                            phoneMode ? "min-w-[44px] min-h-[44px]" : ""
+                          } ${
+                            (noteCountsByEpisodeId[ep.id] || 0) > 0
+                              ? "text-amber-300 border-amber-500/45 bg-amber-500/15"
+                              : "text-slate-300 hover:text-amber-300"
+                          }`}
+                        >
+                          <FileText className="w-4 h-4" />
+                          {(noteCountsByEpisodeId[ep.id] || 0) > 0 && (
+                            <span className="text-[11px] font-mono font-bold tabular-nums">
+                              {noteCountsByEpisodeId[ep.id]}
+                            </span>
                           )}
                         </button>
 

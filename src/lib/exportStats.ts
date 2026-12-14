@@ -1,5 +1,12 @@
 import { Episode, Show } from "../types";
-import { EpisodeProgressMap, WatchLogMap, getLocalDateKey, parseDurationMinutes } from "./useLibrary";
+import {
+  EpisodeProgressMap,
+  PersonalWatchNote,
+  WatchLogMap,
+  formatTimestamp,
+  getLocalDateKey,
+  parseDurationMinutes,
+} from "./useLibrary";
 import { computeMovieProgressList, computeSeasonProgressList } from "./watchProgress";
 
 interface ExportItemSummary {
@@ -25,6 +32,7 @@ export interface UserExportPayload {
     completionPercentage: number;
     totalWatchMinutes: number;
     totalFavorites: number;
+    totalWatchNotes: number;
   };
   seasonProgress: Array<{
     seasonNumber: number;
@@ -41,6 +49,16 @@ export interface UserExportPayload {
   dailyWatchLog: Array<{ date: string; minutes: number }>;
   watchedItems: ExportItemSummary[];
   favorites: ExportItemSummary[];
+  personalWatchNotes: Array<{
+    id: string;
+    episodeId: string;
+    episodeTitle: string;
+    category: string;
+    title: string;
+    content: string;
+    timestamp: string;
+    updatedAt: string;
+  }>;
 }
 
 function mapExportItem(item: Episode): ExportItemSummary {
@@ -63,10 +81,20 @@ export function buildUserExportPayload(params: {
   favorites: string[];
   watchLog: WatchLogMap;
   progressMap?: EpisodeProgressMap;
+  watchNotes?: PersonalWatchNote[];
   userName?: string | null;
   userEmail?: string | null;
 }): UserExportPayload {
-  const { shows, watched, favorites, watchLog, progressMap = {}, userName, userEmail } = params;
+  const {
+    shows,
+    watched,
+    favorites,
+    watchLog,
+    progressMap = {},
+    watchNotes = [],
+    userName,
+    userEmail,
+  } = params;
 
   const episodesShow = shows.find((s) => s.id === "conan-episodes") || shows[0];
   const moviesShow = shows.find((s) => s.id === "conan-movies");
@@ -112,6 +140,20 @@ export function buildUserExportPayload(params: {
   const completionPercentage =
     totalAvailable > 0 ? Math.round((watchedItems.length / totalAvailable) * 100) : 0;
 
+  const personalWatchNotes = watchNotes.map((note) => {
+    const matched = itemMap.get(note.episodeId);
+    return {
+      id: note.id,
+      episodeId: note.episodeId,
+      episodeTitle: matched?.title || note.episodeId,
+      category: note.category,
+      title: note.title,
+      content: note.content,
+      timestamp: note.timestampSeconds !== null ? formatTimestamp(note.timestampSeconds) : "",
+      updatedAt: new Date(note.updatedAt).toISOString(),
+    };
+  });
+
   return {
     exportedAt: new Date().toISOString(),
     user: {
@@ -124,12 +166,14 @@ export function buildUserExportPayload(params: {
       completionPercentage,
       totalWatchMinutes,
       totalFavorites: favoriteItems.length,
+      totalWatchNotes: personalWatchNotes.length,
     },
     seasonProgress,
     movieProgress,
     dailyWatchLog,
     watchedItems,
     favorites: favoriteItems,
+    personalWatchNotes,
   };
 }
 
@@ -211,6 +255,20 @@ function payloadToCsv(payload: UserExportPayload): string {
     ]);
   }
 
+  for (const note of payload.personalWatchNotes) {
+    rows.push([
+      "WatchNote",
+      note.id,
+      note.category,
+      note.timestamp,
+      note.title || note.episodeTitle,
+      note.episodeTitle,
+      note.updatedAt,
+      note.content,
+      note.episodeId,
+    ]);
+  }
+
   return "\uFEFF" + rows.map((row) => row.map(escapeCsvCell).join(",")).join("\r\n");
 }
 
@@ -233,6 +291,7 @@ export function exportUserStatsFile(
     favorites: string[];
     watchLog: WatchLogMap;
     progressMap?: EpisodeProgressMap;
+    watchNotes?: PersonalWatchNote[];
     userName?: string | null;
     userEmail?: string | null;
   }
