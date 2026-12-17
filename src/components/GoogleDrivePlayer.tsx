@@ -62,6 +62,9 @@ import {
   CheckCircle2,
   Cloud,
   RefreshCw,
+  Info,
+  SlidersHorizontal,
+  FileText,
 } from "lucide-react";
 
 interface GoogleDrivePlayerProps {
@@ -264,6 +267,9 @@ export default function GoogleDrivePlayer({
   const [previewShot, setPreviewShot] = useState<CapturedScreenshot | null>(null);
   const [showPostEpisodeQuizBanner, setShowPostEpisodeQuizBanner] = useState(false);
   const [hoverRating, setHoverRating] = useState<number | null>(null);
+  const [phoneTab, setPhoneTab] = useState<"playlist" | "info" | "notes" | "settings">(
+    playlist.length > 1 ? "playlist" : "info"
+  );
 
   const playerViewportRef = useRef<HTMLDivElement>(null);
   const activeListItemRef = useRef<HTMLButtonElement>(null);
@@ -774,6 +780,7 @@ export default function GoogleDrivePlayer({
   }, [playlist, selectedRange, rangeOptions, reverseList]);
 
   const hasSidebar = playlist.length > 1 && showPlaylist && !theaterMode;
+  const activePhoneTab = phoneTab === "playlist" && !hasSidebar ? "info" : phoneTab;
 
   return (
     <div
@@ -783,15 +790,17 @@ export default function GoogleDrivePlayer({
           : theaterMode
           ? "top-0 z-[115] bg-[#04060A]/95 backdrop-blur-md overflow-y-auto"
           : phoneMode
-          ? "top-[96px] z-[90] max-w-[430px] mx-auto border-x border-white/10 shadow-2xl bg-[#04060A]/95 backdrop-blur-md overflow-y-auto"
+          ? "top-0 z-[120] w-full md:max-w-[440px] md:mx-auto md:border-x md:border-white/10 shadow-2xl bg-[#04060A]/98 backdrop-blur-md overflow-y-auto"
           : "top-[105px] md:top-16 z-[90] bg-[#04060A]/95 backdrop-blur-md overflow-y-auto"
       }`}
       dir={language === "ar" ? "rtl" : "ltr"}
     >
-      {/* Top Cinema Control Bar */}
+      {/* Top Cinema Control Bar (Pinned at top in Phone Mode) */}
       <div
-        className={`w-full border-b border-white/10 bg-[#080B12]/90 flex items-center justify-between gap-3 shrink-0 ${
-          phoneMode ? "px-3 py-2.5" : "px-4 sm:px-8 py-3.5 gap-4"
+        className={`w-full border-b border-white/10 flex items-center justify-between gap-2.5 shrink-0 ${
+          phoneMode
+            ? "sticky top-0 z-30 h-[52px] px-3 bg-[#080B12]/95 backdrop-blur-md"
+            : "bg-[#080B12]/90 px-4 sm:px-8 py-3.5 gap-4"
         }`}
       >
         <div className="min-w-0 flex-1">
@@ -827,32 +836,34 @@ export default function GoogleDrivePlayer({
             data-sfx="chime"
             onClick={togglePhoneMode}
             aria-pressed={phoneMode}
-            title={t(language, "phoneMode")}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            title={phoneMode ? t(language, "desktopMode") : t(language, "phoneMode")}
+            className={`inline-flex items-center justify-center gap-1.5 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              phoneMode ? "min-w-[40px] min-h-[40px] px-2.5" : "px-2.5 py-2"
+            } ${
               phoneMode
                 ? "bg-red-600/20 border-red-500/50 text-red-400"
                 : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-300 hover:text-white"
             }`}
           >
-            <Smartphone className="w-4 h-4" />
+            {phoneMode ? <Monitor className="w-4 h-4" /> : <Smartphone className="w-4 h-4" />}
             {!phoneMode && <span className="hidden lg:inline">{t(language, "phoneMode")}</span>}
           </button>
 
-          <button
-            type="button"
-            data-sfx="shutter"
-            onClick={captureScreenshot}
-            disabled={isCapturing}
-            className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-100 hover:text-white bg-white/5 hover:bg-red-600/20 border border-white/10 hover:border-red-500/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-            title={`${t(language, "screenshot")} (S)`}
-          >
-            <Camera className="w-4 h-4 text-red-400" />
-            {!phoneMode && (
+          {!phoneMode && (
+            <button
+              type="button"
+              data-sfx="shutter"
+              onClick={captureScreenshot}
+              disabled={isCapturing}
+              className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-100 hover:text-white bg-white/5 hover:bg-red-600/20 border border-white/10 hover:border-red-500/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              title={`${t(language, "screenshot")} (S)`}
+            >
+              <Camera className="w-4 h-4 text-red-400" />
               <span className="hidden sm:inline">
                 {isCapturing ? t(language, "capturingScreenshot") : t(language, "screenshot")}
               </span>
-            )}
-          </button>
+            </button>
+          )}
 
           {playlist.length > 1 && !theaterMode && !phoneMode && (
             <button
@@ -875,7 +886,9 @@ export default function GoogleDrivePlayer({
             onClick={() => void toggleFullscreen()}
             aria-pressed={isFullscreenActive}
             title={`${t(language, isFullscreenActive ? "fullscreenExit" : "fullscreenEnter")} (F)`}
-            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1.5 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              phoneMode ? "min-w-[40px] min-h-[40px] px-2.5" : "px-2.5 sm:px-3 py-2"
+            } ${
               isFullscreenActive
                 ? "bg-red-600 text-white border-red-500 shadow-lg shadow-red-600/30"
                 : "bg-red-600/15 hover:bg-red-600/30 border-red-500/40 text-red-200 hover:text-white"
@@ -898,7 +911,7 @@ export default function GoogleDrivePlayer({
             </button>
           )}
 
-          {onGoHome && (
+          {!phoneMode && onGoHome && (
             <button
               type="button"
               onClick={onGoHome}
@@ -906,15 +919,15 @@ export default function GoogleDrivePlayer({
               title={t(language, "goHome")}
             >
               <Home className="w-4 h-4 text-red-400" />
-              {!phoneMode && <span className="hidden sm:inline">{t(language, "goHome")}</span>}
+              <span className="hidden sm:inline">{t(language, "goHome")}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={onClose}
-            className={`inline-flex items-center gap-1.5 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              phoneMode ? "px-2.5" : "px-4"
+            className={`inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              phoneMode ? "min-w-[40px] min-h-[40px] px-2.5" : "px-4 py-2"
             }`}
             aria-label={t(language, "close")}
           >
@@ -928,15 +941,15 @@ export default function GoogleDrivePlayer({
       <div
         className={`w-full mx-auto flex-1 ${
           phoneMode
-            ? "px-3 py-3"
+            ? "px-0 pt-0 pb-10 pb-safe"
             : theaterMode
             ? "max-w-[1440px] px-4 sm:px-6 lg:px-8 py-5"
             : "max-w-[1480px] px-4 sm:px-6 lg:px-8 py-5"
         }`}
       >
         <div
-          className={`grid gap-4 items-start ${
-            phoneMode ? "grid-cols-1" : "grid-cols-1 lg:grid-cols-12 lg:gap-5"
+          className={`grid items-start ${
+            phoneMode ? "grid-cols-1 gap-0" : "grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5"
           }`}
         >
           {/* Primary Video Player Column */}
@@ -949,26 +962,23 @@ export default function GoogleDrivePlayer({
                 : "lg:col-span-12 min-w-0"
             }
           >
-            {/* Attached Player Header Bar: Engine Switcher (Google Drive vs MEGA) + Actions */}
-            <div
-              className={`bg-[#0B0F18] border border-white/10 border-b-0 rounded-t-xl flex justify-between gap-2.5 ${
-                phoneMode
-                  ? "flex-col items-stretch px-3 py-2.5"
-                  : "flex-wrap items-center px-4 py-3 gap-3"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-3 min-w-0 flex-wrap">
-                <div className="min-w-0">
-                  <span className="text-[11px] text-slate-400 block leading-tight">
-                    {t(language, "watchingNow")}
-                  </span>
-                  <div className="text-sm font-bold text-white truncate mt-0.5 flex items-center gap-2">
-                    <span className="truncate">{collectionTitle}</span>
-                    <span className="text-red-500 font-mono text-xs shrink-0">
-                      {numberLabel}
+            {/* Attached Player Header Bar (Desktop only; Phone places Server & Prev/Next cleanly below video) */}
+            {!phoneMode && (
+            <div className="bg-[#0B0F18] border border-white/10 border-b-0 rounded-t-xl flex items-center justify-between flex-wrap px-4 py-3 gap-3">
+              <div className="flex items-center justify-between gap-2.5 min-w-0 flex-1 flex-wrap">
+                {!phoneMode && (
+                  <div className="min-w-0">
+                    <span className="text-[11px] text-slate-400 block leading-tight">
+                      {t(language, "watchingNow")}
                     </span>
+                    <div className="text-sm font-bold text-white truncate mt-0.5 flex items-center gap-2">
+                      <span className="truncate">{collectionTitle}</span>
+                      <span className="text-red-500 font-mono text-xs shrink-0">
+                        {numberLabel}
+                      </span>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Dual Stream Engine Switcher: Google Drive & MEGA */}
                 <div
@@ -982,6 +992,8 @@ export default function GoogleDrivePlayer({
                     disabled={!hasDrive}
                     onClick={() => handleSelectEngine("drive")}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                      phoneMode ? "min-h-[34px]" : ""
+                    } ${
                       playerEngine === "drive" && hasDrive
                         ? "bg-red-600 text-white shadow-md shadow-red-600/25"
                         : "text-slate-300 hover:text-white hover:bg-white/5"
@@ -998,6 +1010,8 @@ export default function GoogleDrivePlayer({
                     disabled={!hasMega}
                     onClick={() => handleSelectEngine("mega")}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                      phoneMode ? "min-h-[34px]" : ""
+                    } ${
                       playerEngine === "mega" && hasMega
                         ? "bg-red-600 text-white shadow-md shadow-red-600/25"
                         : "text-slate-300 hover:text-white hover:bg-white/5"
@@ -1008,13 +1022,45 @@ export default function GoogleDrivePlayer({
                     <span>{t(language, "playerMega")}</span>
                   </button>
                 </div>
+
+                {phoneMode && (onPrev || onNext) && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      disabled={!hasPrev}
+                      onClick={onPrev}
+                      aria-label={t(language, "prevItem")}
+                      className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 disabled:opacity-35 cursor-pointer"
+                    >
+                      {language === "ar" ? (
+                        <ChevronRight className="w-4 h-4" />
+                      ) : (
+                        <ChevronLeft className="w-4 h-4" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      disabled={!hasNext}
+                      onClick={onNext}
+                      aria-label={t(language, "nextItem")}
+                      className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 disabled:opacity-35 cursor-pointer"
+                    >
+                      {language === "ar" ? (
+                        <ChevronLeft className="w-4 h-4" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                )}
               </div>
 
+              {!phoneMode && (
               <div
                 ref={controlsMenuRef}
-                className={`flex items-center gap-1.5 shrink-0 flex-wrap ${
-                  phoneMode ? "justify-between pt-1 border-t border-white/5" : "justify-end sm:gap-2"
-                }`}
+                className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end sm:gap-2"
               >
                 {/* Display Resolution Selector */}
                 <div className="relative">
@@ -1311,9 +1357,11 @@ export default function GoogleDrivePlayer({
                   </div>
                 )}
               </div>
+              )}
             </div>
+            )}
 
-            {/* 16:9 Video Frame (Google Drive & MEGA Only) */}
+            {/* 16:9 Video Frame (Sticky directly beneath Top Bar in Phone Mode) */}
             <div
               ref={playerViewportRef}
               className={
@@ -1321,6 +1369,8 @@ export default function GoogleDrivePlayer({
                   ? "fixed inset-0 z-[220] w-screen h-[100dvh] bg-black overflow-hidden"
                   : isNativeFullscreen
                   ? "relative w-screen h-screen bg-black overflow-hidden"
+                  : phoneMode
+                  ? "sticky top-[52px] z-20 relative w-full aspect-video bg-black border-b border-white/10 overflow-hidden shadow-2xl"
                   : "relative w-full aspect-video bg-black border border-white/10 rounded-b-xl overflow-hidden shadow-2xl"
               }
             >
@@ -1385,6 +1435,7 @@ export default function GoogleDrivePlayer({
                     allowFullScreen
                     className="w-full h-full border-0 bg-black"
                   />
+                  {!phoneMode && (
                   <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 opacity-90 hover:opacity-100 transition-opacity">
                     <button
                       type="button"
@@ -1430,13 +1481,305 @@ export default function GoogleDrivePlayer({
                       </a>
                     )}
                   </div>
+                  )}
                 </div>
               )}
             </div>
 
+            {/* Mobile-First Organized Player Controls, Quick Actions Menu & Section Tabs */}
+            {phoneMode && (
+              <div className="px-3 pt-3 space-y-2.5">
+                {/* Row 1: Server Switcher (Drive / MEGA) + Prev/Next Episode Stepper */}
+                <div className="flex items-center justify-between gap-2 bg-[#0B0F18] border border-white/10 rounded-2xl p-2">
+                  <div
+                    className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#07090E] border border-white/10 shrink-0"
+                    role="group"
+                    aria-label={t(language, "playerEngine")}
+                  >
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      disabled={!hasDrive}
+                      onClick={() => handleSelectEngine("drive")}
+                      className={`inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                        playerEngine === "drive" && hasDrive
+                          ? "bg-red-600 text-white shadow-md shadow-red-600/25"
+                          : "text-slate-300 hover:text-white hover:bg-white/5"
+                      }`}
+                    >
+                      <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t(language, "playerDrive")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      disabled={!hasMega}
+                      onClick={() => handleSelectEngine("mega")}
+                      className={`inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                        playerEngine === "mega" && hasMega
+                          ? "bg-red-600 text-white shadow-md shadow-red-600/25"
+                          : "text-slate-300 hover:text-white hover:bg-white/5"
+                      }`}
+                    >
+                      <Cloud className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t(language, "playerMega")}</span>
+                    </button>
+                  </div>
+
+                  {(onPrev || onNext) && (
+                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#07090E] border border-white/10 shrink-0">
+                      <button
+                        type="button"
+                        data-sfx="tab"
+                        disabled={!hasPrev}
+                        onClick={onPrev}
+                        aria-label={t(language, "prevItem")}
+                        className="min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-lg hover:bg-white/10 text-[11px] font-semibold text-slate-200 disabled:opacity-35 cursor-pointer transition-colors"
+                      >
+                        {language === "ar" ? (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        )}
+                        <span>{t(language, "prevItem")}</span>
+                      </button>
+                      <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+                      <button
+                        type="button"
+                        data-sfx="tab"
+                        disabled={!hasNext}
+                        onClick={onNext}
+                        aria-label={t(language, "nextItem")}
+                        className="min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-lg hover:bg-white/10 text-[11px] font-semibold text-slate-200 disabled:opacity-35 cursor-pointer transition-colors"
+                      >
+                        <span>{t(language, "nextItem")}</span>
+                        {language === "ar" ? (
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Row 2: Organized 3x2 Quick Actions Menu */}
+                <div className="bg-[#0B0F18] border border-white/10 rounded-2xl p-2 space-y-2">
+                  <div className="px-1 flex items-center justify-between text-[11px] font-semibold text-slate-400">
+                    <span>{language === "ar" ? "أدوات وإجراءات سريعة" : "Quick Actions"}</span>
+                    <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                      {numberLabel}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <motion.button
+                      type="button"
+                      data-sfx="success"
+                      whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                      onClick={() => {
+                        const nowWatched = toggleWatched(
+                          item.id,
+                          parseDurationMinutes(item.duration, isMovie)
+                        );
+                        toast(
+                          t(
+                            language,
+                            nowWatched ? "markedWatchedToast" : "unmarkedWatchedToast"
+                          )
+                        );
+                      }}
+                      aria-pressed={itemWatchState.completed}
+                      className={`min-h-[54px] flex flex-col items-center justify-center gap-1 px-2 py-2 rounded-xl border text-[11px] font-semibold text-center leading-tight transition-colors cursor-pointer ${
+                        itemWatchState.completed
+                          ? "bg-emerald-600/20 border-emerald-500/50 text-emerald-300"
+                          : "bg-[#07090E] hover:bg-white/5 border-white/10 text-slate-200"
+                      }`}
+                    >
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span className="line-clamp-1">
+                        {itemWatchState.completed
+                          ? t(language, "watchStatusWatched")
+                          : t(language, "markAsWatched")}
+                      </span>
+                    </motion.button>
+
+                    <button
+                      type="button"
+                      data-sfx="success"
+                      onClick={() => {
+                        const added = toggleFavorite(item.id);
+                        toast(t(language, added ? "addedFav" : "removedFav"));
+                      }}
+                      aria-pressed={isItemFavorite}
+                      className={`min-h-[54px] flex flex-col items-center justify-center gap-1 px-2 py-2 rounded-xl border text-[11px] font-semibold text-center leading-tight transition-colors cursor-pointer ${
+                        isItemFavorite
+                          ? "bg-red-600/20 border-red-500/50 text-red-400"
+                          : "bg-[#07090E] hover:bg-white/5 border-white/10 text-slate-200"
+                      }`}
+                    >
+                      <Heart className={`w-4 h-4 shrink-0 ${isItemFavorite ? "fill-current" : ""}`} />
+                      <span className="line-clamp-1">{t(language, "favorites")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-sfx="success"
+                      onClick={() => {
+                        setPhoneTab("notes");
+                        openQuickBookmarkForm();
+                      }}
+                      className={`min-h-[54px] flex flex-col items-center justify-center gap-1 px-2 py-2 rounded-xl border text-[11px] font-semibold text-center leading-tight transition-colors cursor-pointer ${
+                        showBookmarkForm || episodeBookmarks.length > 0
+                          ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
+                          : "bg-[#07090E] hover:bg-white/5 border-white/10 text-slate-200"
+                      }`}
+                    >
+                      <BookmarkPlus className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="line-clamp-1">
+                        {t(language, "bookmarkScene")}
+                        {episodeBookmarks.length > 0 ? ` (${episodeBookmarks.length})` : ""}
+                      </span>
+                    </button>
+
+                    {onOpenQuiz && (
+                      <button
+                        type="button"
+                        data-sfx="deduction"
+                        onClick={() => onOpenQuiz(item)}
+                        className="min-h-[54px] flex flex-col items-center justify-center gap-1 px-2 py-2 rounded-xl bg-red-600/15 hover:bg-red-600/25 border border-red-500/40 text-[11px] font-semibold text-red-200 text-center leading-tight transition-colors cursor-pointer"
+                      >
+                        <Brain className="w-4 h-4 shrink-0 text-red-400" />
+                        <span className="line-clamp-1">{t(language, "detectiveQuiz")}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      data-sfx="shutter"
+                      onClick={captureScreenshot}
+                      disabled={isCapturing}
+                      className="min-h-[54px] flex flex-col items-center justify-center gap-1 px-2 py-2 rounded-xl bg-[#07090E] hover:bg-white/5 border border-white/10 text-[11px] font-semibold text-slate-200 text-center leading-tight transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Camera className="w-4 h-4 text-red-400 shrink-0" />
+                      <span className="line-clamp-1">{t(language, "screenshot")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-sfx="success"
+                      onClick={handleCopyEpisodeLink}
+                      className={`min-h-[54px] flex flex-col items-center justify-center gap-1 px-2 py-2 rounded-xl border text-[11px] font-semibold text-center leading-tight transition-colors cursor-pointer ${
+                        linkCopiedState
+                          ? "bg-emerald-600/20 border-emerald-500/50 text-emerald-400"
+                          : "bg-[#07090E] hover:bg-white/5 border-white/10 text-slate-200"
+                      }`}
+                    >
+                      {linkCopiedState ? (
+                        <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                      ) : (
+                        <Share2 className="w-4 h-4 text-red-400 shrink-0" />
+                      )}
+                      <span className="line-clamp-1">{t(language, "copyLink")}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Row 3: Organized Stacked Section Switcher */}
+                <div
+                  className={`grid gap-1 p-1.5 bg-[#0B0F18] border border-white/10 rounded-2xl ${
+                    hasSidebar ? "grid-cols-4" : "grid-cols-3"
+                  }`}
+                  role="tablist"
+                >
+                  {hasSidebar && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activePhoneTab === "playlist"}
+                      data-sfx="tab"
+                      onClick={() => setPhoneTab("playlist")}
+                      className={`min-h-[50px] px-1.5 py-1.5 rounded-xl text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                        activePhoneTab === "playlist"
+                          ? "bg-red-600 text-white shadow-md shadow-red-600/25"
+                          : "text-slate-400 hover:text-white hover:bg-white/5"
+                      }`}
+                    >
+                      <List className="w-4 h-4 shrink-0" />
+                      <span className="truncate max-w-full">
+                        {isMovie ? t(language, "movies") : t(language, "episodes")}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activePhoneTab === "info"}
+                    data-sfx="tab"
+                    onClick={() => setPhoneTab("info")}
+                    className={`min-h-[50px] px-1.5 py-1.5 rounded-xl text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                      activePhoneTab === "info"
+                        ? "bg-red-600 text-white shadow-md shadow-red-600/25"
+                        : "text-slate-400 hover:text-white hover:bg-white/5"
+                    }`}
+                  >
+                    <Info className="w-4 h-4 shrink-0" />
+                    <span className="truncate max-w-full">
+                      {language === "ar" ? "التفاصيل" : "Details"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activePhoneTab === "notes"}
+                    data-sfx="tab"
+                    onClick={() => setPhoneTab("notes")}
+                    className={`min-h-[50px] px-1.5 py-1.5 rounded-xl text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                      activePhoneTab === "notes"
+                        ? "bg-red-600 text-white shadow-md shadow-red-600/25"
+                        : "text-slate-400 hover:text-white hover:bg-white/5"
+                    }`}
+                  >
+                    <div className="inline-flex items-center gap-1">
+                      <FileText className="w-4 h-4 shrink-0" />
+                      {(episodeBookmarks.length > 0 || screenshots.length > 0) && (
+                        <span className="text-[10px] font-mono opacity-90 tabular-nums">
+                          {episodeBookmarks.length + screenshots.length}
+                        </span>
+                      )}
+                    </div>
+                    <span className="truncate max-w-full">
+                      {language === "ar" ? "الملاحظات" : "Notes"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activePhoneTab === "settings"}
+                    data-sfx="tab"
+                    onClick={() => setPhoneTab("settings")}
+                    className={`min-h-[50px] px-1.5 py-1.5 rounded-xl text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                      activePhoneTab === "settings"
+                        ? "bg-red-600 text-white shadow-md shadow-red-600/25"
+                        : "text-slate-400 hover:text-white hover:bg-white/5"
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                    <span className="truncate max-w-full">
+                      {language === "ar" ? "الجودة" : "Quality"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Post-Episode Detective Quiz Prompt Banner */}
             {showPostEpisodeQuizBanner && onOpenQuiz && (
-              <div className="mt-4 p-4 rounded-xl bg-gradient-to-r from-red-950/60 via-[#120B12] to-[#0B0F18] border border-red-500/45 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
+              <div className={`mt-4 ${phoneMode ? "mx-3" : ""} p-4 rounded-xl bg-gradient-to-r from-red-950/60 via-[#120B12] to-[#0B0F18] border border-red-500/45 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg`}>
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-lg bg-red-600/25 border border-red-500/40 text-red-400 flex items-center justify-center shrink-0">
                     <Brain className="w-5 h-5" />
@@ -1472,7 +1815,7 @@ export default function GoogleDrivePlayer({
             )}
 
             {/* Dual Episode Rating Bar: All Users Aggregate + Personal Star Rating */}
-            {(() => {
+            {(!phoneMode || activePhoneTab === "info") && (() => {
               const avgScore = ratingSummary?.average ?? 0;
               const voteCount = ratingSummary?.count ?? 0;
               const myRating = ratingSummary?.myRating ?? null;
@@ -1480,7 +1823,7 @@ export default function GoogleDrivePlayer({
 
               return (
                 <div
-                  className={`mt-4 bg-[#0B0F18] border border-white/10 rounded-xl px-4 py-3 flex gap-3 ${
+                  className={`mt-4 ${phoneMode ? "mx-3" : ""} bg-[#0B0F18] border border-white/10 rounded-xl px-4 py-3 flex gap-3 ${
                     phoneMode ? "flex-col items-stretch" : "flex-col sm:flex-row sm:items-center sm:justify-between"
                   }`}
                 >
@@ -1570,151 +1913,243 @@ export default function GoogleDrivePlayer({
             })()}
 
             {/* Stream Sources, Speed Bar, Drive Actions, and Prev/Next Navigation */}
-            <div className="mt-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-white/10 pb-5">
-              {/* Source / Quality & Speed Bar */}
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs font-medium text-slate-400 flex items-center gap-1.5">
-                  <HardDrive className="w-3.5 h-3.5 text-red-500" />
-                  <span>{t(language, "resolution")}:</span>
-                </span>
-
-                <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#0D111A] border border-white/10 rounded-lg">
-                  {sources.length > 1
-                    ? sources.map((src, idx) => (
-                        <button
-                          key={`${src.quality}-${idx}`}
-                          type="button"
-                          onClick={() => handleSelectResolution(src.quality, idx)}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            selectedSourceIndex === idx
-                              ? "bg-red-600 text-white"
-                              : "text-slate-300 hover:text-white hover:bg-white/5"
-                          }`}
-                        >
-                          {src.quality}
-                        </button>
-                      ))
-                    : RESOLUTION_PRESETS.map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => handleSelectResolution(preset)}
-                          className={`px-2.5 py-1.5 text-xs font-mono rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            preferredResolution === preset
-                              ? "bg-red-600 text-white"
-                              : "text-slate-300 hover:text-white hover:bg-white/5"
-                          }`}
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#0D111A] border border-white/10 rounded-lg">
-                  <span className="px-2 text-[11px] text-slate-400 inline-flex items-center gap-1">
-                    <Gauge className="w-3.5 h-3.5 text-red-500" />
-                    <span className="hidden sm:inline">{t(language, "playbackSpeed")}:</span>
-                  </span>
-                  {([0.75, 1, 1.25, 1.5, 2] as const).map((spd) => (
-                    <button
-                      key={spd}
-                      type="button"
-                      onClick={() => handleSpeedChange(spd)}
-                      className={`px-2.5 py-1 text-xs font-mono rounded-md transition-colors cursor-pointer ${
-                        playbackSpeed === spd
-                          ? "bg-red-600 text-white font-semibold"
-                          : "text-slate-300 hover:text-white hover:bg-white/5"
-                      }`}
-                    >
-                      {spd}x
-                    </button>
-                  ))}
-                </div>
-
-                {(isDrive || isActiveMega) && activeUrl && (
-                  <a
-                    href={isActiveMega ? getMegaViewLink(activeUrl) : getDriveViewLink(activeUrl)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-300 hover:text-white bg-[#0D111A] border border-white/10 hover:border-white/25 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            {(!phoneMode || activePhoneTab === "settings") && (
+            <div
+              className={`${
+                phoneMode
+                  ? "mx-3 mt-3 bg-[#0B0F18] border border-white/10 rounded-xl p-4 space-y-4"
+                  : "mt-4 bg-[#0B0F18] border border-white/10 rounded-xl p-3.5 sm:p-4 space-y-3"
+              }`}
+            >
+              {/* Row 1: Resolution / Stream Source & Playback Speed */}
+              <div
+                className={
+                  phoneMode
+                    ? "space-y-3.5"
+                    : "flex flex-col lg:flex-row lg:items-center justify-between gap-2.5"
+                }
+              >
+                {/* Resolution / Sources Capsule */}
+                <div className={phoneMode ? "space-y-1.5" : "inline-flex flex-wrap items-center gap-1 p-1 bg-[#07090E] border border-white/10 rounded-lg"}>
+                  <span
+                    className={
+                      phoneMode
+                        ? "text-xs font-semibold text-slate-300 flex items-center gap-1.5"
+                        : "px-2.5 py-1 text-[11px] font-medium text-slate-400 inline-flex items-center gap-1.5 border-e border-white/10 me-0.5 shrink-0"
+                    }
                   >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>{isActiveMega ? t(language, "openInMega") : t(language, "openInDrive")}</span>
-                  </a>
-                )}
+                    <HardDrive className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                    <span>{t(language, "resolution")}</span>
+                  </span>
+
+                  <div
+                    className={
+                      phoneMode
+                        ? `grid gap-1.5 p-1 bg-[#07090E] border border-white/10 rounded-xl ${
+                            sources.length > 1 ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-4"
+                          }`
+                        : "flex flex-wrap items-center gap-1"
+                    }
+                  >
+                    {sources.length > 1
+                      ? sources.map((src, idx) => (
+                          <button
+                            key={`${src.quality}-${idx}`}
+                            type="button"
+                            onClick={() => handleSelectResolution(src.quality, idx)}
+                            className={`${
+                              phoneMode ? "min-h-[38px] px-2.5" : "min-h-[30px] px-2.5"
+                            } py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              selectedSourceIndex === idx
+                                ? "bg-red-600 text-white shadow-sm shadow-red-600/30"
+                                : "text-slate-300 hover:text-white hover:bg-white/5"
+                            }`}
+                          >
+                            {src.quality}
+                          </button>
+                        ))
+                      : RESOLUTION_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => handleSelectResolution(preset)}
+                            className={`${
+                              phoneMode ? "min-h-[38px] px-2" : "min-h-[30px] px-2.5"
+                            } py-1 text-xs font-mono rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              preferredResolution === preset
+                                ? "bg-red-600 text-white shadow-sm shadow-red-600/30"
+                                : "text-slate-300 hover:text-white hover:bg-white/5"
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                  </div>
+                </div>
+
+                {/* Playback Speed Capsule */}
+                <div className={phoneMode ? "space-y-1.5" : "inline-flex flex-wrap items-center gap-1 p-1 bg-[#07090E] border border-white/10 rounded-lg"}>
+                  <span
+                    className={
+                      phoneMode
+                        ? "text-xs font-semibold text-slate-300 flex items-center gap-1.5"
+                        : "px-2.5 py-1 text-[11px] font-medium text-slate-400 inline-flex items-center gap-1.5 border-e border-white/10 me-0.5 shrink-0"
+                    }
+                  >
+                    <Gauge className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                    <span>{t(language, "playbackSpeed")}</span>
+                  </span>
+
+                  <div
+                    className={
+                      phoneMode
+                        ? "grid grid-cols-5 gap-1 p-1 bg-[#07090E] border border-white/10 rounded-xl"
+                        : "flex flex-wrap items-center gap-1"
+                    }
+                  >
+                    {([0.75, 1, 1.25, 1.5, 2] as const).map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        onClick={() => handleSpeedChange(spd)}
+                        className={`${
+                          phoneMode ? "min-h-[38px] px-1.5" : "min-h-[30px] px-2.5"
+                        } py-1 text-xs font-mono rounded-md transition-colors cursor-pointer ${
+                          playbackSpeed === spd
+                            ? "bg-red-600 text-white font-semibold shadow-sm shadow-red-600/30"
+                            : "text-slate-300 hover:text-white hover:bg-white/5"
+                        }`}
+                      >
+                        {spd}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
 
-              {/* Download, Share & Episode Switching */}
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCopyEpisodeLink}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    linkCopiedState
-                      ? "text-emerald-400 bg-emerald-600/15 border-emerald-500/40"
-                      : "text-slate-200 hover:text-white bg-[#0D111A] hover:bg-white/10 border-white/10"
+              {/* Row 2: Utility Actions, Downloads & Prev/Next Episode Navigation */}
+              {phoneMode ? (
+                <div
+                  className={`grid gap-2 pt-3 border-t border-white/10 ${
+                    (isDrive || isActiveMega) && activeUrl ? "grid-cols-2" : "grid-cols-1"
                   }`}
                 >
-                  {linkCopiedState ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <Share2 className="w-3.5 h-3.5 text-red-400" />
-                  )}
-                  <span>{t(language, "copyLink")}</span>
-                </button>
-
-                {downloadLinks.map((dl, idx) => (
-                  <a
-                    key={`${dl.quality}-${idx}`}
-                    href={dl.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-200 hover:text-white bg-[#0D111A] hover:bg-white/10 border border-white/10 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsLoadingFrame(true);
+                      setFrameNonce((n) => n + 1);
+                    }}
+                    className="min-h-[42px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white bg-[#07090E] hover:bg-white/5 border border-white/10 rounded-xl transition-colors cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>
-                      {t(language, "download")}{" "}
-                      {dl.quality !== t(language, "download") ? `· ${dl.quality}` : ""}
-                    </span>
-                  </a>
-                ))}
+                    <RefreshCw className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    <span className="truncate">{t(language, "retryPlayback")}</span>
+                  </button>
 
-                {(onPrev || onNext) && (
-                  <div className="flex items-center gap-2">
+                  {(isDrive || isActiveMega) && activeUrl && (
+                    <a
+                      href={isActiveMega ? getMegaViewLink(activeUrl) : getDriveViewLink(activeUrl)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white bg-[#07090E] hover:bg-white/5 border border-white/10 hover:border-white/25 rounded-xl transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                      <span className="truncate">
+                        {isActiveMega ? t(language, "openInMega") : t(language, "openInDrive")}
+                      </span>
+                    </a>
+                  )}
+                </div>
+              ) : (
+                <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(isDrive || isActiveMega) && activeUrl && (
+                      <a
+                        href={isActiveMega ? getMegaViewLink(activeUrl) : getDriveViewLink(activeUrl)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-200 hover:text-white bg-[#07090E] hover:bg-white/10 border border-white/10 hover:border-white/25 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-red-400" />
+                        <span>{isActiveMega ? t(language, "openInMega") : t(language, "openInDrive")}</span>
+                      </a>
+                    )}
+
                     <button
                       type="button"
-                      disabled={!hasPrev}
-                      onClick={onPrev}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-200 bg-[#0D111A] border border-white/10 hover:border-white/25 rounded-lg disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      onClick={handleCopyEpisodeLink}
+                      className={`inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        linkCopiedState
+                          ? "text-emerald-400 bg-emerald-600/15 border-emerald-500/40"
+                          : "text-slate-200 hover:text-white bg-[#07090E] hover:bg-white/10 border-white/10"
+                      }`}
                     >
-                      {language === "ar" ? (
-                        <ChevronRight className="w-4 h-4" />
+                      {linkCopiedState ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
                       ) : (
-                        <ChevronLeft className="w-4 h-4" />
+                        <Share2 className="w-3.5 h-3.5 text-red-400" />
                       )}
-                      <span>{t(language, "prevItem")}</span>
+                      <span>{t(language, "copyLink")}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={!hasNext}
-                      onClick={onNext}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-200 bg-[#0D111A] border border-white/10 hover:border-white/25 rounded-lg disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <span>{t(language, "nextItem")}</span>
-                      {language === "ar" ? (
-                        <ChevronLeft className="w-4 h-4" />
-                      ) : (
-                        <ChevronRight className="w-4 h-4" />
-                      )}
-                    </button>
+                    {downloadLinks.map((dl, idx) => (
+                      <a
+                        key={`${dl.quality}-${idx}`}
+                        href={dl.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-medium text-slate-200 hover:text-white bg-[#07090E] hover:bg-white/10 border border-white/10 hover:border-red-500/40 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Download className="w-3.5 h-3.5 text-red-400" />
+                        <span>
+                          {t(language, "download")}{" "}
+                          {dl.quality !== t(language, "download") ? `· ${dl.quality}` : ""}
+                        </span>
+                      </a>
+                    ))}
                   </div>
-                )}
-              </div>
+
+                  {(onPrev || onNext) && (
+                    <div className="inline-flex items-center gap-1.5 p-1 bg-[#07090E] border border-white/10 rounded-lg ms-auto shrink-0">
+                      <button
+                        type="button"
+                        disabled={!hasPrev}
+                        onClick={onPrev}
+                        className="inline-flex items-center gap-1 h-7 px-3 text-xs font-medium text-slate-200 hover:text-white hover:bg-white/5 rounded-md disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {language === "ar" ? (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        )}
+                        <span>{t(language, "prevItem")}</span>
+                      </button>
+
+                      <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+
+                      <button
+                        type="button"
+                        disabled={!hasNext}
+                        onClick={onNext}
+                        className="inline-flex items-center gap-1 h-7 px-3 text-xs font-medium text-slate-200 hover:text-white hover:bg-white/5 rounded-md disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <span>{t(language, "nextItem")}</span>
+                        {language === "ar" ? (
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
+            )}
 
             {/* Deduction Scene Timestamp Bookmarks Panel */}
-            <div className="mt-5 bg-[#0B0F18] border border-white/10 rounded-xl p-4 space-y-3">
+            {(!phoneMode || activePhoneTab === "notes") && (
+            <div className={`mt-4 ${phoneMode ? "mx-3" : "mt-5"} bg-[#0B0F18] border border-white/10 rounded-xl p-4 space-y-3`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-white">
                   <Bookmark className="w-4 h-4 text-amber-400" />
@@ -1752,7 +2187,7 @@ export default function GoogleDrivePlayer({
                           value={bookmarkTimeInput}
                           onChange={(e) => setBookmarkTimeInput(e.target.value)}
                           placeholder="14:25"
-                          className="w-full bg-[#0D111A] border border-white/15 focus:border-amber-500 rounded-lg ps-8 pe-2.5 py-2 text-xs font-mono text-white outline-none"
+                          className="w-full bg-[#0D111A] border border-white/15 focus:border-amber-500 rounded-lg ps-8 pe-2.5 py-2.5 text-base sm:text-xs font-mono text-white outline-none"
                         />
                       </div>
                     </div>
@@ -1763,7 +2198,7 @@ export default function GoogleDrivePlayer({
                       value={bookmarkLabelInput}
                       onChange={(e) => setBookmarkLabelInput(e.target.value)}
                       placeholder={t(language, "bookmarkLabelPlaceholder")}
-                      className="flex-1 bg-[#0D111A] border border-white/15 focus:border-amber-500 rounded-lg px-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
+                      className="flex-1 bg-[#0D111A] border border-white/15 focus:border-amber-500 rounded-lg px-3 py-2.5 text-base sm:text-xs text-white placeholder:text-slate-500 outline-none"
                     />
 
                     <button
@@ -1841,9 +2276,11 @@ export default function GoogleDrivePlayer({
                 </div>
               )}
             </div>
+            )}
 
             {/* Personal Watch Notes & Theories Panel */}
-            <div className="mt-5 bg-[#0B0F18] border border-white/10 rounded-xl p-4">
+            {(!phoneMode || activePhoneTab === "notes") && (
+            <div className={`mt-4 ${phoneMode ? "mx-3" : "mt-5"} bg-[#0B0F18] border border-white/10 rounded-xl p-4`}>
               <PersonalWatchNotesPanel
                 language={language}
                 phoneMode={phoneMode}
@@ -1859,10 +2296,11 @@ export default function GoogleDrivePlayer({
                 }}
               />
             </div>
+            )}
 
             {/* Captured Screenshots Gallery Tray */}
-            {screenshots.length > 0 && (
-              <div className="mt-5 bg-[#0B0F18] border border-white/10 rounded-xl p-4">
+            {(!phoneMode || activePhoneTab === "notes") && screenshots.length > 0 && (
+              <div className={`mt-4 ${phoneMode ? "mx-3" : "mt-5"} bg-[#0B0F18] border border-white/10 rounded-xl p-4`}>
                 <div className="flex items-center justify-between gap-3 mb-3">
                   <div className="flex items-center gap-2 text-xs font-bold text-white">
                     <Camera className="w-4 h-4 text-red-500" />
@@ -1938,48 +2376,125 @@ export default function GoogleDrivePlayer({
               </div>
             )}
 
-            {/* Episode Synopsis & Metadata */}
-            <div className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
-              <div className="md:col-span-2">
+            {/* Episode Synopsis, Download Links & Metadata */}
+            {(!phoneMode || activePhoneTab === "info") && (
+            <div
+              className={`${
+                phoneMode
+                  ? "mx-3 mt-3 bg-[#0B0F18] border border-white/10 rounded-xl p-4 space-y-4 text-sm"
+                  : "mt-5 bg-[#0B0F18] border border-white/10 rounded-xl p-4 sm:p-5 grid grid-cols-1 md:grid-cols-3 gap-5 text-sm"
+              }`}
+            >
+              <div className={phoneMode ? "space-y-3" : "md:col-span-2 space-y-2.5"}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {phoneMode ? (
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                        <span className="px-2 py-0.5 rounded-md bg-red-500/15 border border-red-500/30 text-red-400 font-semibold">
+                          {numberLabel}
+                        </span>
+                        {item.type && (
+                          <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-slate-300">
+                            {translateEpisodeType(item.type, language)}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-sm font-bold text-white leading-snug">{item.title}</h3>
+                    </div>
+                  ) : (
+                    <div className="inline-flex items-center gap-2 text-xs font-bold text-white">
+                      <Info className="w-4 h-4 text-red-400 shrink-0" />
+                      <span>{language === "ar" ? "تفاصيل القصة" : "Episode Synopsis"}</span>
+                    </div>
+                  )}
+                </div>
+
                 {item.description && (
-                  <p className="text-slate-300 leading-relaxed">{item.description}</p>
+                  <p className="text-slate-300 text-xs sm:text-sm leading-relaxed">{item.description}</p>
+                )}
+
+                {phoneMode && downloadLinks.length > 0 && (
+                  <div className="pt-3 border-t border-white/10 space-y-2">
+                    <span className="text-[11px] font-semibold text-slate-400 block">
+                      {t(language, "download")}
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {downloadLinks.map((dl, idx) => (
+                        <a
+                          key={`mob-dl-${dl.quality}-${idx}`}
+                          href={dl.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:text-white bg-[#07090E] hover:bg-white/5 border border-white/12 rounded-xl transition-colors"
+                        >
+                          <Download className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                          <span>
+                            {t(language, "download")}{" "}
+                            {dl.quality !== t(language, "download") ? `· ${dl.quality}` : ""}
+                          </span>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
-              <div className="space-y-2 text-xs text-slate-400">
+
+              <div
+                className={`grid gap-2 content-start ${
+                  phoneMode
+                    ? "grid-cols-2 pt-3 border-t border-white/10"
+                    : "grid-cols-2 md:grid-cols-1 lg:grid-cols-2"
+                }`}
+              >
                 {item.arc && (
-                  <div className="flex items-center justify-between border-b border-white/5 pb-2">
-                    <span>{language === "ar" ? "الأرك / القسم" : "Arc"}</span>
-                    <span className="text-slate-200 font-medium">{item.arc}</span>
+                  <div className="bg-[#07090E] border border-white/10 rounded-lg px-3 py-2 flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[10px] text-slate-400 truncate">
+                      {language === "ar" ? "الأرك / القسم" : "Arc"}
+                    </span>
+                    <span className="text-xs text-slate-100 font-medium truncate">{item.arc}</span>
                   </div>
                 )}
                 {item.releaseDate && (
-                  <div className="flex items-center justify-between border-b border-white/5 pb-2">
-                    <span>{t(language, "releaseDate")}</span>
-                    <span className="text-slate-200 font-mono tabular-nums">{item.releaseDate}</span>
+                  <div className="bg-[#07090E] border border-white/10 rounded-lg px-3 py-2 flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[10px] text-slate-400 truncate">
+                      {t(language, "releaseDate")}
+                    </span>
+                    <span className="text-xs text-slate-100 font-mono tabular-nums truncate">
+                      {item.releaseDate}
+                    </span>
                   </div>
                 )}
                 {item.staff && (
-                  <div className="flex items-center justify-between border-b border-white/5 pb-2">
-                    <span>{t(language, "staff")}</span>
-                    <span className="text-slate-200">{item.staff}</span>
+                  <div className="bg-[#07090E] border border-white/10 rounded-lg px-3 py-2 flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[10px] text-slate-400 truncate">{t(language, "staff")}</span>
+                    <span className="text-xs text-slate-100 truncate">{item.staff}</span>
                   </div>
                 )}
-                <div className="flex items-center justify-between">
-                  <span>{language === "ar" ? "المصدر" : "Stream Engine"}</span>
-                  <span className="text-red-400 font-medium inline-flex items-center gap-1">
-                    {isActiveMega ? <Cloud className="w-3 h-3" /> : <HardDrive className="w-3 h-3" />}
-                    {isActiveMega ? t(language, "playerMega") : t(language, "playerDrive")}
+                <div className="bg-[#07090E] border border-white/10 rounded-lg px-3 py-2 flex flex-col gap-0.5 min-w-0">
+                  <span className="text-[10px] text-slate-400 truncate">
+                    {language === "ar" ? "المصدر" : "Stream Engine"}
+                  </span>
+                  <span className="text-xs text-red-400 font-medium inline-flex items-center gap-1 truncate">
+                    {isActiveMega ? (
+                      <Cloud className="w-3 h-3 shrink-0" />
+                    ) : (
+                      <HardDrive className="w-3 h-3 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {isActiveMega ? t(language, "playerMega") : t(language, "playerDrive")}
+                    </span>
                   </span>
                 </div>
               </div>
             </div>
+            )}
           </div>
 
-          {/* Adjacent Episode Navigation Panel (Sidebar next to Player or Stacked in Phone Mode) */}
-          {hasSidebar && (
+          {/* Adjacent Episode Navigation Panel (Sidebar next to Player or Tabbed in Phone Mode) */}
+          {hasSidebar && (!phoneMode || activePhoneTab === "playlist") && (
             <aside
               className={`bg-[#0B0F18] border border-white/10 rounded-xl overflow-hidden flex flex-col ${
-                phoneMode ? "h-[360px]" : "lg:col-span-4 xl:col-span-3 h-[460px] lg:h-[640px]"
+                phoneMode ? "mx-3 mt-3 max-h-[54dvh]" : "lg:col-span-4 xl:col-span-3 h-[460px] lg:h-[640px]"
               }`}
             >
               {/* Panel Top Header */}

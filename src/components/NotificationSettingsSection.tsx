@@ -82,12 +82,14 @@ interface NotificationSettingsSectionProps {
   language: Language;
   phoneMode?: boolean;
   memberUser?: User | null;
+  embedded?: boolean;
 }
 
 export default function NotificationSettingsSection({
   language,
   phoneMode = false,
   memberUser,
+  embedded = false,
 }: NotificationSettingsSectionProps) {
   const [prefs, setPrefs] = useState<NotificationPreferences>(() => {
     const local = readLocalNotificationPrefs();
@@ -476,37 +478,54 @@ export default function NotificationSettingsSection({
     { key: "notifyCanonOnly", label: t(language, "catCanonOnly") },
   ];
 
+  const WrapperTag = embedded ? "div" : "section";
+
   return (
-    <section
-      id="notification-settings"
-      className={`glass-surface border border-white/15 rounded-2xl overflow-hidden scroll-mt-24 ${
-        phoneMode ? "p-4" : "p-5 sm:p-7"
-      }`}
+    <WrapperTag
+      id={embedded ? undefined : "notification-settings"}
+      className={
+        embedded
+          ? "space-y-4"
+          : `glass-surface border border-white/15 rounded-2xl overflow-hidden scroll-mt-24 ${
+              phoneMode ? "p-4" : "p-5 sm:p-7"
+            }`
+      }
     >
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-5 border-b border-white/10">
-        <div>
-          <p className="text-xs font-mono text-red-400 mb-1 flex items-center gap-1.5">
-            <Bell className="w-3.5 h-3.5" />
-            <span>{t(language, "alertsSectionKicker")}</span>
-          </p>
-          <h2 className={`${phoneMode ? "text-lg" : "text-xl sm:text-2xl"} font-bold text-white`}>
-            {t(language, "alertsSectionTitle")}
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1 leading-relaxed">
-            {t(language, "alertsSectionSubtitle")}
-          </p>
-        </div>
+      {!embedded && (
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-5 border-b border-white/10">
+          <div>
+            <p className="text-xs font-mono text-red-400 mb-1 flex items-center gap-1.5">
+              <Bell className="w-3.5 h-3.5" />
+              <span>{t(language, "alertsSectionKicker")}</span>
+            </p>
+            <h2 className={`${phoneMode ? "text-lg" : "text-xl sm:text-2xl"} font-bold text-white`}>
+              {t(language, "alertsSectionTitle")}
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-400 mt-1 leading-relaxed">
+              {t(language, "alertsSectionSubtitle")}
+            </p>
+          </div>
 
-        {savedBanner && (
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 shrink-0">
+          {savedBanner && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{t(language, "alertsSavedToast")}</span>
+            </span>
+          )}
+        </div>
+      )}
+
+      {embedded && savedBanner && (
+        <div className="flex items-center justify-end">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
             <CheckCircle2 className="w-4 h-4" />
             <span>{t(language, "alertsSavedToast")}</span>
           </span>
-        )}
-      </div>
+        </div>
+      )}
 
-      <form onSubmit={handleSaveSettings} className="mt-5 space-y-5">
+      <form onSubmit={handleSaveSettings} className={`${embedded ? "space-y-4" : "mt-5 space-y-5"}`}>
         {/* Two Primary Channels Grid */}
         <div className={`grid gap-4 ${phoneMode ? "grid-cols-1" : "grid-cols-1 lg:grid-cols-2"}`}>
           {/* Channel 1: Browser Notifications */}
@@ -842,15 +861,15 @@ export default function NotificationSettingsSection({
       {gmailConfirmOpen && (
         <div
           className={`fixed inset-0 z-[125] flex justify-center bg-black/80 backdrop-blur-sm modal-fade ${
-            phoneMode ? "items-end p-0" : "items-center p-4"
+            phoneMode ? "items-end p-0" : "items-end sm:items-center p-0 sm:p-4"
           }`}
           onClick={() => !sendingTest && setGmailConfirmOpen(false)}
         >
           <div
             className={`w-full glass-surface border border-white/15 shadow-2xl relative ${
               phoneMode
-                ? "max-w-[430px] rounded-t-3xl border-b-0 p-5 pb-7 mobile-sheet-up"
-                : "max-w-md rounded-2xl p-6 modal-pop"
+                ? "md:max-w-[440px] rounded-t-3xl border-b-0 p-5 pb-7 pb-safe mobile-sheet-up"
+                : "sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 pb-7 sm:pb-6 pb-safe modal-pop"
             }`}
             onClick={(e) => e.stopPropagation()}
           >
@@ -920,6 +939,6 @@ export default function NotificationSettingsSection({
           </div>
         </div>
       )}
-    </section>
+    </WrapperTag>
   );
 }

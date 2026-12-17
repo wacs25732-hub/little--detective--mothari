@@ -287,7 +287,7 @@ export default function AgasaAssistantModal({
   return (
     <div
       className={`fixed inset-0 z-[130] flex bg-black/80 backdrop-blur-md ${
-        phoneMode ? "items-end justify-center p-0" : "items-center justify-center p-2.5 sm:p-4"
+        phoneMode ? "items-end justify-center p-0" : "items-end sm:items-center justify-center p-0 sm:p-4"
       }`}
       onClick={onClose}
     >
@@ -295,8 +295,8 @@ export default function AgasaAssistantModal({
         onClick={(e) => e.stopPropagation()}
         className={`w-full bg-[#0B0F18] border border-white/15 shadow-2xl flex flex-col overflow-hidden ${
           phoneMode
-            ? "max-w-[430px] h-[88vh] rounded-t-3xl rounded-b-none mobile-sheet-up"
-            : "max-w-3xl h-[84vh] max-h-[760px] rounded-2xl modal-pop"
+            ? "md:max-w-[440px] h-[90dvh] rounded-t-3xl rounded-b-none pb-safe mobile-sheet-up"
+            : "sm:max-w-3xl h-[88dvh] sm:h-[84vh] sm:max-h-[760px] rounded-t-3xl sm:rounded-2xl pb-safe modal-pop"
         }`}
         dir={language === "ar" ? "rtl" : "ltr"}
       >
@@ -527,14 +527,14 @@ export default function AgasaAssistantModal({
             placeholder={t(language, "agasaInputPlaceholder")}
             disabled={isLoading}
             maxLength={1500}
-            className="flex-1 min-w-0 bg-[#07090E] border border-white/15 focus:border-red-500 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder:text-slate-500 outline-none transition-colors"
+            className="flex-1 min-w-0 bg-[#07090E] border border-white/15 focus:border-red-500 rounded-xl px-4 py-2.5 text-base sm:text-sm text-white placeholder:text-slate-500 outline-none transition-colors"
           />
 
           <button
             type="submit"
             data-sfx="deduction"
             disabled={isLoading || !inputValue.trim()}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
           >
             <Send className="w-4 h-4" />
             <span className={phoneMode ? "hidden sm:inline" : "inline"}>

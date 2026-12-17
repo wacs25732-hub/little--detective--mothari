@@ -80,7 +80,7 @@ export default function CommandPalette({ open, onClose, items, onSelect, languag
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.15 }}
-          className="fixed inset-0 z-[120] flex items-start justify-center pt-[12vh] px-4 bg-black/75 backdrop-blur-sm"
+          className="fixed inset-0 z-[120] flex items-start justify-center pt-6 sm:pt-[12vh] px-3 sm:px-4 bg-black/75 backdrop-blur-sm"
           onClick={onClose}
           role="dialog"
           aria-modal="true"
@@ -91,7 +91,7 @@ export default function CommandPalette({ open, onClose, items, onSelect, languag
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.98 }}
             transition={{ type: "spring", stiffness: 380, damping: 30 }}
-            className="w-full max-w-xl bg-[#0D111A] border border-white/15 rounded-xl shadow-2xl overflow-hidden"
+            className="w-full max-w-xl bg-[#0D111A] border border-white/15 rounded-2xl shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
             onKeyDown={onKeyDown}
             dir={language === "ar" ? "rtl" : "ltr"}
@@ -103,7 +103,7 @@ export default function CommandPalette({ open, onClose, items, onSelect, languag
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t(language, "paletteHint")}
-                className="flex-1 bg-transparent py-4 text-sm text-white placeholder:text-slate-500 outline-none"
+                className="flex-1 bg-transparent py-3.5 sm:py-4 text-base sm:text-sm text-white placeholder:text-slate-500 outline-none"
               />
               <kbd className="hidden sm:inline text-[10px] font-mono text-slate-500 border border-white/10 rounded px-1.5 py-0.5">
                 Esc
@@ -113,7 +113,7 @@ export default function CommandPalette({ open, onClose, items, onSelect, languag
             {results.length === 0 ? (
               <p className="p-8 text-center text-sm text-slate-400">{t(language, "noResults")}</p>
             ) : (
-              <ul ref={listRef} className="max-h-[50vh] overflow-y-auto p-2" role="listbox">
+              <ul ref={listRef} className="max-h-[58vh] sm:max-h-[50vh] overflow-y-auto p-2" role="listbox">
                 {results.map(({ ep, collection, isMovie }, i) => (
                   <li
                     key={ep.id}
@@ -121,7 +121,7 @@ export default function CommandPalette({ open, onClose, items, onSelect, languag
                     aria-selected={i === index}
                     onMouseEnter={() => setIndex(i)}
                     onClick={() => choose(i)}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-colors ${
+                    className={`flex items-center gap-3 px-3 py-3 min-h-[48px] rounded-xl cursor-pointer transition-colors ${
                       i === index ? "bg-red-600/20" : "hover:bg-white/5"
                     }`}
                   >

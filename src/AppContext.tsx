@@ -14,7 +14,7 @@ export function detectMobileDeviceLayout(): boolean {
   try {
     const smallViewport = window.matchMedia('(max-width: 767px)').matches;
     const coarseTablet =
-      window.matchMedia('(pointer: coarse)').matches && window.innerWidth <= 900;
+      window.matchMedia('(pointer: coarse)').matches && window.innerWidth <= 1024;
     return smallViewport || coarseTablet;
   } catch {
     return window.innerWidth <= 767;

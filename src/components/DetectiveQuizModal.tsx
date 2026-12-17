@@ -260,7 +260,7 @@ export default function DetectiveQuizModal({
   return (
     <div
       className={`fixed inset-0 z-[130] flex bg-black/85 backdrop-blur-md ${
-        phoneMode ? "items-end justify-center p-0" : "items-center justify-center p-3 sm:p-5"
+        phoneMode ? "items-end justify-center p-0" : "items-end sm:items-center justify-center p-0 sm:p-5"
       }`}
       onClick={onClose}
       dir={language === "ar" ? "rtl" : "ltr"}
@@ -268,8 +268,8 @@ export default function DetectiveQuizModal({
       <div
         className={`w-full bg-[#0B0F18] border border-white/15 shadow-2xl overflow-hidden flex flex-col ${
           phoneMode
-            ? "max-w-[430px] max-h-[92vh] rounded-t-3xl rounded-b-none mobile-sheet-up"
-            : "max-w-2xl max-h-[92vh] rounded-2xl modal-pop"
+            ? "md:max-w-[440px] max-h-[92dvh] rounded-t-3xl rounded-b-none pb-safe mobile-sheet-up"
+            : "sm:max-w-2xl max-h-[92dvh] sm:max-h-[90vh] rounded-t-3xl sm:rounded-2xl pb-safe modal-pop"
         }`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -307,7 +307,7 @@ export default function DetectiveQuizModal({
             type="button"
             onClick={onClose}
             aria-label={t(language, "close")}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -315,7 +315,7 @@ export default function DetectiveQuizModal({
 
         {/* Difficulty Filter & Score Strip */}
         <div className="px-4 sm:px-6 py-2.5 bg-[#080B12] border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1 overflow-x-auto hide-scrollbar">
+          <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar">
             {(
               [
                 { key: "all", label: t(language, "quizDifficultyAll") },
@@ -329,7 +329,7 @@ export default function DetectiveQuizModal({
                 type="button"
                 data-sfx="tab"
                 onClick={() => handleChangeDifficulty(d.key)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3 min-h-[36px] py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   difficultyFilter === d.key
                     ? "bg-red-600 text-white"
                     : "bg-white/5 text-slate-300 hover:text-white hover:bg-white/10"

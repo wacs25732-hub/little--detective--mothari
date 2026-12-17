@@ -68,6 +68,7 @@ import {
   Layers,
   ArrowUpRight,
   FileText,
+  Bell,
 } from "lucide-react";
 
 const GoogleDrivePlayer = lazy(() => import("./GoogleDrivePlayer"));
@@ -111,11 +112,13 @@ const CardDualRating = memo(function CardDualRating({
   summary,
   onRate,
   language,
+  compact = false,
 }: {
   episodeId: string;
   summary?: EpisodeRatingSummary;
   onRate?: (episodeId: string, rating: number) => Promise<void> | void;
   language: Language;
+  compact?: boolean;
 }) {
   const [hoverVal, setHoverVal] = useState<number | null>(null);
   const average = summary?.average ?? 0;
@@ -126,7 +129,9 @@ const CardDualRating = memo(function CardDualRating({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+      className={`${
+        compact ? "mt-2.5 pt-2" : "mt-3 pt-2.5"
+      } border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs`}
     >
       {/* Community / All Users Rating */}
       <div
@@ -134,16 +139,18 @@ const CardDualRating = memo(function CardDualRating({
         title={t(language, "allUsersRating")}
       >
         <Users className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-        <span className="text-[10px] font-sans text-slate-400">
-          {t(language, "allUsersRating")}:
-        </span>
+        {!compact && (
+          <span className="text-xs font-sans text-slate-400">
+            {t(language, "allUsersRating")}:
+          </span>
+        )}
         <span className="inline-flex items-center gap-0.5 font-bold text-white">
           <Star
-            className={`w-3 h-3 ${count > 0 ? "text-amber-400 fill-current" : "text-slate-600"}`}
+            className={`w-3.5 h-3.5 ${count > 0 ? "text-amber-400 fill-current" : "text-slate-600"}`}
           />
           <span>{count > 0 ? average.toFixed(1) : "—"}</span>
         </span>
-        {count > 0 && <span className="text-[10px] text-slate-500">({count})</span>}
+        {count > 0 && <span className="text-xs text-slate-500">({count})</span>}
       </div>
 
       {/* Personal Star Rating */}
@@ -152,7 +159,7 @@ const CardDualRating = memo(function CardDualRating({
           className="inline-flex items-center gap-1.5"
           onMouseLeave={() => setHoverVal(null)}
         >
-          <span className="text-[10px] text-slate-400">{t(language, "yourRating")}:</span>
+          {!compact && <span className="text-xs text-slate-400">{t(language, "yourRating")}:</span>}
           <div className="inline-flex items-center gap-0.5">
             {[1, 2, 3, 4, 5].map((starVal) => {
               const filled = starVal <= activeStars;
@@ -389,6 +396,7 @@ export default function ConanDashboard({
   }, [watchNotes]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
+  const [notificationsModalOpen, setNotificationsModalOpen] = useState(false);
   const [notesModalTarget, setNotesModalTarget] = useState<{
     episode: Episode;
     collectionTitle: string;
@@ -753,6 +761,12 @@ export default function ConanDashboard({
     if (ep) openStream(ep, episodesShow?.title || t(language, "episodes"));
   };
 
+  const pickRandomMovie = () => {
+    const pool = visibleMovies.filter((m) => m.status !== "draft");
+    const movie = pool[Math.floor(Math.random() * pool.length)];
+    if (movie) openStream(movie, moviesShow?.title || t(language, "featuredMoviesTitle"));
+  };
+
   // Reset pagination whenever the list changes shape
   useEffect(() => setVisibleCount(pageSize), [activeTab, canonFilter, selectedSeason, deferredQuery, sortOrder, pageSize]);
 
@@ -761,6 +775,7 @@ export default function ConanDashboard({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setFavoritesOpen(false);
+        setNotificationsModalOpen(false);
         setSelectedNewsItem(null);
         return;
       }
@@ -780,15 +795,7 @@ export default function ConanDashboard({
     const handleClosePlayerEvent = () => closeStream();
     const handleOpenQuizEvent = () => setQuizModalState({ open: true, episode: null });
     const handleOpenNotificationsEvent = () => {
-      if (activeTab !== "all" && activeTab !== "stats") {
-        onChangeTab("stats");
-      }
-      window.setTimeout(() => {
-        const el = document.getElementById("notification-settings");
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-      }, 120);
+      setNotificationsModalOpen(true);
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("open-palette", openPalette);
@@ -804,7 +811,7 @@ export default function ConanDashboard({
       window.removeEventListener("open-quiz", handleOpenQuizEvent);
       window.removeEventListener("open-notifications", handleOpenNotificationsEvent);
     };
-  }, [activePlayer, closeStream, activeTab, onChangeTab]);
+  }, [activePlayer, closeStream]);
 
   const activePlaylist = useMemo(() => {
     if (!activePlayer) return [];
@@ -859,9 +866,11 @@ export default function ConanDashboard({
   );
 
   const showHero = activeTab === "all" && !searchQuery.trim();
+  const isPhoneHomeClean = phoneMode && activeTab === "all" && !searchQuery.trim();
   const showCharactersSection = activeTab === "characters";
   const showStatsSection = activeTab === "stats";
-  const showMoviesSection = activeTab === "all" || activeTab === "movies";
+  const showMoviesSection =
+    activeTab === "movies" || (activeTab === "all" && (!phoneMode || Boolean(searchQuery.trim())));
   const showEpisodesSection = activeTab === "all" || activeTab === "episodes" || activeTab === "specials";
   const showNewsSection = activeTab === "news";
 
@@ -896,15 +905,15 @@ export default function ConanDashboard({
       {favoritesOpen && (
         <div
           className={`fixed inset-0 z-[95] flex bg-black/80 backdrop-blur-md modal-fade ${
-            phoneMode ? "items-end justify-center p-0" : "items-center justify-center p-4"
+            phoneMode ? "items-end justify-center p-0" : "items-end sm:items-center justify-center p-0 sm:p-4"
           }`}
           onClick={() => setFavoritesOpen(false)}
         >
           <div
             className={`w-full glass-surface border border-white/15 shadow-2xl flex flex-col overflow-hidden ${
               phoneMode
-                ? "max-w-[430px] max-h-[86vh] rounded-t-3xl rounded-b-none mobile-sheet-up"
-                : "max-w-2xl max-h-[82vh] rounded-2xl modal-pop"
+                ? "md:max-w-[440px] max-h-[88vh] rounded-t-3xl rounded-b-none pb-safe mobile-sheet-up"
+                : "sm:max-w-2xl max-h-[86vh] sm:max-h-[82vh] rounded-t-3xl sm:rounded-2xl pb-safe modal-pop"
             }`}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1048,15 +1057,15 @@ export default function ConanDashboard({
       {notesModalTarget && (
         <div
           className={`fixed inset-0 z-[96] flex bg-black/80 backdrop-blur-md modal-fade ${
-            phoneMode ? "items-end justify-center p-0" : "items-center justify-center p-4"
+            phoneMode ? "items-end justify-center p-0" : "items-end sm:items-center justify-center p-0 sm:p-4"
           }`}
           onClick={() => setNotesModalTarget(null)}
         >
           <div
             className={`w-full glass-surface border border-white/15 shadow-2xl flex flex-col overflow-hidden ${
               phoneMode
-                ? "max-w-[430px] max-h-[88vh] rounded-t-3xl rounded-b-none mobile-sheet-up"
-                : "max-w-2xl max-h-[84vh] rounded-2xl modal-pop"
+                ? "md:max-w-[440px] max-h-[90vh] rounded-t-3xl rounded-b-none pb-safe mobile-sheet-up"
+                : "sm:max-w-2xl max-h-[88vh] sm:max-h-[84vh] rounded-t-3xl sm:rounded-2xl pb-safe modal-pop"
             }`}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1121,19 +1130,74 @@ export default function ConanDashboard({
         </div>
       )}
 
+      {/* Dedicated Notifications & Email Alerts Bottom-Sheet / Modal */}
+      {notificationsModalOpen && (
+        <div
+          className={`fixed inset-0 z-[105] flex bg-black/80 backdrop-blur-md modal-fade ${
+            phoneMode ? "items-end justify-center p-0" : "items-end sm:items-center justify-center p-0 sm:p-4"
+          }`}
+          onClick={() => setNotificationsModalOpen(false)}
+        >
+          <div
+            className={`w-full glass-surface border border-white/15 shadow-2xl flex flex-col overflow-hidden ${
+              phoneMode
+                ? "md:max-w-[440px] max-h-[90dvh] rounded-t-3xl rounded-b-none pb-safe mobile-sheet-up"
+                : "sm:max-w-3xl max-h-[88dvh] rounded-t-3xl sm:rounded-2xl pb-safe modal-pop"
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {phoneMode && (
+              <div className="pt-2.5 pb-1 bg-[#0D121D]/90 flex justify-center shrink-0">
+                <span className="w-10 h-1 rounded-full bg-white/25" aria-hidden="true" />
+              </div>
+            )}
+
+            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3 bg-[#0D121D]/90 backdrop-blur-xl shrink-0">
+              <div className="min-w-0">
+                <p className="text-[11px] font-mono text-red-400 flex items-center gap-1.5 mb-0.5">
+                  <Bell className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t(language, "alertsSectionKicker")}</span>
+                </p>
+                <h2 className="text-base sm:text-lg font-bold text-white truncate">
+                  {t(language, "alertsSectionTitle")}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setNotificationsModalOpen(false)}
+                className="glass-btn min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-2 text-slate-300 hover:text-white rounded-xl cursor-pointer shrink-0"
+                aria-label={t(language, "close")}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              <NotificationSettingsSection
+                language={language}
+                phoneMode={phoneMode}
+                memberUser={memberUser}
+                embedded
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Full News Dispatch Reader Modal */}
       {selectedNewsItem && (
         <div
           className={`fixed inset-0 z-[105] flex bg-black/80 backdrop-blur-md modal-fade ${
-            phoneMode ? "items-end justify-center p-0" : "items-center justify-center p-4"
+            phoneMode ? "items-end justify-center p-0" : "items-end sm:items-center justify-center p-0 sm:p-4"
           }`}
           onClick={() => setSelectedNewsItem(null)}
         >
           <div
             className={`w-full glass-surface border border-white/15 shadow-2xl overflow-y-auto ${
               phoneMode
-                ? "max-w-[430px] max-h-[88vh] rounded-t-3xl rounded-b-none mobile-sheet-up"
-                : "max-w-2xl max-h-[85vh] rounded-2xl modal-pop"
+                ? "md:max-w-[440px] max-h-[90vh] rounded-t-3xl rounded-b-none pb-safe mobile-sheet-up"
+                : "sm:max-w-2xl max-h-[88vh] sm:max-h-[85vh] rounded-t-3xl sm:rounded-2xl pb-safe modal-pop"
             }`}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1221,131 +1285,159 @@ export default function ConanDashboard({
         </Suspense>
       )}
 
-      {/* Split-Screen Detective Conan Hero Showcase */}
+      {/* Mobile-First Visual Showcase + Desktop Split-Screen Hero */}
       {showHero && (
         <section className="relative border-b border-white/10 overflow-hidden bg-[radial-gradient(ellipse_at_top_right,rgba(220,38,38,0.14),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(185,28,28,0.08),transparent_55%)]">
           <div
             className={`relative z-10 max-w-6xl mx-auto ${
-              phoneMode ? "px-3.5 pt-6 pb-8" : "px-4 sm:px-8 pt-10 pb-12 lg:py-16"
+              phoneMode ? "px-3.5 pt-3 pb-4" : "px-4 sm:px-8 pt-6 pb-10 lg:py-16"
             }`}
           >
             <div
               className={`grid items-center ${
-                phoneMode ? "grid-cols-1 gap-6" : "grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10"
+                phoneMode ? "grid-cols-1 gap-3" : "grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10"
               }`}
             >
-              {/* Typographic Focus Column */}
+              {/* Typographic Focus Column (compact on Phone Mode; full editorial hero on Desktop) */}
               <div className={`${phoneMode ? "" : "lg:col-span-6"} flex flex-col justify-center fade-up`}>
-                <p className="text-xs font-mono text-red-400 tracking-wide mb-2.5">
-                  {t(language, "heroKicker")}
-                </p>
+                {!phoneMode && (
+                  <p className="text-xs sm:text-sm font-bold text-red-400 tracking-wide mb-2.5">
+                    {t(language, "heroKicker")}
+                  </p>
+                )}
 
                 <h1
                   className={`font-bold text-white leading-tight text-balance ${
-                    phoneMode ? "text-2xl" : "text-3xl sm:text-4xl lg:text-5xl"
+                    phoneMode ? "text-lg sm:text-xl" : "text-2xl sm:text-4xl lg:text-5xl"
                   }`}
                 >
                   {heroTitleText}
                 </h1>
 
-                <p
-                  className={`text-slate-300 leading-relaxed mt-3 max-w-2xl ${
-                    phoneMode ? "text-xs" : "text-sm sm:text-base mt-4"
-                  }`}
-                >
-                  {heroDescText}
-                </p>
+                {!phoneMode && (
+                  <p className="text-slate-300 leading-relaxed max-w-2xl text-sm sm:text-base mt-3 sm:mt-4">
+                    {heroDescText}
+                  </p>
+                )}
 
-                <div
-                  className={
-                    phoneMode
-                      ? "grid grid-cols-2 gap-2.5 mt-5"
-                      : "flex flex-wrap items-center gap-3.5 mt-8"
-                  }
-                >
-                  {latestPublishedWork && (
+                {phoneMode ? (
+                  <div className="grid grid-cols-2 gap-2.5 pt-3">
+                    <button
+                      type="button"
+                      data-sfx="chime"
+                      onClick={() => window.dispatchEvent(new Event("open-agasa"))}
+                      className="glass-btn min-h-[48px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-amber-200 hover:text-white border-amber-400/40 bg-amber-500/10 cursor-pointer"
+                    >
+                      <img
+                        src={AGASA_PORTRAIT_IMAGE}
+                        alt={t(language, "askAgasa")}
+                        referrerPolicy="no-referrer"
+                        className="w-6 h-6 rounded-full object-cover object-top bg-[#090D16] border border-amber-300/60 shrink-0"
+                      />
+                      <span className="truncate">{t(language, "askAgasa")}</span>
+                    </button>
+
                     <button
                       type="button"
                       data-sfx="deduction"
-                      onClick={() =>
-                        openStream(
-                          latestPublishedWork.item,
-                          latestPublishedWork.collectionTitle
-                        )
-                      }
-                      className={`glass-btn-active inline-flex items-center justify-center gap-2 text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer font-semibold ${
-                        phoneMode ? "col-span-2 min-h-[48px] px-4 py-3 text-xs" : "gap-2.5 px-6 py-3 text-sm"
-                      }`}
+                      onClick={pickRandomMovie}
+                      disabled={visibleMovies.length === 0}
+                      className="glass-btn min-h-[48px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-slate-100 hover:text-white border-red-500/35 disabled:opacity-45 cursor-pointer"
                     >
-                      <Play className="w-4 h-4 fill-current" />
-                      <span>{t(language, "heroPrimaryCta")}</span>
+                      <Clapperboard className="w-4 h-4 text-red-400 shrink-0" />
+                      <span className="truncate">{t(language, "randomMovie")}</span>
                     </button>
-                  )}
 
-                  <button
-                    type="button"
-                    data-sfx="tab"
-                    onClick={() => onChangeTab("movies")}
-                    className={`glass-btn inline-flex items-center justify-center gap-2 font-medium text-slate-100 hover:text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
-                      phoneMode ? "min-h-[44px] px-3 py-2.5 text-xs" : "px-5 py-3 text-sm"
-                    }`}
-                  >
-                    <Clapperboard className="w-4 h-4 text-red-400" />
-                    <span>{t(language, "heroSecondaryCta")}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-sfx="deduction"
-                    onClick={pickRandom}
-                    className={`glass-btn inline-flex items-center justify-center gap-2 font-medium text-slate-100 hover:text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer group/rnd ${
-                      phoneMode ? "min-h-[44px] px-3 py-2.5 text-xs" : "px-5 py-3 text-sm"
-                    }`}
-                  >
-                    <Shuffle className="w-4 h-4 text-red-400 transition-transform duration-300 group-hover/rnd:rotate-180" />
-                    <span>{t(language, "randomPick")}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-sfx="deduction"
-                    onClick={() => setQuizModalState({ open: true, episode: null })}
-                    className={`glass-btn inline-flex items-center justify-center gap-2 font-semibold text-red-200 hover:text-white border-red-500/40 rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
-                      phoneMode ? "min-h-[44px] px-3 py-2.5 text-xs" : "px-5 py-3 text-sm"
-                    }`}
-                  >
-                    <Brain className="w-4 h-4 text-red-400" />
-                    <span className="truncate">{t(language, "detectiveQuiz")}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-sfx="chime"
-                    onClick={() => window.dispatchEvent(new Event("open-agasa"))}
-                    className={`glass-btn inline-flex items-center justify-center gap-2 font-semibold text-amber-200 hover:text-white border-amber-400/35 rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
-                      phoneMode ? "min-h-[44px] px-3 py-2.5 text-xs" : "px-4 py-2.5 text-sm"
-                    }`}
-                  >
-                    <img
-                      src={AGASA_PORTRAIT_IMAGE}
-                      alt={t(language, "askAgasa")}
-                      referrerPolicy="no-referrer"
-                      className="w-5 h-5 rounded-full object-cover object-top bg-[#090D16] border border-amber-300/60 shrink-0"
-                    />
-                    <span className="truncate">{t(language, "askAgasa")}</span>
-                  </button>
-                </div>
-
-                {/* Quick Detective Cast Portrait Row in Hero */}
-                {showcaseCharacters.length > 0 && (
-                  <div className="mt-6 flex flex-wrap items-center gap-3">
-                    <div
-                      className={`flex items-center ${
-                        phoneMode
-                          ? "gap-2 overflow-x-auto pb-1 hide-scrollbar max-w-full"
-                          : "-space-x-2 rtl:space-x-reverse"
-                      }`}
+                    <button
+                      type="button"
+                      data-sfx="deduction"
+                      onClick={pickRandom}
+                      className="glass-btn min-h-[48px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-slate-100 hover:text-white cursor-pointer group/rnd"
                     >
+                      <Shuffle className="w-4 h-4 text-red-400 shrink-0 transition-transform duration-300 group-hover/rnd:rotate-180" />
+                      <span className="truncate">{t(language, "randomEpisode")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-sfx="deduction"
+                      onClick={() => setQuizModalState({ open: true, episode: null })}
+                      className="glass-btn min-h-[48px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-red-200 hover:text-white border-red-500/40 cursor-pointer"
+                    >
+                      <Brain className="w-4 h-4 text-red-400 shrink-0" />
+                      <span className="truncate">{t(language, "detectiveQuiz")}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2.5 sm:gap-3.5 mt-6 lg:mt-8">
+                    {latestPublishedWork && (
+                      <button
+                        type="button"
+                        data-sfx="deduction"
+                        onClick={() =>
+                          openStream(
+                            latestPublishedWork.item,
+                            latestPublishedWork.collectionTitle
+                          )
+                        }
+                        className="glass-btn-active inline-flex items-center justify-center gap-2.5 px-6 py-3 text-sm text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer font-semibold col-span-2 sm:col-span-1 min-h-[44px] sm:min-h-0"
+                      >
+                        <Play className="w-4 h-4 fill-current" />
+                        <span>{t(language, "heroPrimaryCta")}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      onClick={() => onChangeTab("movies")}
+                      className="glass-btn inline-flex items-center justify-center gap-2 font-medium text-slate-100 hover:text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
+                    >
+                      <Clapperboard className="w-4 h-4 text-red-400" />
+                      <span className="truncate">{t(language, "heroSecondaryCta")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-sfx="deduction"
+                      onClick={pickRandom}
+                      className="glass-btn inline-flex items-center justify-center gap-2 font-medium text-slate-100 hover:text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer group/rnd min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
+                    >
+                      <Shuffle className="w-4 h-4 text-red-400 transition-transform duration-300 group-hover/rnd:rotate-180" />
+                      <span className="truncate">{t(language, "randomPick")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-sfx="deduction"
+                      onClick={() => setQuizModalState({ open: true, episode: null })}
+                      className="glass-btn inline-flex items-center justify-center gap-2 font-semibold text-red-200 hover:text-white border-red-500/40 rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
+                    >
+                      <Brain className="w-4 h-4 text-red-400" />
+                      <span className="truncate">{t(language, "detectiveQuiz")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-sfx="chime"
+                      onClick={() => window.dispatchEvent(new Event("open-agasa"))}
+                      className="glass-btn inline-flex items-center justify-center gap-2 font-semibold text-amber-200 hover:text-white border-amber-400/35 rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-0 px-4 py-2.5 text-xs sm:text-sm"
+                    >
+                      <img
+                        src={AGASA_PORTRAIT_IMAGE}
+                        alt={t(language, "askAgasa")}
+                        referrerPolicy="no-referrer"
+                        className="w-5 h-5 rounded-full object-cover object-top bg-[#090D16] border border-amber-300/60 shrink-0"
+                      />
+                      <span className="truncate">{t(language, "askAgasa")}</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Quick Detective Cast Portrait Row in Hero (Desktop only; Phone shows Characters shelf right below) */}
+                {!phoneMode && showcaseCharacters.length > 0 && (
+                  <div className="mt-6 flex flex-wrap items-center gap-3">
+                    <div className="flex items-center -space-x-2 rtl:space-x-reverse">
                       {showcaseCharacters.slice(0, 8).map((char) => {
                         const src = resolveImageKey(char.portraitImage, imageLibrary);
                         if (!src) return null;
@@ -1358,9 +1450,7 @@ export default function ConanDashboard({
                             onClick={() => handleOpenCharacterDossier(char.id)}
                             title={cName}
                             aria-label={cName}
-                            className={`rounded-full overflow-hidden bg-[#04060d] border border-white/25 hover:border-red-400 ring-2 ring-[#07090E] transition-transform duration-200 hover:scale-115 hover:z-10 cursor-pointer shrink-0 ${
-                              phoneMode ? "w-11 h-11" : "w-9 h-9"
-                            }`}
+                            className="w-9 h-9 rounded-full overflow-hidden bg-[#04060d] border border-white/25 hover:border-red-400 ring-2 ring-[#07090E] transition-transform duration-200 hover:scale-115 hover:z-10 cursor-pointer shrink-0"
                           >
                             <img
                               src={src}
@@ -1376,9 +1466,7 @@ export default function ConanDashboard({
                       type="button"
                       data-sfx="tab"
                       onClick={() => onChangeTab("characters")}
-                      className={`glass-btn inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-medium text-slate-200 hover:text-white cursor-pointer ${
-                        phoneMode ? "min-h-[44px] py-2" : "py-1.5"
-                      }`}
+                      className="glass-btn inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-slate-200 hover:text-white cursor-pointer"
                     >
                       <Users className="w-3.5 h-3.5 text-red-400" />
                       <span>{t(language, "navCharacters")}</span>
@@ -1388,8 +1476,8 @@ export default function ConanDashboard({
                 )}
               </div>
 
-              {/* 16:9 Latest Release Showcase Screen */}
-              <div className={`${phoneMode ? "" : "lg:col-span-6"} fade-up`} style={{ animationDelay: "120ms" }}>
+              {/* 16:9 Latest Release Showcase Screen (Placed FIRST above the fold on Mobile) */}
+              <div className={`${phoneMode ? "order-first" : "order-first lg:order-none lg:col-span-6"} fade-up`} style={{ animationDelay: "80ms" }}>
                 <div
                   role={latestPublishedWork ? "button" : undefined}
                   data-sfx={latestPublishedWork ? "deduction" : undefined}
@@ -1507,34 +1595,74 @@ export default function ConanDashboard({
               </div>
             </div>
 
-            {/* Full-Width 4-Column Glass Metrics Strip */}
+            {/* Full-Width 4-Column Glass Metrics Strip (Single compact row in Phone Mode) */}
             <div
-              className={`grid grid-cols-2 glass-surface border border-white/15 rounded-2xl divide-y divide-white/10 ${
-                phoneMode ? "mt-6" : "mt-10 lg:grid-cols-4 lg:divide-y-0 lg:divide-x lg:divide-x-reverse"
+              className={`grid glass-surface border border-white/15 rounded-2xl ${
+                phoneMode
+                  ? "grid-cols-4 mt-4 divide-x divide-x-reverse divide-white/10"
+                  : "grid-cols-2 mt-10 divide-y divide-white/10 lg:grid-cols-4 lg:divide-y-0 lg:divide-x lg:divide-x-reverse"
               }`}
             >
-              <div className={phoneMode ? "p-3.5" : "p-4 sm:p-5"}>
-                <span className="text-xs text-slate-400 block">{t(language, "statEpisodes")}</span>
-                <span className="text-xl sm:text-2xl font-bold text-white font-mono tabular-nums mt-1 block">
+              <div className={phoneMode ? "px-2 py-2.5 text-center" : "p-4 sm:p-5"}>
+                <span className={`${phoneMode ? "text-[11px]" : "text-xs"} text-slate-400 block truncate`}>
+                  {t(language, "statEpisodes")}
+                </span>
+                <span
+                  className={`${
+                    phoneMode ? "text-base" : "text-xl sm:text-2xl"
+                  } font-bold text-white font-mono tabular-nums mt-0.5 block`}
+                >
                   {visibleEpisodes.length}
                 </span>
               </div>
-              <div className={phoneMode ? "p-3.5" : "p-4 sm:p-5"}>
-                <span className="text-xs text-slate-400 block">{t(language, "statMovies")}</span>
-                <span className="text-xl sm:text-2xl font-bold text-white font-mono tabular-nums mt-1 block">
+              <div className={phoneMode ? "px-2 py-2.5 text-center" : "p-4 sm:p-5"}>
+                <span className={`${phoneMode ? "text-[11px]" : "text-xs"} text-slate-400 block truncate`}>
+                  {t(language, "statMovies")}
+                </span>
+                <span
+                  className={`${
+                    phoneMode ? "text-base" : "text-xl sm:text-2xl"
+                  } font-bold text-white font-mono tabular-nums mt-0.5 block`}
+                >
                   {visibleMovies.length}
                 </span>
               </div>
-              <div className={phoneMode ? "p-3.5" : "p-4 sm:p-5"}>
-                <span className="text-xs text-slate-400 block">{t(language, "statSpecials")}</span>
-                <span className="text-xl sm:text-2xl font-bold text-white font-mono tabular-nums mt-1 block">
+              <div className={phoneMode ? "px-2 py-2.5 text-center" : "p-4 sm:p-5"}>
+                <span className={`${phoneMode ? "text-[11px]" : "text-xs"} text-slate-400 block truncate`}>
+                  {t(language, "statSpecials")}
+                </span>
+                <span
+                  className={`${
+                    phoneMode ? "text-base" : "text-xl sm:text-2xl"
+                  } font-bold text-white font-mono tabular-nums mt-0.5 block`}
+                >
                   {specialCount}
                 </span>
               </div>
-              <div className={phoneMode ? "p-3.5" : "p-4 sm:p-5"}>
-                <span className="text-xs text-slate-400 block">{t(language, "statPlayer")}</span>
-                <span className="text-xl sm:text-2xl font-bold text-red-400 font-mono mt-1 block">
-                  {t(language, "statPlayerVal")}
+              <div
+                role="button"
+                tabIndex={0}
+                data-sfx="deduction"
+                onClick={() => setQuizModalState({ open: true, episode: null })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setQuizModalState({ open: true, episode: null });
+                  }
+                }}
+                className={`${
+                  phoneMode ? "px-2 py-2.5 text-center" : "p-4 sm:p-5"
+                } cursor-pointer hover:bg-white/[0.04] transition-colors rounded-ee-2xl`}
+              >
+                <span className={`${phoneMode ? "text-[11px]" : "text-xs"} text-slate-400 block truncate`}>
+                  {t(language, "statEvents")}
+                </span>
+                <span
+                  className={`${
+                    phoneMode ? "text-sm" : "text-xl sm:text-2xl"
+                  } font-bold text-red-400 font-display mt-0.5 block truncate`}
+                >
+                  {t(language, "statEventsVal")}
                 </span>
               </div>
             </div>
@@ -1568,19 +1696,19 @@ export default function ConanDashboard({
             phoneMode ? "flex-col items-stretch" : "flex-col lg:flex-row lg:items-center gap-4 pb-6"
           }`}
         >
-          {/* Search Input */}
-          <div className={`relative w-full ${phoneMode ? "" : "lg:w-80"}`}>
+          {/* Search Input (with smooth focus glow & scale animation) */}
+          <div className={`relative w-full group/search ${phoneMode ? "" : "lg:w-80"}`}>
             <input
               type="text"
               ref={searchRef}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t(language, "searchPlaceholder")}
-              className={`w-full glass-surface border border-white/15 focus:border-red-500/70 rounded-xl px-4 pr-10 text-white placeholder:text-slate-400 outline-none transition-colors ${
-                phoneMode ? "py-3 min-h-[44px] text-base" : "py-2.5 text-sm"
+              className={`w-full glass-surface border border-white/15 focus:border-red-500/90 focus:scale-[1.015] focus:shadow-[0_0_24px_-4px_rgba(220,38,38,0.48)] rounded-xl px-4 pr-10 text-white placeholder:text-slate-400 outline-none transition-all duration-200 origin-center ${
+                phoneMode ? "py-3 min-h-[46px] text-base" : "py-2.5 text-sm"
               }`}
             />
-            <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-400 group-focus-within/search:text-red-400 transition-colors absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             {searchQuery && (
               <button
                 type="button"
@@ -1597,10 +1725,16 @@ export default function ConanDashboard({
             )}
           </div>
 
-          {/* Interactive Filters, Season Selector, Sort & Tools */}
+          {/* Interactive Filters, Season Selector, Sort & Tools (Compact in Phone Mode Home) */}
           <div className={phoneMode ? "flex flex-col gap-2.5" : "flex flex-wrap items-center gap-2.5"}>
-            {activeTab !== "specials" && (
-              <div className="glass-surface flex items-center gap-1 p-1 border border-white/15 rounded-xl max-w-full overflow-x-auto hide-scrollbar">
+            {activeTab !== "specials" && !isPhoneHomeClean && (
+              <div
+                className={
+                  phoneMode
+                    ? "flex items-center gap-1.5 overflow-x-auto hide-scrollbar -mx-3.5 px-3.5 pb-0.5"
+                    : "glass-surface flex items-center gap-1 p-1 border border-white/15 rounded-xl max-w-full overflow-x-auto hide-scrollbar"
+                }
+              >
                 {(
                   (activeTab === "movies"
                     ? [
@@ -1637,8 +1771,8 @@ export default function ConanDashboard({
                     type="button"
                     data-sfx="tab"
                     onClick={() => setCanonFilter(item.key)}
-                    className={`px-3 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer ${
-                      phoneMode ? "min-h-[40px] py-2" : "py-1.5"
+                    className={`px-3.5 text-xs font-medium rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
+                      phoneMode ? "min-h-[40px] py-2" : "py-1.5 rounded-lg"
                     } ${
                       canonFilter === item.key
                         ? "glass-btn-active text-white"
@@ -1717,7 +1851,7 @@ export default function ConanDashboard({
                 </button>
               )}
 
-              {(showEpisodesSection || showMoviesSection) && (
+              {(showEpisodesSection || showMoviesSection) && !isPhoneHomeClean && (
                 <button
                   type="button"
                   data-sfx="tab"
@@ -1833,7 +1967,7 @@ export default function ConanDashboard({
         )}
 
         {/* Collapsible Season & Movie Progress Tracker */}
-        {!showNewsSection && !showCharactersSection && !showStatsSection && showProgressTracker && (
+        {!isPhoneHomeClean && !showNewsSection && !showCharactersSection && !showStatsSection && showProgressTracker && (
           <Suspense fallback={null}>
             <SeasonMovieProgressTracker
               episodes={visibleEpisodes}
@@ -1932,22 +2066,24 @@ export default function ConanDashboard({
                 </p>
               </div>
 
-              <div className={`flex items-center gap-3 w-full ${phoneMode ? "" : "md:w-auto"}`}>
-                <div className={`relative flex-1 ${phoneMode ? "" : "md:w-72"}`}>
+              <div className={`flex items-center gap-2.5 w-full ${phoneMode ? "" : "md:w-auto"}`}>
+                <div className={`relative flex-1 group/news-search ${phoneMode ? "" : "md:w-72"}`}>
                   <input
                     type="text"
                     value={newsSearchQuery}
                     onChange={(e) => setNewsSearchQuery(e.target.value)}
                     placeholder={t(language, "newsSearchPlaceholder")}
-                    className="w-full glass-surface border border-white/15 focus:border-red-500/70 rounded-xl px-4 py-2.5 pr-10 text-sm text-white placeholder:text-slate-400 outline-none transition-colors"
+                    className={`w-full glass-surface border border-white/15 focus:border-red-500/90 focus:scale-[1.015] focus:shadow-[0_0_24px_-4px_rgba(220,38,38,0.48)] rounded-xl px-4 pr-10 text-white placeholder:text-slate-400 outline-none transition-all duration-200 origin-center ${
+                      phoneMode ? "min-h-[46px] py-3 text-base" : "py-2.5 text-sm"
+                    }`}
                   />
-                  <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-4 h-4 text-slate-400 group-focus-within/news-search:text-red-400 transition-colors absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setLanguage(language === "ar" ? "en" : "ar")}
-                  className="glass-btn inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-slate-100 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                  className="glass-btn min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-slate-100 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Globe className="w-3.5 h-3.5 text-red-400" />
                   <span>{t(language, "languageToggle")}</span>
@@ -2026,8 +2162,8 @@ export default function ConanDashboard({
           </section>
         )}
 
-        {/* Homepage Detective Conan Characters Showcase (Attached Portraits) */}
-        {activeTab === "all" && !searchQuery.trim() && showcaseCharacters.length > 0 && (
+        {/* Homepage Detective Conan Characters Showcase (Desktop Home only; Phone has dedicated Characters tab) */}
+        {activeTab === "all" && !phoneMode && !searchQuery.trim() && showcaseCharacters.length > 0 && (
           <section className="fade-up">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
               <div>
@@ -2059,7 +2195,7 @@ export default function ConanDashboard({
               </button>
             </div>
 
-            <div className={`flex gap-4 overflow-x-auto pb-3 hide-scrollbar ${phoneMode ? "snap-x snap-mandatory" : ""}`}>
+            <div className={`flex gap-3.5 overflow-x-auto pb-3 hide-scrollbar ${phoneMode ? "-mx-3.5 px-3.5 snap-x snap-mandatory" : "gap-4"}`}>
               {showcaseCharacters.map((char, idx) => {
                 const portrait = resolveImageKey(char.portraitImage, imageLibrary);
                 const cName = language === "ar" ? char.nameAr : char.nameEn;
@@ -2073,7 +2209,7 @@ export default function ConanDashboard({
                     style={{ animationDelay: `${(idx % 10) * 35}ms` }}
                     onClick={() => handleOpenCharacterDossier(char.id)}
                     className={`group flex-none glass-surface card-in card-lift border border-white/15 hover:border-red-500/60 rounded-2xl overflow-hidden cursor-pointer flex flex-col justify-between ${
-                      phoneMode ? "w-44 snap-start" : "w-52 sm:w-56"
+                      phoneMode ? "w-40 snap-start" : "w-52 sm:w-56"
                     }`}
                   >
                     <div>
@@ -2124,8 +2260,8 @@ export default function ConanDashboard({
           </section>
         )}
 
-        {/* Continue Watching Strip */}
-        {activeTab === "all" && !searchQuery.trim() && recentlyViewed.length > 0 && (
+        {/* Continue Watching Strip (Desktop Home only; Phone Home focuses on Features + Episodes) */}
+        {activeTab === "all" && !phoneMode && !searchQuery.trim() && recentlyViewed.length > 0 && (
           <section>
             <div className="flex items-center justify-between mb-5">
               <h2 className="text-lg sm:text-xl font-bold text-white">
@@ -2133,7 +2269,7 @@ export default function ConanDashboard({
               </h2>
             </div>
 
-            <div className={`flex gap-4 overflow-x-auto pb-2 hide-scrollbar ${phoneMode ? "snap-x snap-mandatory" : ""}`}>
+            <div className={`flex gap-3.5 overflow-x-auto pb-2 hide-scrollbar ${phoneMode ? "-mx-3.5 px-3.5 snap-x snap-mandatory" : "gap-4"}`}>
               {recentlyViewed.map((rv, index) => {
                 const sourceShow = rv.showId === "conan-movies" ? moviesShow : episodesShow;
                 const matchedEp = sourceShow?.episodes.find((e) => e.id === rv.id);
@@ -2236,8 +2372,8 @@ export default function ConanDashboard({
           </section>
         )}
 
-        {/* Saved Favorites Strip (Local Device Library) */}
-        {activeTab === "all" && !searchQuery.trim() && favoriteEntries.length > 0 && (
+        {/* Saved Favorites Strip (Desktop Home only; Phone opens Favorites via More/Filters) */}
+        {activeTab === "all" && !phoneMode && !searchQuery.trim() && favoriteEntries.length > 0 && (
           <section>
             <div className="flex items-center justify-between gap-3 mb-5">
               <div className="flex items-center gap-2.5">
@@ -2259,7 +2395,7 @@ export default function ConanDashboard({
               </button>
             </div>
 
-            <div className="flex gap-4 overflow-x-auto pb-2 hide-scrollbar">
+            <div className={`flex gap-3.5 overflow-x-auto pb-2 hide-scrollbar ${phoneMode ? "-mx-3.5 px-3.5 snap-x snap-mandatory" : "gap-4"}`}>
               {favoriteEntries.map(({ item: favItem, isMovie, collectionTitle }) => {
                 const numStr = isMovie
                   ? `${t(language, "movieLabel")} ${favItem.episodeNumber.toString().padStart(2, "0")}`
@@ -2271,7 +2407,7 @@ export default function ConanDashboard({
                     key={`fav-${favItem.id}`}
                     onClick={() => openStream(favItem, collectionTitle)}
                     className={`group flex-none text-start glass-surface card-lift border border-white/12 hover:border-red-500/55 rounded-2xl overflow-hidden cursor-pointer relative ${
-                      phoneMode ? "w-56" : "w-64"
+                      phoneMode ? "w-56 snap-start" : "w-64"
                     }`}
                   >
                     <div className="aspect-video w-full bg-black overflow-hidden relative">
@@ -2302,7 +2438,7 @@ export default function ConanDashboard({
                           toggleFavorite(favItem.id);
                           toast(t(language, "removedFav"));
                         }}
-                        className="absolute top-2 end-2 z-20 p-1.5 rounded-lg bg-black/75 hover:bg-red-600 border border-white/15 text-red-400 hover:text-white transition-colors cursor-pointer"
+                        className="absolute top-2 end-2 z-20 p-2 rounded-lg bg-black/75 hover:bg-red-600 border border-white/15 text-red-400 hover:text-white transition-colors cursor-pointer"
                         aria-label={t(language, "removedFav")}
                         title={t(language, "removedFav")}
                       >
@@ -2324,8 +2460,8 @@ export default function ConanDashboard({
           </section>
         )}
 
-        {/* News Room Preview Strip on Home Tab */}
-        {activeTab === "all" && !searchQuery.trim() && sortedNews.length > 0 && (
+        {/* News Room Preview Strip (Desktop Home only; Phone has News tab in More) */}
+        {activeTab === "all" && !phoneMode && !searchQuery.trim() && sortedNews.length > 0 && (
           <section>
             <div className="flex items-center justify-between gap-3 mb-5">
               <div className="flex items-center gap-2.5">
@@ -2344,9 +2480,11 @@ export default function ConanDashboard({
             </div>
 
             <div
-              className={`grid gap-4 ${
-                phoneMode ? "grid-cols-1" : "grid-cols-1 md:grid-cols-3"
-              }`}
+              className={
+                phoneMode
+                  ? "flex gap-3.5 overflow-x-auto pb-2 hide-scrollbar -mx-3.5 px-3.5 snap-x snap-mandatory"
+                  : "grid gap-4 grid-cols-1 md:grid-cols-3"
+              }
             >
               {sortedNews.slice(0, 3).map((item) => {
                 const thumb = resolveImageKey(item.image, imageLibrary);
@@ -2354,7 +2492,9 @@ export default function ConanDashboard({
                   <article
                     key={`home-news-${item.id}`}
                     onClick={() => setSelectedNewsItem(item)}
-                    className="group glass-surface card-lift border border-white/12 hover:border-red-500/55 rounded-2xl overflow-hidden flex flex-col cursor-pointer"
+                    className={`group glass-surface card-lift border border-white/12 hover:border-red-500/55 rounded-2xl overflow-hidden flex flex-col cursor-pointer ${
+                      phoneMode ? "w-[276px] flex-none snap-start" : ""
+                    }`}
                   >
                     {thumb && (
                       <div className="aspect-video w-full bg-black overflow-hidden">
@@ -2415,9 +2555,13 @@ export default function ConanDashboard({
               </div>
             ) : (
               <div
-                className={`grid gap-4 ${
-                  phoneMode ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"
-                }`}
+                className={
+                  phoneMode && activeTab === "all" && !searchQuery.trim()
+                    ? "flex gap-3.5 overflow-x-auto pb-2 hide-scrollbar -mx-3.5 px-3.5 snap-x snap-mandatory"
+                    : `grid gap-4 ${
+                        phoneMode ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"
+                      }`
+                }
               >
                 {filteredMovies.map((movie) => {
                   const movieNumLabel = `${t(language, "movieLabel")} ${movie.episodeNumber
@@ -2426,6 +2570,8 @@ export default function ConanDashboard({
                   const yearText = movie.releaseDate ? movie.releaseDate.slice(0, 4) : "";
                   const hasImage = Boolean(resolveImageKey(movie.coverImage, imageLibrary));
                   const movieState = getEpisodeWatchState(movie, watchedSet, progressMap);
+                  const isMobileHomeShelf =
+                    phoneMode && activeTab === "all" && !searchQuery.trim();
 
                   return (
                     <article
@@ -2433,7 +2579,9 @@ export default function ConanDashboard({
                       onClick={() =>
                         openStream(movie, moviesShow?.title || t(language, "featuredMoviesTitle"))
                       }
-                      className="group perf-card card-in card-lift glass-surface border border-white/12 hover:border-red-500/60 rounded-2xl overflow-hidden flex flex-col justify-between cursor-pointer"
+                      className={`group perf-card card-in card-lift glass-surface border border-white/12 hover:border-red-500/60 rounded-2xl overflow-hidden flex flex-col justify-between cursor-pointer ${
+                        isMobileHomeShelf ? "w-[76vw] max-w-[292px] flex-none snap-start" : ""
+                      }`}
                     >
                       <div>
                         <div className="aspect-video w-full bg-[#090D16] overflow-hidden relative">
@@ -2523,12 +2671,12 @@ export default function ConanDashboard({
                             )}
                           </div>
 
-                          <h3 className="text-sm sm:text-base font-bold text-white mt-1.5 line-clamp-2 group-hover:text-red-400 transition-colors">
+                          <h3 className="text-base sm:text-lg font-bold text-white mt-1.5 line-clamp-2 group-hover:text-red-400 transition-colors">
                             {movie.title}
                           </h3>
 
                           {movie.description && (
-                            <p className="text-xs text-slate-400 line-clamp-2 mt-2 leading-relaxed">
+                            <p className="text-sm text-slate-400 line-clamp-2 mt-2 leading-relaxed">
                               {movie.description}
                             </p>
                           )}
@@ -2538,11 +2686,12 @@ export default function ConanDashboard({
                             summary={episodeRatings[movie.id]}
                             onRate={onRateEpisode}
                             language={language}
+                            compact={phoneMode}
                           />
                         </div>
                       </div>
 
-                      <div className="px-4 pb-4 sm:px-5 sm:pb-5 pt-1 flex items-center gap-2">
+                      <div className={`px-4 pb-4 sm:px-5 sm:pb-5 pt-1 ${phoneMode ? "space-y-2" : "flex items-center gap-2"}`}>
                         <button
                           type="button"
                           data-sfx="deduction"
@@ -2553,8 +2702,8 @@ export default function ConanDashboard({
                               moviesShow?.title || t(language, "featuredMoviesTitle")
                             );
                           }}
-                          className={`glass-btn-active flex-1 inline-flex items-center justify-center gap-2 px-4 text-xs font-semibold text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
-                            phoneMode ? "min-h-[44px] py-2.5" : "py-2"
+                          className={`glass-btn-active inline-flex items-center justify-center gap-2 px-4 text-xs font-semibold text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
+                            phoneMode ? "w-full min-h-[44px] py-2.5" : "flex-1 py-2"
                           }`}
                         >
                           <Play className="w-3.5 h-3.5 fill-current" />
@@ -2565,129 +2714,131 @@ export default function ConanDashboard({
                           </span>
                         </button>
 
-                        <motion.button
-                          type="button"
-                          data-sfx="success"
-                          whileTap={prefersReduced ? undefined : { scale: 0.92 }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const nowWatched = toggleWatched(
-                              movie.id,
-                              parseDurationMinutes(movie.duration, true)
-                            );
-                            toast(
-                              t(
-                                language,
-                                nowWatched ? "markedWatchedToast" : "unmarkedWatchedToast"
-                              )
-                            );
-                          }}
-                          aria-pressed={movieState.completed}
-                          aria-label={t(
-                            language,
-                            movieState.completed ? "markAsUnwatched" : "markAsWatched"
-                          )}
-                          title={t(
-                            language,
-                            movieState.completed ? "markAsUnwatched" : "markAsWatched"
-                          )}
-                          className={`glass-btn inline-flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
-                            phoneMode ? "min-w-[44px] min-h-[44px] p-2.5" : "p-2"
-                          } ${
-                            movieState.completed
-                              ? "text-emerald-400 border-emerald-500/45 bg-emerald-600/15"
-                              : "text-slate-300 hover:text-emerald-300"
-                          }`}
-                        >
-                          <motion.span
-                            key={movieState.completed ? "movie-btn-done" : "movie-btn-idle"}
-                            initial={
-                              prefersReduced || !movieState.completed
-                                ? false
-                                : { scale: 0.68, opacity: 0.6 }
-                            }
-                            animate={{ scale: 1, opacity: 1 }}
-                            transition={{ type: "spring", stiffness: 440, damping: 22 }}
-                            className="inline-flex"
+                        <div className={phoneMode ? "grid grid-cols-4 gap-2" : "contents"}>
+                          <motion.button
+                            type="button"
+                            data-sfx="success"
+                            whileTap={prefersReduced ? undefined : { scale: 0.92 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const nowWatched = toggleWatched(
+                                movie.id,
+                                parseDurationMinutes(movie.duration, true)
+                              );
+                              toast(
+                                t(
+                                  language,
+                                  nowWatched ? "markedWatchedToast" : "unmarkedWatchedToast"
+                                )
+                              );
+                            }}
+                            aria-pressed={movieState.completed}
+                            aria-label={t(
+                              language,
+                              movieState.completed ? "markAsUnwatched" : "markAsWatched"
+                            )}
+                            title={t(
+                              language,
+                              movieState.completed ? "markAsUnwatched" : "markAsWatched"
+                            )}
+                            className={`glass-btn inline-flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
+                              phoneMode ? "min-h-[42px] w-full p-2" : "p-2"
+                            } ${
+                              movieState.completed
+                                ? "text-emerald-400 border-emerald-500/45 bg-emerald-600/15"
+                                : "text-slate-300 hover:text-emerald-300"
+                            }`}
                           >
-                            <CheckCircle2 className="w-4 h-4" />
-                          </motion.span>
-                        </motion.button>
+                            <motion.span
+                              key={movieState.completed ? "movie-btn-done" : "movie-btn-idle"}
+                              initial={
+                                prefersReduced || !movieState.completed
+                                  ? false
+                                  : { scale: 0.68, opacity: 0.6 }
+                              }
+                              animate={{ scale: 1, opacity: 1 }}
+                              transition={{ type: "spring", stiffness: 440, damping: 22 }}
+                              className="inline-flex"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                            </motion.span>
+                          </motion.button>
 
-                        <button
-                          type="button"
-                          data-sfx="success"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleCopyShareLink(movie.id);
-                          }}
-                          aria-label={t(language, "copyLink")}
-                          title={t(language, "copyLink")}
-                          className={`glass-btn inline-flex items-center justify-center rounded-xl cursor-pointer shrink-0 ${
-                            phoneMode ? "min-w-[44px] min-h-[44px] p-2.5" : "p-2"
-                          } ${
-                            copiedLinkId === movie.id
-                              ? "text-emerald-400 border-emerald-500/45 bg-emerald-600/15"
-                              : "text-slate-300 hover:text-white"
-                          }`}
-                        >
-                          {copiedLinkId === movie.id ? (
-                            <Check className="w-4 h-4" />
-                          ) : (
-                            <Share2 className="w-4 h-4" />
-                          )}
-                        </button>
+                          <button
+                            type="button"
+                            data-sfx="click"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setNotesModalTarget({
+                                episode: movie,
+                                collectionTitle:
+                                  moviesShow?.title || t(language, "featuredMoviesTitle"),
+                              });
+                            }}
+                            aria-label={t(language, "episodeWatchNotesBtn")}
+                            title={t(language, "episodeWatchNotesBtn")}
+                            className={`glass-btn inline-flex items-center justify-center gap-1 rounded-xl cursor-pointer shrink-0 ${
+                              phoneMode ? "min-h-[42px] w-full px-2 py-2" : "px-2 py-2"
+                            } ${
+                              (noteCountsByEpisodeId[movie.id] || 0) > 0
+                                ? "text-amber-300 border-amber-500/45 bg-amber-500/15"
+                                : "text-slate-300 hover:text-amber-300"
+                            }`}
+                          >
+                            <FileText className="w-4 h-4" />
+                            {(noteCountsByEpisodeId[movie.id] || 0) > 0 && (
+                              <span className="text-[11px] font-mono font-bold tabular-nums">
+                                {noteCountsByEpisodeId[movie.id]}
+                              </span>
+                            )}
+                          </button>
 
-                        <button
-                          type="button"
-                          data-sfx="click"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setNotesModalTarget({
-                              episode: movie,
-                              collectionTitle:
-                                moviesShow?.title || t(language, "featuredMoviesTitle"),
-                            });
-                          }}
-                          aria-label={t(language, "episodeWatchNotesBtn")}
-                          title={t(language, "episodeWatchNotesBtn")}
-                          className={`glass-btn inline-flex items-center justify-center gap-1 rounded-xl cursor-pointer shrink-0 ${
-                            phoneMode ? "min-w-[44px] min-h-[44px] px-2.5 py-2.5" : "px-2 py-2"
-                          } ${
-                            (noteCountsByEpisodeId[movie.id] || 0) > 0
-                              ? "text-amber-300 border-amber-500/45 bg-amber-500/15"
-                              : "text-slate-300 hover:text-amber-300"
-                          }`}
-                        >
-                          <FileText className="w-4 h-4" />
-                          {(noteCountsByEpisodeId[movie.id] || 0) > 0 && (
-                            <span className="text-[11px] font-mono font-bold tabular-nums">
-                              {noteCountsByEpisodeId[movie.id]}
-                            </span>
-                          )}
-                        </button>
+                          <button
+                            type="button"
+                            data-sfx="success"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const added = toggleFavorite(movie.id);
+                              toast(t(language, added ? "addedFav" : "removedFav"));
+                            }}
+                            aria-pressed={favorites.includes(movie.id)}
+                            aria-label={t(language, "favorites")}
+                            title={t(language, "favorites")}
+                            className={`glass-btn inline-flex items-center justify-center rounded-xl cursor-pointer shrink-0 ${
+                              phoneMode ? "min-h-[42px] w-full p-2" : "p-2"
+                            } ${
+                              favorites.includes(movie.id)
+                                ? "text-red-400 border-red-500/50 bg-red-600/20"
+                                : "text-slate-300 hover:text-white"
+                            }`}
+                          >
+                            <Heart className={`w-4 h-4 ${favorites.includes(movie.id) ? "fill-current" : ""}`} />
+                          </button>
 
-                        <button
-                          type="button"
-                          data-sfx="success"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const added = toggleFavorite(movie.id);
-                            toast(t(language, added ? "addedFav" : "removedFav"));
-                          }}
-                          aria-pressed={favorites.includes(movie.id)}
-                          aria-label={t(language, "favorites")}
-                          title={t(language, "favorites")}
-                          className={`glass-btn inline-flex items-center justify-center rounded-xl cursor-pointer shrink-0 ${
-                            phoneMode ? "min-w-[44px] min-h-[44px] p-2.5" : "p-2"
-                          } ${
-                            favorites.includes(movie.id)
-                              ? "text-red-400 border-red-500/50 bg-red-600/20"
-                              : "text-slate-300 hover:text-white"
-                          }`}
-                        >
-                          <Heart className={`w-4 h-4 ${favorites.includes(movie.id) ? "fill-current" : ""}`} />
-                        </button>
+                          <button
+                            type="button"
+                            data-sfx="success"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleCopyShareLink(movie.id);
+                            }}
+                            aria-label={t(language, "copyLink")}
+                            title={t(language, "copyLink")}
+                            className={`glass-btn inline-flex items-center justify-center rounded-xl cursor-pointer shrink-0 ${
+                              phoneMode ? "min-h-[42px] w-full p-2" : "p-2"
+                            } ${
+                              copiedLinkId === movie.id
+                                ? "text-emerald-400 border-emerald-500/45 bg-emerald-600/15"
+                                : "text-slate-300 hover:text-white"
+                            }`}
+                          >
+                            {copiedLinkId === movie.id ? (
+                              <Check className="w-4 h-4" />
+                            ) : (
+                              <Share2 className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
                       </div>
                     </article>
                   );
@@ -2702,14 +2853,16 @@ export default function ConanDashboard({
           <section>
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
               <div>
-                <h2 className="text-2xl font-bold text-white">
+                <h2 className={`${isPhoneHomeClean ? "text-xl" : "text-2xl"} font-bold text-white`}>
                   {activeTab === "specials"
                     ? t(language, "navSpecials")
                     : t(language, "episodesArchiveTitle")}
                 </h2>
-                <p className="text-sm text-slate-400 mt-1">
-                  {t(language, "episodesArchiveSubtitle")}
-                </p>
+                {!isPhoneHomeClean && (
+                  <p className="text-sm text-slate-400 mt-1">
+                    {t(language, "episodesArchiveSubtitle")}
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-slate-400 tabular-nums">
@@ -2779,141 +2932,248 @@ export default function ConanDashboard({
                       key={ep.id}
                       className="group perf-card card-in card-lift glass-surface border border-white/12 hover:border-red-500/55 rounded-2xl overflow-hidden flex flex-col justify-between"
                     >
-                      <div>
-                        {/* 16:9 Thumbnail / Key Input Slot */}
-                        <div
-                          onClick={() =>
-                            openStream(ep, episodesShow?.title || t(language, "episodes"))
-                          }
-                          className="aspect-video w-full bg-[#090D16] overflow-hidden relative cursor-pointer"
-                        >
-                          <ImageKeySlot
-                            src={ep.coverImage}
-                            alt={ep.title}
-                            numberLabel={epLabel}
-                            variant="episode"
-                            canEditKey={canManage}
-                            onSaveKey={(key) => onUpdateEpisode(ep.id, { coverImage: key })}
-                            imageLibrary={imageLibrary}
-                            language={language}
-                          />
-                          {hasImage && (
-                            <>
-                              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent pointer-events-none" />
-                              <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
-                                <span className="w-11 h-11 rounded-full bg-red-600 text-white flex items-center justify-center shadow-lg">
-                                  <Play className="w-4 h-4 fill-current" />
-                                </span>
-                              </div>
-                            </>
-                          )}
-                          {epState.progressPct > 0 && (
-                            <div className="absolute inset-x-0 bottom-0 h-1 bg-black/75 pointer-events-none">
-                              <motion.div
-                                className={`h-full transition-colors duration-300 ${
-                                  epState.completed ? "bg-emerald-500" : "bg-red-500"
-                                }`}
-                                initial={false}
-                                animate={{ width: `${epState.progressPct}%` }}
-                                transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                      {phoneMode ? (
+                        /* Mobile-First Compact Horizontal Media Row Card */
+                        <div className="p-3.5 space-y-2.5">
+                          <div className="flex items-start gap-3">
+                            <div
+                              onClick={() =>
+                                openStream(ep, episodesShow?.title || t(language, "episodes"))
+                              }
+                              className="w-[136px] sm:w-36 aspect-video rounded-xl bg-[#090D16] overflow-hidden relative shrink-0 cursor-pointer border border-white/15 ring-1 ring-white/5 shadow-lg"
+                            >
+                              <ImageKeySlot
+                                src={ep.coverImage}
+                                alt={ep.title}
+                                numberLabel={epLabel}
+                                variant="episode"
+                                canEditKey={canManage}
+                                onSaveKey={(key) => onUpdateEpisode(ep.id, { coverImage: key })}
+                                imageLibrary={imageLibrary}
+                                language={language}
                               />
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Unboxed Metadata + Content */}
-                        <div className="p-4 sm:p-5">
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400 font-mono tabular-nums">
-                            <span className="text-red-500 font-semibold">{epLabel}</span>
-                            <AnimatePresence mode="wait" initial={false}>
-                              {epState.completed ? (
-                                <motion.span
-                                  key="ep-meta-done"
-                                  initial={prefersReduced ? false : { scale: 0.6, opacity: 0 }}
-                                  animate={{ scale: 1, opacity: 1 }}
-                                  exit={prefersReduced ? { opacity: 0 } : { scale: 0.75, opacity: 0 }}
-                                  transition={{ type: "spring", stiffness: 420, damping: 24 }}
-                                  className="inline-flex shrink-0"
-                                >
-                                  <CheckCircle2
-                                    className="w-3.5 h-3.5 text-emerald-400"
-                                    aria-label={t(language, "watchStatusWatched")}
-                                  />
-                                </motion.span>
-                              ) : epState.progressPct > 0 ? (
-                                <span key="ep-meta-pct" className="inline-flex items-center gap-1.5">
-                                  <span aria-hidden="true">·</span>
-                                  <span className="text-red-400 font-semibold">
-                                    {epState.progressPct}%
+                              {hasImage && (
+                                <>
+                                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent pointer-events-none" />
+                                  <span className="absolute bottom-1.5 end-1.5 w-7 h-7 rounded-full bg-red-600/95 text-white flex items-center justify-center shadow-[0_0_12px_rgba(220,38,38,0.65)] ring-1 ring-white/25 pointer-events-none">
+                                    <Play className="w-3 h-3 fill-current" />
                                   </span>
+                                </>
+                              )}
+                              {epState.progressPct > 0 && (
+                                <div className="absolute inset-x-0 bottom-0 h-1 bg-black/75 pointer-events-none">
+                                  <motion.div
+                                    className={`h-full transition-colors duration-300 ${
+                                      epState.completed ? "bg-emerald-500" : "bg-red-500"
+                                    }`}
+                                    initial={false}
+                                    animate={{ width: `${epState.progressPct}%` }}
+                                    transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                                  />
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400 font-mono tabular-nums">
+                                <span className="px-2 py-0.5 rounded-md bg-red-500/15 border border-red-500/30 text-red-400 font-bold leading-tight">
+                                  {epLabel}
                                 </span>
-                              ) : null}
-                            </AnimatePresence>
-                            {ep.type && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span>{translateEpisodeType(ep.type, language)}</span>
-                              </>
-                            )}
-                            {ep.duration && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="inline-flex items-center gap-1">
-                                  <Clock className="w-3 h-3" />
-                                  {ep.duration}
-                                </span>
-                              </>
-                            )}
-                            {canManage && ep.status === "draft" && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="text-red-400">مسودة</span>
-                              </>
-                            )}
+                                <AnimatePresence mode="wait" initial={false}>
+                                  {epState.completed ? (
+                                    <motion.span
+                                      key="ep-meta-done-mob"
+                                      initial={prefersReduced ? false : { scale: 0.6, opacity: 0 }}
+                                      animate={{ scale: 1, opacity: 1 }}
+                                      exit={prefersReduced ? { opacity: 0 } : { scale: 0.75, opacity: 0 }}
+                                      transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                                      className="inline-flex shrink-0"
+                                    >
+                                      <CheckCircle2
+                                        className="w-3.5 h-3.5 text-emerald-400"
+                                        aria-label={t(language, "watchStatusWatched")}
+                                      />
+                                    </motion.span>
+                                  ) : epState.progressPct > 0 ? (
+                                    <span key="ep-meta-pct-mob" className="text-red-400 font-semibold">
+                                      · {epState.progressPct}%
+                                    </span>
+                                  ) : null}
+                                </AnimatePresence>
+                                {ep.duration && (
+                                  <span className="inline-flex items-center gap-1 text-slate-400">
+                                    <Clock className="w-3 h-3 text-slate-500" />
+                                    <span>{ep.duration}</span>
+                                  </span>
+                                )}
+                              </div>
+
+                              <h3
+                                onClick={() =>
+                                  openStream(ep, episodesShow?.title || t(language, "episodes"))
+                                }
+                                className="text-sm sm:text-base font-bold text-white mt-1.5 line-clamp-2 leading-snug group-hover:text-red-300 transition-colors cursor-pointer"
+                              >
+                                {ep.title}
+                              </h3>
+
+                              {ep.description && (
+                                <p className="text-xs text-slate-400 line-clamp-1 mt-1">
+                                  {ep.description}
+                                </p>
+                              )}
+                            </div>
                           </div>
 
-                          <h3
+                          <div className="pt-1.5 border-t border-white/[0.06]">
+                            <CardDualRating
+                              episodeId={ep.id}
+                              summary={episodeRatings[ep.id]}
+                              onRate={onRateEpisode}
+                              language={language}
+                              compact
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          {/* 16:9 Thumbnail / Key Input Slot */}
+                          <div
                             onClick={() =>
                               openStream(ep, episodesShow?.title || t(language, "episodes"))
                             }
-                            className="text-base font-bold text-white mt-2 line-clamp-1 group-hover:text-red-400 transition-colors cursor-pointer"
+                            className="aspect-video w-full bg-[#090D16] overflow-hidden relative cursor-pointer border-b border-white/10"
                           >
-                            {ep.title}
-                          </h3>
+                            <ImageKeySlot
+                              src={ep.coverImage}
+                              alt={ep.title}
+                              numberLabel={epLabel}
+                              variant="episode"
+                              canEditKey={canManage}
+                              onSaveKey={(key) => onUpdateEpisode(ep.id, { coverImage: key })}
+                              imageLibrary={imageLibrary}
+                              language={language}
+                            />
+                            {hasImage && (
+                              <>
+                                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent pointer-events-none" />
+                                <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
+                                  <span className="w-12 h-12 rounded-full bg-red-600/95 text-white flex items-center justify-center shadow-[0_0_24px_rgba(220,38,38,0.7)] ring-1 ring-white/25">
+                                    <Play className="w-4 h-4 fill-current" />
+                                  </span>
+                                </div>
+                              </>
+                            )}
+                            {epState.progressPct > 0 && (
+                              <div className="absolute inset-x-0 bottom-0 h-1 bg-black/75 pointer-events-none">
+                                <motion.div
+                                  className={`h-full transition-colors duration-300 ${
+                                    epState.completed ? "bg-emerald-500" : "bg-red-500"
+                                  }`}
+                                  initial={false}
+                                  animate={{ width: `${epState.progressPct}%` }}
+                                  transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                                />
+                              </div>
+                            )}
+                          </div>
 
-                          {ep.description && (
-                            <p className="text-xs text-slate-400 line-clamp-2 mt-2 leading-relaxed">
-                              {ep.description}
-                            </p>
-                          )}
-
-                          {(ep.releaseDate || ep.staff) && (
-                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 mt-3 font-mono tabular-nums">
-                              {ep.releaseDate && <span>{ep.releaseDate}</span>}
-                              {ep.releaseDate && ep.staff && <span aria-hidden="true">·</span>}
-                              {ep.staff && <span className="truncate">{ep.staff}</span>}
+                          {/* Unboxed Metadata + Content */}
+                          <div className="p-4 sm:p-5">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400 font-mono tabular-nums">
+                              <span className="px-2 py-0.5 rounded-md bg-red-500/15 border border-red-500/30 text-red-400 font-bold">
+                                {epLabel}
+                              </span>
+                              <AnimatePresence mode="wait" initial={false}>
+                                {epState.completed ? (
+                                  <motion.span
+                                    key="ep-meta-done"
+                                    initial={prefersReduced ? false : { scale: 0.6, opacity: 0 }}
+                                    animate={{ scale: 1, opacity: 1 }}
+                                    exit={prefersReduced ? { opacity: 0 } : { scale: 0.75, opacity: 0 }}
+                                    transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                                    className="inline-flex shrink-0"
+                                  >
+                                    <CheckCircle2
+                                      className="w-3.5 h-3.5 text-emerald-400"
+                                      aria-label={t(language, "watchStatusWatched")}
+                                    />
+                                  </motion.span>
+                                ) : epState.progressPct > 0 ? (
+                                  <span key="ep-meta-pct" className="inline-flex items-center gap-1.5">
+                                    <span aria-hidden="true">·</span>
+                                    <span className="text-red-400 font-semibold">
+                                      {epState.progressPct}%
+                                    </span>
+                                  </span>
+                                ) : null}
+                              </AnimatePresence>
+                              {ep.type && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{translateEpisodeType(ep.type, language)}</span>
+                                </>
+                              )}
+                              {ep.duration && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock className="w-3 h-3 text-slate-500" />
+                                    {ep.duration}
+                                  </span>
+                                </>
+                              )}
+                              {canManage && ep.status === "draft" && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-red-400">مسودة</span>
+                                </>
+                              )}
                             </div>
-                          )}
 
-                          <CardDualRating
-                            episodeId={ep.id}
-                            summary={episodeRatings[ep.id]}
-                            onRate={onRateEpisode}
-                            language={language}
-                          />
+                            <h3
+                              onClick={() =>
+                                openStream(ep, episodesShow?.title || t(language, "episodes"))
+                              }
+                              className="text-base sm:text-lg font-bold text-white mt-2 line-clamp-1 group-hover:text-red-400 transition-colors cursor-pointer"
+                            >
+                              {ep.title}
+                            </h3>
+
+                            {ep.description && (
+                              <p className="text-sm text-slate-400 line-clamp-2 mt-2 leading-relaxed">
+                                {ep.description}
+                              </p>
+                            )}
+
+                            {(ep.releaseDate || ep.staff) && (
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-3 font-mono tabular-nums">
+                                {ep.releaseDate && <span>{ep.releaseDate}</span>}
+                                {ep.releaseDate && ep.staff && <span aria-hidden="true">·</span>}
+                                {ep.staff && <span className="truncate">{ep.staff}</span>}
+                              </div>
+                            )}
+
+                            <CardDualRating
+                              episodeId={ep.id}
+                              summary={episodeRatings[ep.id]}
+                              onRate={onRateEpisode}
+                              language={language}
+                            />
+                          </div>
                         </div>
-                      </div>
+                      )}
 
-                      {/* Clean Glass Action Row */}
-                      <div className="px-4 pb-4 sm:px-5 sm:pb-5 pt-2 flex items-center gap-2">
+                      {/* Clean Glass Action Area (1-row ergonomic mobile bar / single-row desktop) */}
+                      <div className={`${phoneMode ? "px-3 pb-3 pt-0 flex items-center gap-1.5" : "px-4 pb-4 sm:px-5 sm:pb-5 pt-2 flex items-center gap-2"}`}>
                         <button
                           type="button"
                           data-sfx="deduction"
                           onClick={() =>
                             openStream(ep, episodesShow?.title || t(language, "episodes"))
                           }
-                          className={`glass-btn-active flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
-                            phoneMode ? "min-h-[44px]" : ""
+                          className={`glass-btn-active flex-1 inline-flex items-center justify-center gap-2 px-3.5 text-xs font-semibold text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
+                            phoneMode ? "min-h-[42px] py-2" : "py-2.5"
                           }`}
                         >
                           <Play className="w-3.5 h-3.5 fill-current" />
@@ -2949,8 +3209,8 @@ export default function ConanDashboard({
                             language,
                             epState.completed ? "markAsUnwatched" : "markAsWatched"
                           )}
-                          className={`glass-btn inline-flex items-center justify-center p-2.5 rounded-xl transition-colors cursor-pointer shrink-0 ${
-                            phoneMode ? "min-w-[44px] min-h-[44px]" : ""
+                          className={`glass-btn inline-flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
+                            phoneMode ? "min-w-[42px] min-h-[42px] p-2" : "p-2.5"
                           } ${
                             epState.completed
                               ? "text-emerald-400 border-emerald-500/45 bg-emerald-600/15"
@@ -2974,27 +3234,6 @@ export default function ConanDashboard({
 
                         <button
                           type="button"
-                          data-sfx="success"
-                          onClick={() => void handleCopyShareLink(ep.id)}
-                          aria-label={t(language, "copyLink")}
-                          title={t(language, "copyLink")}
-                          className={`glass-btn inline-flex items-center justify-center p-2.5 rounded-xl cursor-pointer shrink-0 ${
-                            phoneMode ? "min-w-[44px] min-h-[44px]" : ""
-                          } ${
-                            copiedLinkId === ep.id
-                              ? "text-emerald-400 border-emerald-500/45 bg-emerald-600/15"
-                              : "text-slate-300 hover:text-white"
-                          }`}
-                        >
-                          {copiedLinkId === ep.id ? (
-                            <Check className="w-4 h-4" />
-                          ) : (
-                            <Share2 className="w-4 h-4" />
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
                           data-sfx="click"
                           onClick={() =>
                             setNotesModalTarget({
@@ -3004,8 +3243,8 @@ export default function ConanDashboard({
                           }
                           aria-label={t(language, "episodeWatchNotesBtn")}
                           title={t(language, "episodeWatchNotesBtn")}
-                          className={`glass-btn inline-flex items-center justify-center gap-1 p-2.5 rounded-xl cursor-pointer shrink-0 ${
-                            phoneMode ? "min-w-[44px] min-h-[44px]" : ""
+                          className={`glass-btn inline-flex items-center justify-center gap-1 rounded-xl cursor-pointer shrink-0 ${
+                            phoneMode ? "min-w-[42px] min-h-[42px] px-2.5 py-2" : "p-2.5"
                           } ${
                             (noteCountsByEpisodeId[ep.id] || 0) > 0
                               ? "text-amber-300 border-amber-500/45 bg-amber-500/15"
@@ -3014,7 +3253,7 @@ export default function ConanDashboard({
                         >
                           <FileText className="w-4 h-4" />
                           {(noteCountsByEpisodeId[ep.id] || 0) > 0 && (
-                            <span className="text-[11px] font-mono font-bold tabular-nums">
+                            <span className="text-xs font-mono font-bold tabular-nums">
                               {noteCountsByEpisodeId[ep.id]}
                             </span>
                           )}
@@ -3030,8 +3269,8 @@ export default function ConanDashboard({
                           aria-pressed={favorites.includes(ep.id)}
                           aria-label={t(language, "favorites")}
                           title={t(language, "favorites")}
-                          className={`glass-btn inline-flex items-center justify-center p-2.5 rounded-xl cursor-pointer shrink-0 ${
-                            phoneMode ? "min-w-[44px] min-h-[44px]" : ""
+                          className={`glass-btn inline-flex items-center justify-center rounded-xl cursor-pointer shrink-0 ${
+                            phoneMode ? "min-w-[42px] min-h-[42px] p-2" : "p-2.5"
                           } ${
                             favorites.includes(ep.id)
                               ? "text-red-400 border-red-500/50 bg-red-600/20"
@@ -3041,18 +3280,40 @@ export default function ConanDashboard({
                           <Heart className={`w-4 h-4 ${favorites.includes(ep.id) ? "fill-current" : ""}`} />
                         </button>
 
+                        <button
+                          type="button"
+                          data-sfx="success"
+                          onClick={() => void handleCopyShareLink(ep.id)}
+                          aria-label={t(language, "copyLink")}
+                          title={t(language, "copyLink")}
+                          className={`glass-btn inline-flex items-center justify-center rounded-xl cursor-pointer shrink-0 ${
+                            phoneMode ? "min-w-[42px] min-h-[42px] p-2" : "p-2.5"
+                          } ${
+                            copiedLinkId === ep.id
+                              ? "text-emerald-400 border-emerald-500/45 bg-emerald-600/15"
+                              : "text-slate-300 hover:text-white"
+                          }`}
+                        >
+                          {copiedLinkId === ep.id ? (
+                            <Check className="w-4 h-4" />
+                          ) : (
+                            <Share2 className="w-4 h-4" />
+                          )}
+                        </button>
+
                         {downloadUrl && (
                           <a
                             href={downloadUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className={`glass-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-slate-200 hover:text-white rounded-xl whitespace-nowrap shrink-0 ${
-                              phoneMode ? "min-h-[44px]" : ""
+                            className={`glass-btn inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-200 hover:text-white rounded-xl whitespace-nowrap shrink-0 ${
+                              phoneMode ? "min-w-[42px] min-h-[42px] p-2" : "px-3.5 py-2.5"
                             }`}
+                            aria-label={t(language, "download")}
                             title={t(language, "download")}
                           >
-                            <Download className="w-3.5 h-3.5 text-red-400" />
-                            <span>{t(language, "download")}</span>
+                            <Download className="w-4 h-4 text-red-400" />
+                            {!phoneMode && <span>{t(language, "download")}</span>}
                           </a>
                         )}
                       </div>
@@ -3086,15 +3347,6 @@ export default function ConanDashboard({
                   </div>
                 )}
           </section>
-        )}
-
-        {/* Notifications & Email Alerts Settings Section on Home */}
-        {activeTab === "all" && !searchQuery.trim() && (
-          <NotificationSettingsSection
-            language={language}
-            phoneMode={phoneMode}
-            memberUser={memberUser}
-          />
         )}
       </div>
     </div>

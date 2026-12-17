@@ -3339,78 +3339,203 @@ app.post("/api/news/sync", requireRole(["admin", "moderator"]), (req, res) => {
   }
 });
 
-app.get("/api/shows", async (_req, res) => {
-  try {
-    let shows = db.prepare("SELECT * FROM shows").all() as any[];
-    let news = db.prepare("SELECT * FROM news").all() as any[];
-    const spreadsheetId = process.env.VITE_SPREADSHEET_ID || "";
+async function loadShowsAndNewsFromDb() {
+  let shows = db.prepare("SELECT * FROM shows").all() as any[];
+  let news = db.prepare("SELECT * FROM news").all() as any[];
+  const spreadsheetId = process.env.VITE_SPREADSHEET_ID || "";
 
-    if (shows.length === 0 && spreadsheetId) {
-      await forceSyncFromGoogleSheets(spreadsheetId);
-      shows = db.prepare("SELECT * FROM shows").all() as any[];
-      news = db.prepare("SELECT * FROM news").all() as any[];
+  if (shows.length === 0 && spreadsheetId) {
+    await forceSyncFromGoogleSheets(spreadsheetId);
+    shows = db.prepare("SELECT * FROM shows").all() as any[];
+    news = db.prepare("SELECT * FROM news").all() as any[];
+  }
+
+  const deletedRows = db.prepare("SELECT id FROM deleted_episodes").all() as Array<{ id: string }>;
+  const deletedSet = new Set(deletedRows.map((r) => r.id));
+  const episodes = (db.prepare("SELECT * FROM episodes").all() as any[]).filter(
+    (ep) => !deletedSet.has(ep.id)
+  );
+  const parsedEpisodes = episodes.map((ep) => {
+    let watch = [];
+    let download = [];
+    try {
+      watch = ep.watchLinks ? JSON.parse(ep.watchLinks) : [];
+    } catch {
+      watch = [];
+    }
+    try {
+      download = ep.downloadLinks ? JSON.parse(ep.downloadLinks) : [];
+    } catch {
+      download = [];
     }
 
-    const deletedRows = db.prepare("SELECT id FROM deleted_episodes").all() as Array<{ id: string }>;
-    const deletedSet = new Set(deletedRows.map((r) => r.id));
-    const episodes = (db.prepare("SELECT * FROM episodes").all() as any[]).filter(
-      (ep) => !deletedSet.has(ep.id)
-    );
-    const parsedEpisodes = episodes.map((ep) => {
-      let watch = [];
-      let download = [];
-      try {
-        watch = ep.watchLinks ? JSON.parse(ep.watchLinks) : [];
-      } catch {
-        watch = [];
-      }
-      try {
-        download = ep.downloadLinks ? JSON.parse(ep.downloadLinks) : [];
-      } catch {
-        download = [];
-      }
+    return {
+      ...ep,
+      watchLinks: watch,
+      downloadLinks: download,
+      link: ep.videoUrl || ep.link || "",
+      coverImage: sanitizeUrlInput(ep.coverImage),
+      duration: ep.duration || "",
+      releaseDate: ep.releaseDate || "",
+      status: ep.status || "published",
+      adminNotes: ep.adminNotes || "",
+      orderIndex: ep.orderIndex !== undefined ? ep.orderIndex : 0,
+      arc: ep.arc || "",
+    };
+  });
 
-      return {
-        ...ep,
-        watchLinks: watch,
-        downloadLinks: download,
-        link: ep.videoUrl || ep.link || "",
-        coverImage: sanitizeUrlInput(ep.coverImage),
-        duration: ep.duration || "",
-        releaseDate: ep.releaseDate || "",
-        status: ep.status || "published",
-        adminNotes: ep.adminNotes || "",
-        orderIndex: ep.orderIndex !== undefined ? ep.orderIndex : 0,
-        arc: ep.arc || "",
+  const showsWithEpisodes = shows.map((show) => {
+    const parsedGenres =
+      typeof show.genres === "string"
+        ? show.genres
+            .split(",")
+            .map((g: string) => g.trim())
+            .filter(Boolean)
+        : show.genres || ["المحقق كونان"];
+
+    return {
+      ...show,
+      coverImage: sanitizeUrlInput(show.coverImage),
+      genres: parsedGenres,
+      episodes: parsedEpisodes
+        .filter((ep) => ep.showId === show.id)
+        .sort((a, b) => {
+          if (a.orderIndex !== undefined && b.orderIndex !== undefined && a.orderIndex !== b.orderIndex) {
+            return a.orderIndex - b.orderIndex;
+          }
+          if (a.seasonNumber !== b.seasonNumber) return a.seasonNumber - b.seasonNumber;
+          return a.episodeNumber - b.episodeNumber;
+        }),
+    };
+  });
+
+  return { shows: showsWithEpisodes, news };
+}
+
+app.get("/api/bootstrap", async (req, res) => {
+  try {
+    const adminEnv = Boolean((process.env.ADMIN_PASSCODE || "").trim());
+    const adminRow = getSecurityRow("admin_auth");
+    const modRow = ensureModeratorRowDefaults();
+    const securityStatus = {
+      adminConfigured: adminEnv || Boolean(adminRow?.codeHash),
+      adminManagedByEnv: adminEnv,
+      moderatorConfigured: Boolean(modRow?.codeHash),
+      autoRotateEnabled: modRow?.autoRotateEnabled === 1,
+      rotationIntervalMinutes: Number(modRow?.rotationIntervalMinutes) || DEFAULT_INTERVAL_MINUTES,
+      lastRotatedAt: modRow?.lastRotatedAt || null,
+      nextRotationAt: modRow?.nextRotationAt || null,
+      smtpConfigured: isSmtpConfigured(),
+    };
+
+    const platformRow = db
+      .prepare(
+        "SELECT heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage, updatedAt FROM platform_config WHERE id = 'default'"
+      )
+      .get() as
+      | {
+          heroTitleAr: string;
+          heroTitleEn: string;
+          heroDescAr: string;
+          heroDescEn: string;
+          heroImage: string;
+          updatedAt: number;
+        }
+      | undefined;
+
+    const platformConfig = platformRow
+      ? {
+          heroTitleAr: platformRow.heroTitleAr,
+          heroTitleEn: platformRow.heroTitleEn,
+          heroDescAr: platformRow.heroDescAr,
+          heroDescEn: platformRow.heroDescEn,
+          heroImage: sanitizeUrlInput(platformRow.heroImage),
+        }
+      : null;
+
+    const images = db
+      .prepare("SELECT key, label, url, updatedAt FROM image_library ORDER BY updatedAt DESC")
+      .all();
+
+    const triviaRows = db
+      .prepare("SELECT * FROM trivia_questions WHERE isActive = 1 ORDER BY createdAt DESC")
+      .all();
+
+    const characterRows = db
+      .prepare("SELECT * FROM characters ORDER BY featured DESC, sortOrder ASC, createdAt ASC")
+      .all();
+
+    const existingVoterToken = readVoterTokenFromReq(req);
+    const existingVoter = existingVoterToken ? verifyVoterToken(existingVoterToken) : null;
+    const voterToken = existingVoter
+      ? existingVoterToken
+      : signVoterToken(crypto.randomBytes(16).toString("hex"));
+    const voter = existingVoter || verifyVoterToken(voterToken);
+
+    const aggregateRows = db
+      .prepare(
+        "SELECT episodeId, ROUND(AVG(rating), 2) AS avgRating, COUNT(*) AS voteCount FROM episode_ratings GROUP BY episodeId"
+      )
+      .all() as Array<{ episodeId: string; avgRating: number; voteCount: number }>;
+
+    const myRows = voter
+      ? (db
+          .prepare("SELECT episodeId, rating FROM episode_ratings WHERE raterId = ?")
+          .all(voter.raterId) as Array<{ episodeId: string; rating: number }>)
+      : [];
+
+    const myMap = new Map<string, number>();
+    for (const r of myRows) {
+      myMap.set(String(r.episodeId), Number(r.rating));
+    }
+
+    const ratings: Record<string, { average: number; count: number; myRating: number | null }> = {};
+    for (const row of aggregateRows) {
+      const epId = String(row.episodeId);
+      ratings[epId] = {
+        average: Number(row.avgRating) || 0,
+        count: Number(row.voteCount) || 0,
+        myRating: myMap.has(epId) ? (myMap.get(epId) ?? null) : null,
       };
+    }
+
+    for (const [epId, myRating] of myMap.entries()) {
+      if (!ratings[epId]) {
+        ratings[epId] = {
+          average: myRating,
+          count: 1,
+          myRating,
+        };
+      }
+    }
+
+    const { shows, news } = await loadShowsAndNewsFromDb();
+
+    res.json({
+      config: {
+        spreadsheetId: process.env.VITE_SPREADSHEET_ID || "",
+        lastSyncError,
+      },
+      platformConfig,
+      securityStatus,
+      images,
+      trivia: triviaRows.map(mapTriviaRow),
+      characters: characterRows.map(mapCharacterRow),
+      voterToken,
+      ratings,
+      shows,
+      news,
     });
+  } catch (err: any) {
+    console.error("Bootstrap query failed:", err);
+    res.status(500).json({ error: err?.message || "Failed to load initial data" });
+  }
+});
 
-    const showsWithEpisodes = shows.map((show) => {
-      const parsedGenres =
-        typeof show.genres === "string"
-          ? show.genres
-              .split(",")
-              .map((g: string) => g.trim())
-              .filter(Boolean)
-          : show.genres || ["المحقق كونان"];
-
-      return {
-        ...show,
-        coverImage: sanitizeUrlInput(show.coverImage),
-        genres: parsedGenres,
-        episodes: parsedEpisodes
-          .filter((ep) => ep.showId === show.id)
-          .sort((a, b) => {
-            if (a.orderIndex !== undefined && b.orderIndex !== undefined && a.orderIndex !== b.orderIndex) {
-              return a.orderIndex - b.orderIndex;
-            }
-            if (a.seasonNumber !== b.seasonNumber) return a.seasonNumber - b.seasonNumber;
-            return a.episodeNumber - b.episodeNumber;
-          }),
-      };
-    });
-
-    res.json({ shows: showsWithEpisodes, news });
+app.get("/api/shows", async (_req, res) => {
+  try {
+    const result = await loadShowsAndNewsFromDb();
+    res.json(result);
   } catch (err: any) {
     console.error("Failed to query shows from SQLite database:", err);
     res.status(500).json({ error: err.message });
@@ -3655,6 +3780,10 @@ app.delete("/api/episodes/:id", requireRole(["admin", "moderator"]), (req, res) 
 
 async function startServer() {
   if (process.env.NODE_ENV !== "production") {
+    const publicAssetsDir = path.join(process.cwd(), "public", "assets");
+    if (fs.existsSync(publicAssetsDir)) {
+      app.use("/assets", express.static(publicAssetsDir, { maxAge: "1h" }));
+    }
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",

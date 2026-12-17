@@ -97,13 +97,16 @@ export default function WelcomeOnboardingModal({
 
   return (
     <div
-      className="fixed inset-0 z-[150] bg-[#06080D]/95 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-[150] bg-[#06080D]/95 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-5 overflow-y-auto"
       dir={language === "ar" ? "rtl" : "ltr"}
     >
-      <div className="relative w-full max-w-3xl bg-[#0B0F18] border border-white/15 rounded-2xl shadow-2xl overflow-hidden my-auto">
+      <div className="relative w-full max-w-3xl max-h-[94dvh] sm:max-h-[92vh] overflow-y-auto bg-[#0B0F18] border border-white/15 rounded-t-3xl sm:rounded-2xl border-b-0 sm:border-b pb-safe shadow-2xl sm:my-auto mobile-sheet-up">
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center">
+          <span className="w-10 h-1 rounded-full bg-white/25" aria-hidden="true" />
+        </div>
         {/* Top Ambient Banner with Site Image, Emblem & Name */}
-        <div className="relative px-5 sm:px-8 pt-6 pb-6 border-b border-white/10 bg-[radial-gradient(ellipse_at_top_right,rgba(220,38,38,0.22),transparent_60%),radial-gradient(ellipse_at_bottom_left,rgba(15,23,42,0.9),#080B12)] overflow-hidden">
-          <div className="flex items-center justify-between gap-3 mb-5 relative z-10">
+        <div className="relative px-4 sm:px-8 pt-4 sm:pt-6 pb-5 sm:pb-6 border-b border-white/10 bg-[radial-gradient(ellipse_at_top_right,rgba(220,38,38,0.22),transparent_60%),radial-gradient(ellipse_at_bottom_left,rgba(15,23,42,0.9),#080B12)] overflow-hidden">
+          <div className="flex items-center justify-between gap-3 mb-4 sm:mb-5 relative z-10">
             <span className="text-[11px] font-mono text-red-400 tracking-wide">
               {language === "ar" ? "أرشيف المحقق كونان · 1996" : "DETECTIVE CONAN VAULT · 1996"}
             </span>
@@ -111,17 +114,17 @@ export default function WelcomeOnboardingModal({
             <button
               type="button"
               onClick={onToggleLanguage}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] text-xs font-semibold text-slate-200 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg transition-colors cursor-pointer"
             >
               <Globe className="w-3.5 h-3.5 text-red-400" />
               <span>{t(language, "languageToggle")}</span>
             </button>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center gap-5 relative z-10">
+          <div className="flex flex-col sm:flex-row items-center gap-3.5 sm:gap-5 relative z-10">
             {/* Site Emblem + Conan Showcase Visual */}
-            <div className="relative flex items-center gap-3 shrink-0">
-              <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden border-2 border-red-500/50 bg-[#07090E] shadow-xl">
+            <div className="relative flex items-center gap-2.5 sm:gap-3 shrink-0">
+              <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl overflow-hidden border-2 border-red-500/50 bg-[#07090E] shadow-xl">
                 <img
                   src="/assets/aistudio/image_71736792.png"
                   alt={t(language, "welcomeTitle")}
@@ -129,7 +132,7 @@ export default function WelcomeOnboardingModal({
                   className="w-full h-full object-cover"
                 />
               </div>
-              <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden border border-white/15 bg-gradient-to-b from-[#131928] to-[#07090E] shadow-xl">
+              <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl overflow-hidden border border-white/15 bg-gradient-to-b from-[#131928] to-[#07090E] shadow-xl">
                 <img
                   src="/assets/aistudio/image_d765ba86.png"
                   alt="Conan Edogawa"
@@ -140,10 +143,10 @@ export default function WelcomeOnboardingModal({
             </div>
 
             <div className="text-center sm:text-start min-w-0 flex-1">
-              <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+              <h1 className="text-xl sm:text-3xl font-bold text-white tracking-tight">
                 {t(language, "welcomeTitle")}
               </h1>
-              <p className="text-xs sm:text-sm text-slate-300 mt-1.5 leading-relaxed max-w-xl">
+              <p className="text-xs sm:text-sm text-slate-300 mt-1 sm:mt-1.5 leading-relaxed max-w-xl">
                 {t(language, "welcomeSubtitle")}
               </p>
             </div>
@@ -151,8 +154,8 @@ export default function WelcomeOnboardingModal({
         </div>
 
         {/* Configuration Steps */}
-        <div className="p-5 sm:p-7 space-y-6">
-          {/* Step 1: Layout Choice (Auto / Desktop / Phone) */}
+        <div className="p-4 sm:p-7 space-y-5 sm:space-y-6">
+          {/* Step 1: Layout Choice (Auto / Phone / Desktop) */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-xs sm:text-sm font-bold text-white flex items-center gap-2">
@@ -166,14 +169,14 @@ export default function WelcomeOnboardingModal({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
               {/* Auto by Device */}
               <button
                 type="button"
                 data-sfx="none"
                 onClick={() => handleChooseLayout("auto")}
                 aria-pressed={layoutPreference === "auto"}
-                className={`text-start p-4 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
+                className={`text-start p-3.5 sm:p-4 min-h-[56px] rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
                   layoutPreference === "auto"
                     ? "bg-red-600/15 border-red-500 shadow-lg shadow-red-950/30"
                     : "bg-[#07090E] border-white/10 hover:border-white/25"
@@ -205,51 +208,13 @@ export default function WelcomeOnboardingModal({
                 </div>
               </button>
 
-              {/* Desktop Mode */}
-              <button
-                type="button"
-                data-sfx="none"
-                onClick={() => handleChooseLayout("desktop")}
-                aria-pressed={layoutPreference === "desktop"}
-                className={`text-start p-4 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
-                  layoutPreference === "desktop"
-                    ? "bg-red-600/15 border-red-500 shadow-lg shadow-red-950/30"
-                    : "bg-[#07090E] border-white/10 hover:border-white/25"
-                }`}
-              >
-                <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
-                    layoutPreference === "desktop"
-                      ? "bg-red-600 text-white border-red-400"
-                      : "bg-white/5 text-slate-300 border-white/10"
-                  }`}
-                >
-                  <Monitor className="w-5 h-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-white">
-                      {t(language, "desktopLayoutTitle")}
-                    </span>
-                    {layoutPreference === "desktop" && (
-                      <span className="w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0">
-                        <Check className="w-3 h-3" />
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
-                    {t(language, "desktopLayoutDesc")}
-                  </p>
-                </div>
-              </button>
-
-              {/* Phone Mode */}
+              {/* Phone Mode (Mobile-First Primary) */}
               <button
                 type="button"
                 data-sfx="none"
                 onClick={() => handleChooseLayout("phone")}
                 aria-pressed={layoutPreference === "phone"}
-                className={`text-start p-4 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
+                className={`text-start p-3.5 sm:p-4 min-h-[56px] rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
                   layoutPreference === "phone"
                     ? "bg-red-600/15 border-red-500 shadow-lg shadow-red-950/30"
                     : "bg-[#07090E] border-white/10 hover:border-white/25"
@@ -277,6 +242,44 @@ export default function WelcomeOnboardingModal({
                   </div>
                   <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
                     {t(language, "phoneLayoutDesc")}
+                  </p>
+                </div>
+              </button>
+
+              {/* Desktop Mode */}
+              <button
+                type="button"
+                data-sfx="none"
+                onClick={() => handleChooseLayout("desktop")}
+                aria-pressed={layoutPreference === "desktop"}
+                className={`text-start p-3.5 sm:p-4 min-h-[56px] rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
+                  layoutPreference === "desktop"
+                    ? "bg-red-600/15 border-red-500 shadow-lg shadow-red-950/30"
+                    : "bg-[#07090E] border-white/10 hover:border-white/25"
+                }`}
+              >
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                    layoutPreference === "desktop"
+                      ? "bg-red-600 text-white border-red-400"
+                      : "bg-white/5 text-slate-300 border-white/10"
+                  }`}
+                >
+                  <Monitor className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-white">
+                      {t(language, "desktopLayoutTitle")}
+                    </span>
+                    {layoutPreference === "desktop" && (
+                      <span className="w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0">
+                        <Check className="w-3 h-3" />
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                    {t(language, "desktopLayoutDesc")}
                   </p>
                 </div>
               </button>

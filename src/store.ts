@@ -341,6 +341,50 @@ function getLocalStoredNews(): NewsItem[] {
   return [];
 }
 
+interface BootstrapPayload {
+  config?: { spreadsheetId?: string; lastSyncError?: string | null };
+  platformConfig?: Partial<PlatformConfig> | null;
+  securityStatus?: SecurityPublicStatus;
+  images?: ImageLibraryItem[];
+  trivia?: TriviaQuestion[];
+  characters?: ConanCharacter[];
+  voterToken?: string;
+  ratings?: EpisodeRatingsMap;
+  shows?: Show[];
+  news?: NewsItem[];
+}
+
+let inflightBootstrapPromise: Promise<BootstrapPayload | null> | null = null;
+let inflightBootstrapAt = 0;
+
+function fetchSharedBootstrap(voterToken: string): Promise<BootstrapPayload | null> {
+  const now = Date.now();
+  if (inflightBootstrapPromise && now - inflightBootstrapAt < 3000) {
+    return inflightBootstrapPromise;
+  }
+  inflightBootstrapAt = now;
+  const reqPromise = fetch("/api/bootstrap", {
+    headers: voterToken ? { "X-Voter-Token": voterToken } : undefined,
+  })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      return (await res.json()) as BootstrapPayload;
+    })
+    .catch((err) => {
+      console.warn("Bootstrap request failed:", err);
+      return null;
+    })
+    .finally(() => {
+      window.setTimeout(() => {
+        if (inflightBootstrapPromise === reqPromise) {
+          inflightBootstrapPromise = null;
+        }
+      }, 3000);
+    });
+  inflightBootstrapPromise = reqPromise;
+  return reqPromise;
+}
+
 export function useStore() {
   const [shows, setShows] = useState<Show[]>(getLocalStoredShows);
   const [news, setNews] = useState<NewsItem[]>(getLocalStoredNews);
@@ -719,6 +763,8 @@ export function useStore() {
     [authToken, role]
   );
 
+  const lastVisitPingAtRef = useRef<number>(0);
+
   const recordVisitPing = useCallback(
     async (opts?: {
       layoutMode?: "desktop" | "phone";
@@ -726,6 +772,11 @@ export function useStore() {
       countVisit?: boolean;
     }) => {
       try {
+        const now = Date.now();
+        if (now - lastVisitPingAtRef.current < 3000 && opts?.countVisit !== false) {
+          return;
+        }
+        lastVisitPingAtRef.current = now;
         const visitorId = getOrCreateVisitorId();
         const domPhone =
           typeof document !== "undefined" &&
@@ -748,66 +799,70 @@ export function useStore() {
   );
 
   useEffect(() => {
+    let active = true;
     const alreadyPingedSession = safeSessionGet("conan_visit_pinged") === "1";
     if (!alreadyPingedSession) {
       safeSessionSet("conan_visit_pinged", "1");
     }
 
     const loadFirestoreFirstTask = refreshCatalogFromFirestore(auth.currentUser);
+    const existingVoterToken = safeStorageGet(VOTER_TOKEN_STORAGE_KEY) || "";
 
-    const loadShowsTask = fetch("/api/config")
-      .then((res) => res.json())
-      .then((data) => {
-        const id = data.spreadsheetId || "";
-        setSpreadsheetId(id);
-        setCachedSpreadsheetId(id);
-        if (data.lastSyncError) {
-          setSpreadsheetError(data.lastSyncError);
+    const loadBootstrapTask = fetchSharedBootstrap(existingVoterToken)
+      .then(async (boot) => {
+        if (!active || !boot) return;
+
+        const sheetId = boot.config?.spreadsheetId || "";
+        setSpreadsheetId(sheetId);
+        setCachedSpreadsheetId(sheetId);
+        if (boot.config?.lastSyncError) {
+          setSpreadsheetError(boot.config.lastSyncError);
         }
-        return fetchShowsAndEpisodes();
-      })
-      .then(async (fetchedData) => {
-        await loadFirestoreFirstTask;
-        const serverConanShows = (fetchedData?.shows || [])
-          .filter(isConanShow)
-          .map(sanitizeShowImages);
 
-        // Firestore is the permanent source of truth once seeded — never overwrite with stale SQLite defaults
-        if (!firestoreSeededRef.current) {
-          const pending = readPendingCatalogOps();
-          if (serverConanShows.length > 0) {
-            const merged = applyTombstonesAndPendingOps(
-              serverConanShows,
-              deletedIdsRef.current,
-              pending
-            );
-            commitShows(merged);
-          } else {
-            const current = getLocalStoredShows();
-            commitShows(current);
+        if (boot.securityStatus) {
+          setSecurityStatus(boot.securityStatus);
+        }
+
+        if (Array.isArray(boot.images)) {
+          setImageLibrary(
+            boot.images.map((item: ImageLibraryItem) => ({
+              ...item,
+              url: sanitizeImageRef(item.url),
+            }))
+          );
+        }
+
+        if (Array.isArray(boot.trivia)) {
+          setTriviaQuestions(boot.trivia as TriviaQuestion[]);
+        }
+
+        if (Array.isArray(boot.characters)) {
+          setCharacters(
+            (boot.characters as ConanCharacter[]).map((c) => ({
+              ...c,
+              portraitImage: sanitizeImageRef(c.portraitImage),
+            }))
+          );
+        }
+
+        if (typeof boot.voterToken === "string" && boot.voterToken) {
+          safeStorageSet(VOTER_TOKEN_STORAGE_KEY, boot.voterToken);
+        }
+
+        if (boot.ratings && typeof boot.ratings === "object") {
+          const serverRatings = boot.ratings as EpisodeRatingsMap;
+          setEpisodeRatings(serverRatings);
+          const myBackup: Record<string, number> = {};
+          for (const [epId, summary] of Object.entries(serverRatings)) {
+            if (summary && typeof summary.myRating === "number" && summary.myRating >= 1) {
+              myBackup[epId] = summary.myRating;
+            }
           }
+          safeStorageSetJson(LOCAL_RATINGS_STORAGE_KEY, myBackup);
         }
 
-        if (Array.isArray(fetchedData?.news)) {
-          const serverNews = fetchedData.news.map((n) => ({
-            ...n,
-            image: sanitizeImageRef(n.image),
-          }));
-          if (serverNews.length > 0 || serverConanShows.length > 0) {
-            setNews(serverNews);
-            safeStorageSetJson(NEWS_STORAGE_KEY, serverNews);
-          }
-        }
-      })
-      .catch((err) => {
-        console.error("Failed to load configuration or data:", err);
-      });
-
-    const loadPlatformConfigTask = fetch("/api/platform-config")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.config && typeof data.config === "object") {
-          const serverCfg = data.config as Partial<PlatformConfig>;
+        if (boot.platformConfig && typeof boot.platformConfig === "object") {
+          const serverCfg = boot.platformConfig as Partial<PlatformConfig>;
           setPlatformConfig((prev) => {
             const merged: PlatformConfig = {
               heroTitleAr: serverCfg.heroTitleAr || prev.heroTitleAr,
@@ -827,21 +882,57 @@ export function useStore() {
             return merged;
           });
         }
+
+        let resolvedShows = Array.isArray(boot.shows) ? boot.shows : [];
+        let resolvedNews = Array.isArray(boot.news) ? boot.news : [];
+        if (resolvedShows.length === 0 && sheetId) {
+          const sheetFallback = await fetchShowsAndEpisodes();
+          resolvedShows = sheetFallback.shows || [];
+          resolvedNews = sheetFallback.news || [];
+        }
+
+        await loadFirestoreFirstTask;
+        if (!active) return;
+
+        const serverConanShows = resolvedShows
+          .filter(isConanShow)
+          .map(sanitizeShowImages);
+
+        // Firestore is the permanent source of truth once seeded — never overwrite with stale SQLite defaults
+        if (!firestoreSeededRef.current) {
+          const pending = readPendingCatalogOps();
+          if (serverConanShows.length > 0) {
+            const merged = applyTombstonesAndPendingOps(
+              serverConanShows,
+              deletedIdsRef.current,
+              pending
+            );
+            commitShows(merged);
+          } else {
+            const current = getLocalStoredShows();
+            commitShows(current);
+          }
+        }
+
+        if (Array.isArray(resolvedNews)) {
+          const serverNews = resolvedNews.map((n: NewsItem) => ({
+            ...n,
+            image: sanitizeImageRef(n.image),
+          }));
+          if (serverNews.length > 0 || serverConanShows.length > 0) {
+            setNews(serverNews);
+            safeStorageSetJson(NEWS_STORAGE_KEY, serverNews);
+          }
+        }
       })
       .catch((err) => {
-        console.warn("Failed to load platform config:", err);
+        console.error("Failed to load configuration or data:", err);
       });
 
     void Promise.allSettled([
-      refreshSecurityStatus(),
-      refreshImageLibrary(),
-      refreshTriviaQuestions(null, "guest"),
-      refreshCharacters(),
-      refreshEpisodeRatings(),
-      recordVisitPing({ countVisit: !alreadyPingedSession }),
-      loadPlatformConfigTask,
+      loadBootstrapTask,
       loadFirestoreFirstTask,
-      loadShowsTask,
+      alreadyPingedSession ? Promise.resolve() : recordVisitPing({ countVisit: true }),
     ]);
 
     const unsubscribeCatalog = subscribeCatalogUpdates(() => {
@@ -867,19 +958,11 @@ export function useStore() {
     );
 
     return () => {
+      active = false;
       unsubscribeCatalog();
       if (typeof unsubscribe === "function") unsubscribe();
     };
-  }, [
-    commitShows,
-    refreshCatalogFromFirestore,
-    refreshSecurityStatus,
-    refreshImageLibrary,
-    refreshTriviaQuestions,
-    refreshCharacters,
-    refreshEpisodeRatings,
-    recordVisitPing,
-  ]);
+  }, [commitShows, refreshCatalogFromFirestore, recordVisitPing]);
 
   const claimAdminPassword = async (password: string) => {
     try {

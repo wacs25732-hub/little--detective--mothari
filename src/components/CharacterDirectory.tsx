@@ -332,14 +332,14 @@ export default function CharacterDirectory({
           </p>
         </div>
 
-        <div className={`flex items-center gap-3 w-full ${phoneMode ? "" : "lg:w-auto"}`}>
+        <div className={`flex items-center gap-2.5 w-full ${phoneMode ? "" : "lg:w-auto"}`}>
           <div className={`relative flex-1 ${phoneMode ? "" : "lg:w-80"}`}>
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t(language, "characterSearchPlaceholder")}
-              className="w-full glass-surface border border-white/15 focus:border-red-500/70 rounded-xl ps-10 pe-9 py-2.5 text-sm text-white placeholder:text-slate-400 outline-none transition-colors"
+              className="w-full glass-surface border border-white/15 focus:border-red-500/70 rounded-xl ps-10 pe-9 py-2.5 min-h-[46px] text-base sm:text-sm text-white placeholder:text-slate-400 outline-none transition-colors"
             />
             <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             {searchQuery && (
@@ -357,7 +357,7 @@ export default function CharacterDirectory({
           <button
             type="button"
             onClick={onToggleLanguage}
-            className="glass-btn inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-slate-100 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+            className="glass-btn min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-slate-100 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Globe className="w-3.5 h-3.5 text-red-400" />
             <span>{t(language, "languageToggle")}</span>
@@ -434,9 +434,44 @@ export default function CharacterDirectory({
                 <h2 className="text-xs sm:text-sm font-bold text-white line-clamp-1">
                   {faction.label}
                 </h2>
-                <p className="text-[11px] font-mono text-slate-300/90 mt-0.5 tabular-nums">
-                  {faction.count} {t(language, "characterCountLabel")}
-                </p>
+                <div className="flex items-center justify-between gap-2 mt-1">
+                  <p className="text-[11px] font-mono text-slate-300/90 tabular-nums">
+                    {faction.count} {t(language, "characterCountLabel")}
+                  </p>
+                  {idx === 0 && (
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide transition-all duration-200 group-hover:scale-105 ${
+                        isSelected
+                          ? "bg-white/15 text-white border border-white/25 shadow-[0_0_12px_rgba(255,255,255,0.28)]"
+                          : "bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 group-hover:bg-emerald-500/25 group-hover:border-emerald-400/55"
+                      }`}
+                    >
+                      <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                        <span
+                          className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                            isSelected ? "bg-white" : "bg-emerald-400"
+                          }`}
+                        />
+                        <span
+                          className={`relative inline-flex rounded-full h-2 w-2 ${
+                            isSelected
+                              ? "bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]"
+                              : "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                          }`}
+                        />
+                      </span>
+                      <span>
+                        {language === "ar"
+                          ? isSelected
+                            ? "نشط الآن"
+                            : "متاح"
+                          : isSelected
+                          ? "Active"
+                          : "Live"}
+                      </span>
+                    </span>
+                  )}
+                </div>
               </div>
             </button>
           );
@@ -454,7 +489,7 @@ export default function CharacterDirectory({
               type="button"
               data-sfx="tab"
               onClick={() => setAffiliationFilter(btn.key)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-medium rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
                 active
                   ? "glass-btn-active text-white"
                   : "glass-btn text-slate-200 hover:text-white"
@@ -661,15 +696,15 @@ export default function CharacterDirectory({
       {selectedCharacter && (
         <div
           className={`fixed inset-0 z-[105] flex bg-black/80 backdrop-blur-md modal-fade ${
-            phoneMode ? "items-end justify-center p-0" : "items-center justify-center p-4"
+            phoneMode ? "items-end justify-center p-0" : "items-end sm:items-center justify-center p-0 sm:p-4"
           }`}
           onClick={() => setSelectedCharacter(null)}
         >
           <div
             className={`w-full glass-surface border border-white/15 shadow-2xl overflow-y-auto ${
               phoneMode
-                ? "max-w-[430px] max-h-[90vh] rounded-t-3xl rounded-b-none mobile-sheet-up"
-                : "max-w-3xl max-h-[88vh] rounded-2xl modal-pop"
+                ? "md:max-w-[440px] max-h-[90dvh] rounded-t-3xl rounded-b-none pb-safe mobile-sheet-up"
+                : "sm:max-w-3xl max-h-[90dvh] sm:max-h-[88vh] rounded-t-3xl sm:rounded-2xl pb-safe modal-pop"
             }`}
             onClick={(e) => e.stopPropagation()}
           >

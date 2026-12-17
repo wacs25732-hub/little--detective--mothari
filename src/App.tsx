@@ -1,5 +1,5 @@
 import { useState, useEffect, lazy, Suspense, useCallback } from "react";
-import { MotionConfig } from "motion/react";
+import { MotionConfig, AnimatePresence, motion } from "motion/react";
 import { Toaster, toast } from "sonner";
 import ScrollUI from "./components/ScrollUI";
 import ReactiveBackground from "./components/ReactiveBackground";
@@ -39,6 +39,8 @@ import {
   Brain,
   Sparkles,
   Monitor,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { readLocalNotificationPrefs } from "./components/NotificationSettingsSection";
 import {
@@ -153,6 +155,7 @@ export default function App() {
   const [showExportFormats, setShowExportFormats] = useState(false);
   const [agasaOpen, setAgasaOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [showFooter, setShowFooter] = useState(false);
 
   // Admin & Moderator Room Access States
   const [authModalMode, setAuthModalMode] = useState<"admin" | "moderator" | null>(null);
@@ -466,25 +469,25 @@ export default function App() {
     <div
       className={`relative min-h-screen bg-[#07090E] text-slate-100 flex flex-col font-sans selection:bg-red-600/30 ${
         phoneMode
-          ? "w-full max-w-[430px] mx-auto border-x border-white/12 shadow-2xl overflow-x-hidden pb-20"
-          : ""
+          ? "w-full md:max-w-[440px] md:mx-auto md:border-x md:border-white/12 md:shadow-2xl overflow-x-clip pb-20"
+          : "overflow-x-clip"
       }`}
       dir={language === "ar" ? "rtl" : "ltr"}
     >
       <ReactiveBackground activeTab={activeTab} phoneMode={phoneMode} />
-      {/* Strict 3-Zone Top Bar Contract (compact dedicated bar in Phone Mode) */}
-      <header className="sticky top-0 z-[105] glass-surface border-b border-white/12">
+      {/* Strict 3-Zone Top Bar Contract (Mobile-First streamlined bar in Phone Mode) */}
+      <header className="sticky top-0 z-[105] glass-surface border-b border-white/12 pt-safe">
         <div
           className={`max-w-6xl mx-auto flex items-center justify-between ${
-            phoneMode ? "px-3 h-[52px] gap-2" : "px-4 sm:px-8 h-16 gap-6"
+            phoneMode ? "px-3 h-14 gap-2" : "px-4 sm:px-8 h-16 gap-6"
           }`}
         >
           {/* Zone 1: Single-line Brand Wordmark + Site Emblem */}
           <button
             type="button"
             onClick={handleLogoClick}
-            className={`inline-flex items-center font-bold tracking-tight text-white hover:text-red-400 transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
-              phoneMode ? "gap-2 text-sm min-h-[44px]" : "gap-2.5 text-lg shrink-0"
+            className={`font-display inline-flex items-center font-bold text-white hover:text-red-400 transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
+              phoneMode ? "gap-2.5 text-sm min-h-[44px]" : "gap-2.5 text-lg shrink-0"
             }`}
           >
             <img
@@ -510,7 +513,7 @@ export default function App() {
           <nav
             className={`${
               phoneMode ? "hidden" : "hidden md:flex"
-            } items-center gap-4 lg:gap-6 text-sm font-medium`}
+            } items-center gap-3 lg:gap-5 text-[14px] lg:text-[15px] font-semibold`}
           >
             {(
               [
@@ -528,9 +531,9 @@ export default function App() {
                 type="button"
                 data-sfx="tab"
                 onClick={() => handleSelectTab(navItem.key)}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`py-1.5 px-1 border-b-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   activeTab === navItem.key
-                    ? "border-red-600 text-white"
+                    ? "border-red-500 text-white drop-shadow-[0_0_8px_rgba(239,68,68,0.45)]"
                     : "border-transparent text-slate-400 hover:text-white"
                 }`}
               >
@@ -539,9 +542,9 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: Desktop Utility Actions OR Compact 44px Phone Mode Controls */}
+          {/* Zone 3: Desktop Utility Actions OR Decluttered Phone Mode Header */}
           {phoneMode ? (
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new Event("open-palette"))}
@@ -576,7 +579,7 @@ export default function App() {
                 }}
                 aria-label={t(language, "desktopMode")}
                 title={t(language, "desktopMode")}
-                className="glass-btn min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-slate-200 hover:text-white cursor-pointer"
+                className="glass-btn hidden md:inline-flex min-w-[44px] min-h-[44px] items-center justify-center rounded-xl text-slate-200 hover:text-white cursor-pointer"
               >
                 <Monitor className="w-4 h-4" />
               </button>
@@ -802,116 +805,153 @@ export default function App() {
         />
       </main>
 
-      {/* Clean Quiet Glass Footer */}
-      <footer
-        className={`relative z-10 border-t border-white/12 glass-surface mt-auto ${
-          phoneMode ? "py-6 px-4" : "py-8 px-4 sm:px-8"
+      {/* Footer Reveal Toggle + Clean Quiet Glass Footer (Hidden until clicked) */}
+      <div
+        className={`relative z-10 mt-auto flex justify-center border-t border-white/10 ${
+          phoneMode ? "py-4 px-4" : "py-5 px-4 sm:px-8"
         }`}
       >
-        <div
-          className={`max-w-6xl mx-auto flex items-center justify-between gap-4 text-xs text-slate-500 ${
-            phoneMode ? "flex-col text-center" : "flex-col sm:flex-row"
-          }`}
+        <button
+          type="button"
+          data-sfx="tab"
+          aria-expanded={showFooter}
+          onClick={() => setShowFooter((prev) => !prev)}
+          className="glass-btn min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 hover:text-white cursor-pointer"
         >
-          <div
-            className={`flex items-center gap-2 text-center ${
-              phoneMode ? "flex-col" : "flex-col sm:flex-row sm:gap-3 sm:text-start"
-            }`}
-          >
-            <span>
-              © {new Date().getFullYear()} {t(language, "rights")}
-            </span>
-            {!phoneMode && (
-              <span className="hidden sm:inline text-slate-700" aria-hidden="true">·</span>
-            )}
-            <a
-              href="https://t.me/detective1196"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 text-slate-300 hover:text-red-400 font-medium transition-colors underline decoration-white/20 hover:decoration-red-400 underline-offset-4"
-            >
-              <img
-                src="/assets/aistudio/image_71736792.png"
-                alt="Mothari"
-                referrerPolicy="no-referrer"
-                className="w-5 h-5 rounded object-cover border border-white/15 shrink-0"
-              />
-              <span>{t(language, "developedBy")}</span>
-            </a>
-          </div>
-          <div
-            className={`flex flex-wrap items-center justify-center ${
-              phoneMode ? "gap-4" : "gap-6"
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => handleSelectTab("episodes")}
-              className="hover:text-slate-300 transition-colors cursor-pointer"
-            >
-              {t(language, "navEpisodes")}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectTab("movies")}
-              className="hover:text-slate-300 transition-colors cursor-pointer"
-            >
-              {t(language, "navMovies")}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectTab("characters")}
-              className="hover:text-slate-300 transition-colors cursor-pointer"
-            >
-              {t(language, "navCharacters")}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectTab("stats")}
-              className="hover:text-slate-300 transition-colors cursor-pointer"
-            >
-              {t(language, "navStats")}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectTab("news")}
-              className="hover:text-slate-300 transition-colors cursor-pointer"
-            >
-              {t(language, "navNews")}
-            </button>
-            <button
-              type="button"
-              onClick={openModeratorRoom}
-              className="inline-flex items-center gap-1.5 text-slate-400 hover:text-red-400 transition-colors cursor-pointer"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>{t(language, "moderatorRoom")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={openAdminRoom}
-              className="inline-flex items-center gap-1.5 text-slate-500 hover:text-slate-200 transition-colors cursor-pointer"
-            >
-              <Shield className="w-3.5 h-3.5" />
-              <span>{t(language, "adminRoom")}</span>
-            </button>
-          </div>
-        </div>
-      </footer>
+          <span>
+            {showFooter
+              ? language === "ar"
+                ? "إخفاء التذييل"
+                : "Hide Footer"
+              : language === "ar"
+              ? "عرض تذييل الموقع والروابط"
+              : "Show Site Footer & Links"}
+          </span>
+          {showFooter ? (
+            <ChevronUp className="w-4 h-4 text-red-400" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-red-400" />
+          )}
+        </button>
+      </div>
 
-      {/* Google Member Account Modal (Bottom Sheet in Phone Mode) */}
+      <AnimatePresence initial={false}>
+        {showFooter && (
+          <motion.footer
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+            className={`relative z-10 border-t border-white/12 glass-surface ${
+              phoneMode ? "py-6 px-4" : "py-8 px-4 sm:px-8"
+            }`}
+          >
+            <div
+              className={`max-w-6xl mx-auto flex items-center justify-between gap-4 text-xs text-slate-500 ${
+                phoneMode ? "flex-col text-center" : "flex-col sm:flex-row"
+              }`}
+            >
+              <div
+                className={`flex items-center gap-2 text-center ${
+                  phoneMode ? "flex-col" : "flex-col sm:flex-row sm:gap-3 sm:text-start"
+                }`}
+              >
+                <span>
+                  © {new Date().getFullYear()} {t(language, "rights")}
+                </span>
+                {!phoneMode && (
+                  <span className="hidden sm:inline text-slate-700" aria-hidden="true">·</span>
+                )}
+                <a
+                  href="https://t.me/detective1196"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 text-slate-300 hover:text-red-400 font-medium transition-colors underline decoration-white/20 hover:decoration-red-400 underline-offset-4"
+                >
+                  <img
+                    src="/assets/aistudio/image_71736792.png"
+                    alt="Mothari"
+                    referrerPolicy="no-referrer"
+                    className="w-5 h-5 rounded object-cover border border-white/15 shrink-0"
+                  />
+                  <span>{t(language, "developedBy")}</span>
+                </a>
+              </div>
+              <div
+                className={`flex flex-wrap items-center justify-center ${
+                  phoneMode ? "gap-4" : "gap-6"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab("episodes")}
+                  className="hover:text-slate-300 transition-colors cursor-pointer"
+                >
+                  {t(language, "navEpisodes")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab("movies")}
+                  className="hover:text-slate-300 transition-colors cursor-pointer"
+                >
+                  {t(language, "navMovies")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab("characters")}
+                  className="hover:text-slate-300 transition-colors cursor-pointer"
+                >
+                  {t(language, "navCharacters")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab("stats")}
+                  className="hover:text-slate-300 transition-colors cursor-pointer"
+                >
+                  {t(language, "navStats")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab("news")}
+                  className="hover:text-slate-300 transition-colors cursor-pointer"
+                >
+                  {t(language, "navNews")}
+                </button>
+                <button
+                  type="button"
+                  onClick={openModeratorRoom}
+                  className="inline-flex items-center gap-1.5 text-slate-400 hover:text-red-400 transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>{t(language, "moderatorRoom")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openAdminRoom}
+                  className="inline-flex items-center gap-1.5 text-slate-500 hover:text-slate-200 transition-colors cursor-pointer"
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>{t(language, "adminRoom")}</span>
+                </button>
+              </div>
+            </div>
+          </motion.footer>
+        )}
+      </AnimatePresence>
+
+      {/* Google Member Account Modal (Full-bleed Bottom Sheet on Mobile) */}
       {showMemberModal && memberUser && (
         <div
           className={`fixed inset-0 z-[110] flex justify-center bg-black/80 backdrop-blur-md modal-fade ${
-            phoneMode ? "items-end p-0" : "items-center p-4"
+            phoneMode ? "items-end p-0" : "items-end sm:items-center p-0 sm:p-4"
           }`}
           onClick={() => setShowMemberModal(false)}
         >
           <div
             className={`w-full max-h-[90vh] overflow-y-auto glass-surface border border-white/15 shadow-2xl relative ${
               phoneMode
-                ? "max-w-[430px] rounded-t-3xl border-b-0 p-5 pb-7 mobile-sheet-up"
-                : "max-w-lg p-6 rounded-2xl modal-pop"
+                ? "md:max-w-[440px] rounded-t-3xl border-b-0 p-5 pb-7 pb-safe mobile-sheet-up"
+                : "sm:max-w-lg rounded-t-3xl sm:rounded-2xl border-b-0 sm:border-b p-5 sm:p-6 pb-safe modal-pop"
             }`}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1083,11 +1123,11 @@ export default function App() {
       {/* Auth Error Notice Modal (shown only when onboarding modal isn't already showing inline notice) */}
       {memberAuthError && !showOnboarding && (
         <div
-          className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md modal-fade"
+          className="fixed inset-0 z-[115] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md modal-fade"
           onClick={() => setMemberAuthError(null)}
         >
           <div
-            className="w-full max-w-sm glass-surface border border-red-500/40 p-6 rounded-2xl shadow-2xl relative modal-pop"
+            className="w-full sm:max-w-sm glass-surface border border-red-500/40 p-6 pb-7 sm:pb-6 pb-safe rounded-t-3xl sm:rounded-2xl shadow-2xl relative modal-pop"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-3">
@@ -1102,7 +1142,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMemberAuthError(null)}
-              className="glass-btn mt-5 w-full text-white font-semibold py-2 rounded-xl text-xs cursor-pointer"
+              className="glass-btn mt-5 w-full min-h-[44px] text-white font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
             >
               {t(language, "close")}
             </button>
@@ -1112,9 +1152,9 @@ export default function App() {
 
       {/* Server-Verified Auth Modal (First-Run Admin Setup, Admin Login, or Rotated Moderator Code) */}
       {authModalMode && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md modal-fade">
+        <div className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/85 backdrop-blur-md modal-fade">
           <div
-            className="w-full max-w-sm glass-surface border border-white/15 p-7 rounded-2xl shadow-2xl relative modal-pop"
+            className="w-full sm:max-w-sm glass-surface border border-white/15 p-6 sm:p-7 pb-7 sm:pb-7 pb-safe rounded-t-3xl sm:rounded-2xl shadow-2xl relative modal-pop"
             dir="rtl"
           >
             <button
@@ -1237,9 +1277,9 @@ export default function App() {
       {phoneMode && !activeRoomMode && (
         <nav
           aria-label={language === "ar" ? "شريط التنقل السفلي" : "Mobile Bottom Navigation"}
-          className="fixed bottom-0 inset-x-0 mx-auto max-w-[430px] z-[95] glass-surface border-t border-white/15 pb-safe shadow-[0_-8px_30px_rgba(0,0,0,0.65)]"
+          className="fixed bottom-0 inset-x-0 md:mx-auto md:max-w-[440px] z-[95] glass-surface border-t border-white/15 pb-safe shadow-[0_-8px_30px_rgba(0,0,0,0.65)]"
         >
-          <div className="grid grid-cols-5 h-[60px] items-center px-1">
+          <div className="grid grid-cols-5 min-h-[68px] py-1.5 items-center px-1.5">
             {(
               [
                 { key: "all", label: t(language, "navHome"), icon: Home },
@@ -1256,15 +1296,17 @@ export default function App() {
                   type="button"
                   data-sfx="tab"
                   onClick={() => handleSelectTab(item.key)}
-                  className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 rounded-xl transition-colors cursor-pointer ${
-                    isActive ? "text-red-400 font-semibold" : "text-slate-400 hover:text-white"
+                  className={`relative min-h-[46px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all cursor-pointer ${
+                    isActive
+                      ? "text-red-400 font-semibold bg-red-500/10"
+                      : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
                   }`}
                 >
                   {isActive && (
-                    <span className="absolute top-0.5 w-6 h-0.5 rounded-full bg-red-500" />
+                    <span className="absolute top-0.5 w-7 h-0.5 rounded-full bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.9)]" />
                   )}
-                  <Icon className="w-[18px] h-[18px]" />
-                  <span className="text-[10px] leading-none truncate max-w-[74px]">
+                  <Icon className="w-[19px] h-[19px]" />
+                  <span className="text-[12px] font-medium leading-none truncate max-w-[76px]">
                     {item.label}
                   </span>
                 </button>
@@ -1276,23 +1318,23 @@ export default function App() {
               data-sfx="tab"
               onClick={() => setMobileMoreOpen(true)}
               aria-expanded={mobileMoreOpen}
-              className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 rounded-xl transition-colors cursor-pointer ${
+              className={`relative min-h-[46px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all cursor-pointer ${
                 mobileMoreOpen ||
                 activeTab === "specials" ||
                 activeTab === "news" ||
                 activeTab === "stats"
-                  ? "text-red-400 font-semibold"
-                  : "text-slate-400 hover:text-white"
+                  ? "text-red-400 font-semibold bg-red-500/10"
+                  : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
               }`}
             >
               {(mobileMoreOpen ||
                 activeTab === "specials" ||
                 activeTab === "news" ||
                 activeTab === "stats") && (
-                <span className="absolute top-0.5 w-6 h-0.5 rounded-full bg-red-500" />
+                <span className="absolute top-0.5 w-7 h-0.5 rounded-full bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.9)]" />
               )}
-              <Menu className="w-[18px] h-[18px]" />
-              <span className="text-[10px] leading-none truncate max-w-[74px]">
+              <Menu className="w-[19px] h-[19px]" />
+              <span className="text-[12px] font-medium leading-none truncate max-w-[76px]">
                 {t(language, "alertsMoreLabel")}
               </span>
             </button>
@@ -1307,7 +1349,7 @@ export default function App() {
           onClick={() => setMobileMoreOpen(false)}
         >
           <div
-            className="w-full max-w-[430px] rounded-t-3xl glass-surface border-t border-x border-white/15 p-4 pb-6 max-h-[85vh] overflow-y-auto shadow-2xl mobile-sheet-up"
+            className="w-full md:max-w-[440px] rounded-t-3xl glass-surface border-t md:border-x border-white/15 p-4 pb-6 pb-safe max-h-[86vh] overflow-y-auto shadow-2xl mobile-sheet-up"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-3.5" aria-hidden="true" />
@@ -1324,6 +1366,53 @@ export default function App() {
               >
                 <X className="w-5 h-5" />
               </button>
+            </div>
+
+            {/* Quick Layout Mode Switcher (Phone / Auto / Desktop) */}
+            <div className="mb-3 p-1 bg-[#07090E]/90 border border-white/10 rounded-xl grid grid-cols-3 gap-1">
+              {(
+                [
+                  { key: "phone", label: t(language, "phoneMode"), icon: Smartphone },
+                  { key: "auto", label: t(language, "autoLayoutTitle"), icon: Sparkles },
+                  { key: "desktop", label: t(language, "desktopMode"), icon: Monitor },
+                ] as const
+              ).map((opt) => {
+                const Icon = opt.icon;
+                const active = layoutPreference === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    data-sfx="tab"
+                    onClick={() => {
+                      setLayoutPreference(opt.key);
+                      if (opt.key === "desktop") {
+                        setMobileMoreOpen(false);
+                      }
+                      void recordVisitPing({
+                        layoutMode:
+                          opt.key === "desktop"
+                            ? "desktop"
+                            : opt.key === "phone"
+                            ? "phone"
+                            : detectedMobile
+                            ? "phone"
+                            : "desktop",
+                        accountType: memberUser ? "google" : "guest",
+                        countVisit: false,
+                      });
+                    }}
+                    className={`min-h-[40px] flex items-center justify-center gap-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? "bg-red-600 text-white"
+                        : "text-slate-400 hover:text-white hover:bg-white/5"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{opt.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 mb-3">
