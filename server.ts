@@ -2025,7 +2025,14 @@ function getAgasaGeminiClient() {
   });
 }
 
+let agasaSiteContextCache: { value: string; expiresAt: number } | null = null;
+let agasaPrimaryCooldownUntil = 0;
+
 function buildAgasaSiteContext(): string {
+  const now = Date.now();
+  if (agasaSiteContextCache && agasaSiteContextCache.expiresAt > now) {
+    return agasaSiteContextCache.value;
+  }
   try {
     const epCountRow = db
       .prepare("SELECT COUNT(*) AS cnt FROM episodes WHERE showId != 'conan-movies'")
@@ -2047,7 +2054,7 @@ function buildAgasaSiteContext(): string {
       .join(" | ");
     const charsSummary = charNames.map((c) => `${c.nameAr} (${c.nameEn})`).join("، ");
 
-    return [
+    const contextText = [
       `معلومات الأرشيف الحالي في منصة المتحري الصغير (Mothari):`,
       `- عدد الحلقات المسجلة: ${Number(epCountRow?.cnt) || 0}، عدد الأفلام المسجلة: ${Number(movieCountRow?.cnt) || 0}.`,
       worksSummary ? `- نماذج من الأعمال المتوفرة: ${worksSummary}` : "",
@@ -2056,9 +2063,32 @@ function buildAgasaSiteContext(): string {
     ]
       .filter(Boolean)
       .join("\n");
+
+    agasaSiteContextCache = { value: contextText, expiresAt: now + 60_000 };
+    return contextText;
   } catch {
     return "";
   }
+}
+
+function withPromiseTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const err: any = new Error(`${label} timed out after ${ms}ms`);
+      err.status = 504;
+      reject(err);
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 app.post("/api/agasa/chat", agasaChatLimiter, async (req, res) => {
@@ -2080,7 +2110,7 @@ app.post("/api/agasa/chat", agasaChatLimiter, async (req, res) => {
       : "general";
 
   const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
-  const cleanHistory = rawHistory
+  const filteredHistory = rawHistory
     .slice(-10)
     .filter(
       (item: any): item is { role: "user" | "model"; text: string } =>
@@ -2088,11 +2118,23 @@ app.post("/api/agasa/chat", agasaChatLimiter, async (req, res) => {
         (item.role === "user" || item.role === "model") &&
         typeof item.text === "string" &&
         item.text.trim().length > 0
-    )
-    .map((item: { role: "user" | "model"; text: string }) => ({
-      role: item.role,
-      parts: [{ text: item.text.trim().slice(0, 1500) }],
-    }));
+    );
+
+  // Ensure strictly alternating user/model pairs ending with a model turn before the new user message
+  const cleanHistory: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
+  for (const item of filteredHistory) {
+    const cleanText = item.text.trim().slice(0, 1500);
+    if (cleanHistory.length === 0 && item.role !== "user") continue;
+    const prev = cleanHistory[cleanHistory.length - 1];
+    if (prev && prev.role === item.role) {
+      prev.parts[0].text = cleanText;
+    } else {
+      cleanHistory.push({ role: item.role, parts: [{ text: cleanText }] });
+    }
+  }
+  if (cleanHistory.length > 0 && cleanHistory[cleanHistory.length - 1].role === "user") {
+    cleanHistory.pop();
+  }
 
   const ai = getAgasaGeminiClient();
   if (!ai) {
@@ -2153,47 +2195,53 @@ app.post("/api/agasa/chat", agasaChatLimiter, async (req, res) => {
       status === 500 ||
       status === 504 ||
       status === 429 ||
-      /UNAVAILABLE|high demand|overloaded|DEADLINE_EXCEEDED/i.test(rawMsg)
+      status === 404 ||
+      /UNAVAILABLE|high demand|overloaded|DEADLINE_EXCEEDED|timed out/i.test(rawMsg)
     );
   };
 
   const generateWithModel = async (
-    model: "gemini-4-hydrogen" | "gemini-3.5-flash-lite"
+    model: "gemini-4-hydrogen" | "gemini-3.5-flash-lite",
+    timeoutMs: number
   ) => {
-    return ai.models.generateContent({
-      model,
-      contents: contentsPayload,
-      config:
-        model === "gemini-4-hydrogen"
-          ? {
-              systemInstruction,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            }
-          : {
-              systemInstruction,
-            },
-    });
+    return withPromiseTimeout(
+      ai.models.generateContent({
+        model,
+        contents: contentsPayload,
+        config:
+          model === "gemini-4-hydrogen"
+            ? {
+                systemInstruction,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              }
+            : {
+                systemInstruction,
+              },
+      }),
+      timeoutMs,
+      model
+    );
   };
 
   try {
     let usedModel: "gemini-4-hydrogen" | "gemini-3.5-flash-lite" = "gemini-4-hydrogen";
     let response;
 
-    try {
-      response = await generateWithModel("gemini-4-hydrogen");
-    } catch (primaryErr: any) {
-      if (!isTransientOrOverloadError(primaryErr)) {
-        throw primaryErr;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 450));
+    const skipPrimary = Date.now() < agasaPrimaryCooldownUntil;
+
+    if (skipPrimary) {
+      usedModel = "gemini-3.5-flash-lite";
+      response = await generateWithModel("gemini-3.5-flash-lite", 20_000);
+    } else {
       try {
-        response = await generateWithModel("gemini-4-hydrogen");
-      } catch (retryErr: any) {
-        if (!isTransientOrOverloadError(retryErr)) {
-          throw retryErr;
+        response = await generateWithModel("gemini-4-hydrogen", 8_500);
+      } catch (primaryErr: any) {
+        if (!isTransientOrOverloadError(primaryErr)) {
+          throw primaryErr;
         }
+        agasaPrimaryCooldownUntil = Date.now() + 90_000;
         usedModel = "gemini-3.5-flash-lite";
-        response = await generateWithModel("gemini-3.5-flash-lite");
+        response = await generateWithModel("gemini-3.5-flash-lite", 20_000);
       }
     }
 

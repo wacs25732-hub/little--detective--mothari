@@ -65,6 +65,8 @@ import {
   Info,
   SlidersHorizontal,
   FileText,
+  RotateCcw,
+  RotateCw,
 } from "lucide-react";
 
 interface GoogleDrivePlayerProps {
@@ -297,41 +299,133 @@ export default function GoogleDrivePlayer({
     [item.duration, isMovie]
   );
   const completedNoticeShownRef = useRef<string | null>(null);
+  const initialSeconds = itemWatchState.currentSeconds || 0;
+  const [trackedSeconds, setTrackedSeconds] = useState<number>(initialSeconds);
+  const trackedSecondsRef = useRef<number>(initialSeconds);
+  const [appliedSeekSeconds, setAppliedSeekSeconds] = useState<number | null>(null);
+  const [seekFeedback, setSeekFeedback] = useState<{ delta: number; targetSeconds: number } | null>(
+    null
+  );
+  const seekDebounceRef = useRef<number | null>(null);
+  const seekFeedbackTimerRef = useRef<number | null>(null);
+
+  const resolvedEmbedSrc = useMemo(() => {
+    if (!embedSrc) return "";
+    if (isDrive && appliedSeekSeconds !== null && appliedSeekSeconds >= 0) {
+      const sep = embedSrc.includes("?") ? "&" : "?";
+      return `${embedSrc}${sep}t=${Math.floor(appliedSeekSeconds)}`;
+    }
+    return embedSrc;
+  }, [embedSrc, isDrive, appliedSeekSeconds]);
 
   useEffect(() => {
     completedNoticeShownRef.current = itemWatchState.completed ? item.id : null;
   }, [item.id, itemWatchState.completed]);
 
-  // Foreground watch tracker for Google Drive & MEGA embeds
   useEffect(() => {
-    if (!embedSrc || itemWatchState.completed) return;
-    let activeSeconds = itemWatchState.currentSeconds || 0;
+    const startSecs = itemWatchState.currentSeconds || 0;
+    trackedSecondsRef.current = startSecs;
+    setTrackedSeconds(startSecs);
+    setAppliedSeekSeconds(null);
+    setSeekFeedback(null);
+    if (seekDebounceRef.current) {
+      window.clearTimeout(seekDebounceRef.current);
+      seekDebounceRef.current = null;
+    }
+    if (seekFeedbackTimerRef.current) {
+      window.clearTimeout(seekFeedbackTimerRef.current);
+      seekFeedbackTimerRef.current = null;
+    }
+  }, [item.id, playerEngine]);
+
+  useEffect(() => {
+    return () => {
+      if (seekDebounceRef.current) window.clearTimeout(seekDebounceRef.current);
+      if (seekFeedbackTimerRef.current) window.clearTimeout(seekFeedbackTimerRef.current);
+    };
+  }, []);
+
+  // Foreground watch tracker for Google Drive & MEGA embeds (1s smooth clock + 15s persistence sync)
+  useEffect(() => {
+    if (!embedSrc) return;
+    let tickCount = 0;
     const intervalId = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      activeSeconds += 15;
-      const result = updatePlaybackProgress(
-        item.id,
-        activeSeconds,
-        expectedDurationSeconds,
-        playerEngine
+      if (document.visibilityState !== "visible" || isLoadingFrame) return;
+      const nextSeconds = Math.min(
+        expectedDurationSeconds > 0 ? expectedDurationSeconds : Number.MAX_SAFE_INTEGER,
+        trackedSecondsRef.current + 1
       );
-      if (result.justCompleted && completedNoticeShownRef.current !== item.id) {
-        completedNoticeShownRef.current = item.id;
-        toast.success(t(language, "autoCompletedToast"));
-        setShowPostEpisodeQuizBanner(true);
+      trackedSecondsRef.current = nextSeconds;
+      setTrackedSeconds(nextSeconds);
+      tickCount += 1;
+
+      if (!itemWatchState.completed && tickCount % 15 === 0) {
+        const result = updatePlaybackProgress(
+          item.id,
+          nextSeconds,
+          expectedDurationSeconds,
+          playerEngine
+        );
+        if (result.justCompleted && completedNoticeShownRef.current !== item.id) {
+          completedNoticeShownRef.current = item.id;
+          toast.success(t(language, "autoCompletedToast"));
+          setShowPostEpisodeQuizBanner(true);
+        }
       }
-    }, 15000);
+    }, 1000);
     return () => window.clearInterval(intervalId);
   }, [
     playerEngine,
     embedSrc,
+    isLoadingFrame,
     item.id,
     itemWatchState.completed,
-    itemWatchState.currentSeconds,
     expectedDurationSeconds,
     updatePlaybackProgress,
     language,
   ]);
+
+  const seekToSeconds = useCallback(
+    (rawTarget: number, deltaForDisplay = 0) => {
+      const maxSecs = expectedDurationSeconds > 0 ? expectedDurationSeconds : Number.MAX_SAFE_INTEGER;
+      const clamped = Math.max(0, Math.min(maxSecs, Math.round(rawTarget)));
+      trackedSecondsRef.current = clamped;
+      setTrackedSeconds(clamped);
+
+      const effectiveDelta = deltaForDisplay !== 0 ? deltaForDisplay : clamped;
+      setSeekFeedback({ delta: effectiveDelta, targetSeconds: clamped });
+      if (seekFeedbackTimerRef.current) window.clearTimeout(seekFeedbackTimerRef.current);
+      seekFeedbackTimerRef.current = window.setTimeout(() => {
+        setSeekFeedback(null);
+      }, 1250);
+
+      updatePlaybackProgress(item.id, clamped, expectedDurationSeconds, playerEngine);
+
+      if (isDrive && embedSrc) {
+        if (seekDebounceRef.current) window.clearTimeout(seekDebounceRef.current);
+        seekDebounceRef.current = window.setTimeout(() => {
+          setIsLoadingFrame(true);
+          setAppliedSeekSeconds(clamped);
+          setFrameNonce((n) => n + 1);
+          seekDebounceRef.current = null;
+        }, 420);
+      } else if (!isDrive && embedSrc) {
+        toast(
+          language === "ar"
+            ? `تم ضبط التتبع عند ${formatTimestamp(clamped)} (سيرفر MEGA لا يدعم القفز التلقائي للإطار)`
+            : `Tracker set to ${formatTimestamp(clamped)} (MEGA embed does not expose time seek)`
+        );
+      }
+    },
+    [embedSrc, expectedDurationSeconds, isDrive, item.id, language, playerEngine, updatePlaybackProgress]
+  );
+
+  const handleSeekBy = useCallback(
+    (deltaSeconds: number) => {
+      seekToSeconds(trackedSecondsRef.current + deltaSeconds, deltaSeconds);
+    },
+    [seekToSeconds]
+  );
 
   const numberLabel = isMovie
     ? `${t(language, "movieLabel")} ${item.episodeNumber.toString().padStart(2, "0")}`
@@ -367,7 +461,8 @@ export default function GoogleDrivePlayer({
   }, [item.id, hasDrive, hasMega, driveSources, megaSources, preferredResolution]);
 
   const openQuickBookmarkForm = useCallback((explicitSeconds?: number) => {
-    const fallbackSecs = typeof explicitSeconds === "number" ? explicitSeconds : 0;
+    const fallbackSecs =
+      typeof explicitSeconds === "number" ? explicitSeconds : trackedSecondsRef.current;
     setBookmarkTimeInput(formatTimestamp(fallbackSecs));
     setShowBookmarkForm(true);
     window.setTimeout(() => bookmarkLabelRef.current?.focus(), 40);
@@ -396,19 +491,20 @@ export default function GoogleDrivePlayer({
   const handleJumpToBookmark = useCallback(
     (bm: TimestampBookmark) => {
       playerViewportRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      seekToSeconds(bm.seconds);
       toast(`${t(language, "jumpToScene")}: ${formatTimestamp(bm.seconds)} · ${bm.label}`);
     },
-    [language]
+    [language, seekToSeconds]
   );
 
   useEffect(() => {
-    setIsLoadingFrame(Boolean(embedSrc));
-    if (!embedSrc) return;
+    setIsLoadingFrame(Boolean(resolvedEmbedSrc));
+    if (!resolvedEmbedSrc) return;
     const timer = window.setTimeout(() => {
       setIsLoadingFrame(false);
     }, 5500);
     return () => window.clearTimeout(timer);
-  }, [embedSrc, frameNonce]);
+  }, [resolvedEmbedSrc, frameNonce]);
 
   useEffect(() => {
     const doc = document as Document & {
@@ -1436,8 +1532,8 @@ export default function GoogleDrivePlayer({
               ) : (
                 <div className="relative w-full h-full">
                   <iframe
-                    key={`${embedSrc}-${frameNonce}`}
-                    src={embedSrc}
+                    key={`${resolvedEmbedSrc}-${frameNonce}`}
+                    src={resolvedEmbedSrc}
                     title={item.title}
                     onLoad={() => setIsLoadingFrame(false)}
                     allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
@@ -1445,24 +1541,63 @@ export default function GoogleDrivePlayer({
                     className="w-full h-full border-0 bg-black"
                   />
                   {phoneMode && isFullscreenActive && (
-                    <div className="absolute top-3 inset-x-3 z-30 flex items-center justify-between gap-2 pointer-events-none pt-safe">
-                      <div className="pointer-events-auto max-w-[62%] px-3 py-1.5 rounded-full bg-black/80 border border-white/15 backdrop-blur-sm flex items-center gap-1.5 text-[11px] text-white truncate">
-                        <span className="font-mono font-bold text-red-400 shrink-0">{numberLabel}</span>
-                        <span aria-hidden="true" className="text-white/30">·</span>
-                        <span className="truncate font-semibold">{item.title}</span>
+                    <>
+                      <div className="absolute top-3 inset-x-3 z-30 flex items-center justify-between gap-2 pointer-events-none pt-safe">
+                        <div className="pointer-events-auto max-w-[62%] px-3 py-1.5 rounded-full bg-black/80 border border-white/15 backdrop-blur-sm flex items-center gap-1.5 text-[11px] text-white truncate">
+                          <span className="font-mono font-bold text-red-400 shrink-0">{numberLabel}</span>
+                          <span aria-hidden="true" className="text-white/30">·</span>
+                          <span className="truncate font-semibold">{item.title}</span>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-sfx="tab"
+                          onClick={() => void toggleFullscreen()}
+                          aria-label={t(language, "fullscreenExit")}
+                          className="pointer-events-auto min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-600/95 hover:bg-red-500 text-white text-xs font-bold border border-red-400/50 shadow-lg cursor-pointer transition-colors shrink-0"
+                        >
+                          <Minimize2 className="w-3.5 h-3.5" />
+                          <span>{t(language, "fullscreenExit")}</span>
+                        </button>
                       </div>
 
-                      <button
-                        type="button"
-                        data-sfx="tab"
-                        onClick={() => void toggleFullscreen()}
-                        aria-label={t(language, "fullscreenExit")}
-                        className="pointer-events-auto min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-600/95 hover:bg-red-500 text-white text-xs font-bold border border-red-400/50 shadow-lg cursor-pointer transition-colors shrink-0"
-                      >
-                        <Minimize2 className="w-3.5 h-3.5" />
-                        <span>{t(language, "fullscreenExit")}</span>
-                      </button>
-                    </div>
+                      <div className="absolute bottom-4 inset-x-3 z-30 flex justify-center pointer-events-none pb-safe">
+                        <div className="pointer-events-auto inline-flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-black/80 border border-white/15 backdrop-blur-md shadow-2xl">
+                          <button
+                            type="button"
+                            data-sfx="tab"
+                            onClick={() => handleSeekBy(-10)}
+                            aria-label={language === "ar" ? "تأخير 10 ثواني" : "Rewind 10 seconds"}
+                            className="min-h-[36px] px-3 py-1 rounded-full bg-white/10 hover:bg-red-600/30 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                            <span>{language === "ar" ? "-10 ث" : "-10s"}</span>
+                          </button>
+
+                          <div className="px-2 text-center min-w-[82px]">
+                            <span className="font-mono text-[11px] font-bold text-white tabular-nums">
+                              {formatTimestamp(trackedSeconds)}
+                            </span>
+                            {seekFeedback && (
+                              <span className="ms-1.5 text-[10px] font-bold text-red-400">
+                                {seekFeedback.delta > 0 ? "+10" : "-10"}
+                              </span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            data-sfx="tab"
+                            onClick={() => handleSeekBy(10)}
+                            aria-label={language === "ar" ? "تقديم 10 ثواني" : "Forward 10 seconds"}
+                            className="min-h-[36px] px-3 py-1 rounded-full bg-white/10 hover:bg-red-600/30 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <span>{language === "ar" ? "+10 ث" : "+10s"}</span>
+                            <RotateCw className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                          </button>
+                        </div>
+                      </div>
+                    </>
                   )}
                   {!phoneMode && (
                   <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 opacity-90 hover:opacity-100 transition-opacity">
@@ -1518,95 +1653,165 @@ export default function GoogleDrivePlayer({
             {/* Mobile-First Organized Player Controls, Quick Actions Menu & Section Tabs */}
             {phoneMode && (
               <div className="px-3 pt-3 space-y-2.5">
-                {/* Dedicated Full Phone Screen Button */}
-                <button
-                  type="button"
-                  data-sfx="tab"
-                  onClick={() => void toggleFullscreen()}
-                  aria-pressed={isFullscreenActive}
-                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-red-600/15 hover:bg-red-600/25 border border-red-500/45 text-xs font-bold text-white shadow-sm transition-colors cursor-pointer"
-                >
-                  <Maximize2 className="w-4 h-4 text-red-400 shrink-0" />
-                  <span>
-                    {language === "ar"
-                      ? "تكبير الشاشة · عرض الحلقة بملء شاشة الهاتف"
-                      : "Maximize Screen · Full Phone View"}
-                  </span>
-                </button>
-
-                {/* Row 1: Server Switcher (Drive / MEGA) + Prev/Next Episode Stepper */}
-                <div className="flex items-center justify-between gap-2 bg-[#0B0F18] border border-white/10 rounded-2xl p-2">
-                  <div
-                    className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#07090E] border border-white/10 shrink-0"
-                    role="group"
-                    aria-label={t(language, "playerEngine")}
-                  >
-                    <button
+                {/* Card 1: Unified Playback Control Deck (Seek -10s/+10s, Server, Prev/Next & Full Phone Screen) */}
+                <div className="bg-[#0B0F18] border border-white/10 rounded-2xl p-2.5 space-y-2.5 shadow-lg">
+                  {/* Seek Row: -10s Rewind | Live Time & Progress | +10s Forward */}
+                  <div className="flex items-center gap-2">
+                    <motion.button
                       type="button"
                       data-sfx="tab"
-                      disabled={!hasDrive}
-                      onClick={() => handleSelectEngine("drive")}
-                      className={`inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                        playerEngine === "drive" && hasDrive
-                          ? "bg-red-600 text-white shadow-md shadow-red-600/25"
-                          : "text-slate-300 hover:text-white hover:bg-white/5"
-                      }`}
+                      whileTap={prefersReduced ? undefined : { scale: 0.95 }}
+                      onClick={() => handleSeekBy(-10)}
+                      disabled={!embedSrc}
+                      aria-label={language === "ar" ? "تأخير 10 ثواني" : "Rewind 10 seconds"}
+                      className="min-h-[42px] px-3 py-1.5 rounded-xl bg-[#07090E] hover:bg-red-600/15 border border-white/10 hover:border-red-500/40 text-xs font-bold text-slate-100 inline-flex items-center justify-center gap-1.5 disabled:opacity-35 cursor-pointer transition-colors shrink-0"
                     >
-                      <HardDrive className="w-3.5 h-3.5 shrink-0" />
-                      <span>{t(language, "playerDrive")}</span>
-                    </button>
+                      <RotateCcw className="w-4 h-4 text-red-400 shrink-0" />
+                      <span>{language === "ar" ? "10 ث-" : "-10s"}</span>
+                    </motion.button>
 
-                    <button
+                    <div className="flex-1 min-w-0 bg-[#07090E] border border-white/10 rounded-xl px-2.5 py-1.5 flex flex-col justify-center gap-1">
+                      <div className="flex items-center justify-between gap-1 text-[11px] font-mono tabular-nums">
+                        <span className="text-white font-bold">
+                          {formatTimestamp(trackedSeconds)}
+                        </span>
+                        {seekFeedback ? (
+                          <span className="px-1.5 py-0.5 rounded bg-red-600/20 border border-red-500/40 text-red-300 text-[10px] font-bold">
+                            {seekFeedback.delta > 0
+                              ? language === "ar"
+                                ? "+10 ث"
+                                : "+10s"
+                              : language === "ar"
+                              ? "-10 ث"
+                              : "-10s"}
+                          </span>
+                        ) : (
+                          <span className="text-slate-500 text-[10px]">
+                            {formatTimestamp(expectedDurationSeconds)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-red-600 rounded-full transition-all duration-300"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              expectedDurationSeconds > 0
+                                ? Math.round((trackedSeconds / expectedDurationSeconds) * 100)
+                                : 0
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <motion.button
                       type="button"
                       data-sfx="tab"
-                      disabled={!hasMega}
-                      onClick={() => handleSelectEngine("mega")}
-                      className={`inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                        playerEngine === "mega" && hasMega
-                          ? "bg-red-600 text-white shadow-md shadow-red-600/25"
-                          : "text-slate-300 hover:text-white hover:bg-white/5"
-                      }`}
+                      whileTap={prefersReduced ? undefined : { scale: 0.95 }}
+                      onClick={() => handleSeekBy(10)}
+                      disabled={!embedSrc}
+                      aria-label={language === "ar" ? "تقديم 10 ثواني" : "Forward 10 seconds"}
+                      className="min-h-[42px] px-3 py-1.5 rounded-xl bg-[#07090E] hover:bg-red-600/15 border border-white/10 hover:border-red-500/40 text-xs font-bold text-slate-100 inline-flex items-center justify-center gap-1.5 disabled:opacity-35 cursor-pointer transition-colors shrink-0"
                     >
-                      <Cloud className="w-3.5 h-3.5 shrink-0" />
-                      <span>{t(language, "playerMega")}</span>
-                    </button>
+                      <span>{language === "ar" ? "+10 ث" : "+10s"}</span>
+                      <RotateCw className="w-4 h-4 text-red-400 shrink-0" />
+                    </motion.button>
                   </div>
 
-                  {(onPrev || onNext) && (
-                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#07090E] border border-white/10 shrink-0">
+                  {/* Server Switcher (Drive / MEGA) + Prev/Next Episode Stepper */}
+                  <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
+                    <div
+                      className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#07090E] border border-white/10 shrink-0"
+                      role="group"
+                      aria-label={t(language, "playerEngine")}
+                    >
                       <button
                         type="button"
                         data-sfx="tab"
-                        disabled={!hasPrev}
-                        onClick={onPrev}
-                        aria-label={t(language, "prevItem")}
-                        className="min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-lg hover:bg-white/10 text-[11px] font-semibold text-slate-200 disabled:opacity-35 cursor-pointer transition-colors"
+                        disabled={!hasDrive}
+                        onClick={() => handleSelectEngine("drive")}
+                        className={`inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                          playerEngine === "drive" && hasDrive
+                            ? "bg-red-600 text-white shadow-md shadow-red-600/25"
+                            : "text-slate-300 hover:text-white hover:bg-white/5"
+                        }`}
                       >
-                        {language === "ar" ? (
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                        )}
-                        <span>{t(language, "prevItem")}</span>
+                        <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t(language, "playerDrive")}</span>
                       </button>
-                      <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+
                       <button
                         type="button"
                         data-sfx="tab"
-                        disabled={!hasNext}
-                        onClick={onNext}
-                        aria-label={t(language, "nextItem")}
-                        className="min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-lg hover:bg-white/10 text-[11px] font-semibold text-slate-200 disabled:opacity-35 cursor-pointer transition-colors"
+                        disabled={!hasMega}
+                        onClick={() => handleSelectEngine("mega")}
+                        className={`inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                          playerEngine === "mega" && hasMega
+                            ? "bg-red-600 text-white shadow-md shadow-red-600/25"
+                            : "text-slate-300 hover:text-white hover:bg-white/5"
+                        }`}
                       >
-                        <span>{t(language, "nextItem")}</span>
-                        {language === "ar" ? (
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        )}
+                        <Cloud className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t(language, "playerMega")}</span>
                       </button>
                     </div>
-                  )}
+
+                    {(onPrev || onNext) && (
+                      <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#07090E] border border-white/10 shrink-0">
+                        <button
+                          type="button"
+                          data-sfx="tab"
+                          disabled={!hasPrev}
+                          onClick={onPrev}
+                          aria-label={t(language, "prevItem")}
+                          className="min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-lg hover:bg-white/10 text-[11px] font-semibold text-slate-200 disabled:opacity-35 cursor-pointer transition-colors"
+                        >
+                          {language === "ar" ? (
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          )}
+                          <span>{t(language, "prevItem")}</span>
+                        </button>
+                        <span className="w-px h-4 bg-white/10" aria-hidden="true" />
+                        <button
+                          type="button"
+                          data-sfx="tab"
+                          disabled={!hasNext}
+                          onClick={onNext}
+                          aria-label={t(language, "nextItem")}
+                          className="min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-lg hover:bg-white/10 text-[11px] font-semibold text-slate-200 disabled:opacity-35 cursor-pointer transition-colors"
+                        >
+                          <span>{t(language, "nextItem")}</span>
+                          {language === "ar" ? (
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Full Phone Screen CTA */}
+                  <div className="pt-2 border-t border-white/10">
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      onClick={() => void toggleFullscreen()}
+                      aria-pressed={isFullscreenActive}
+                      className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-red-600/15 hover:bg-red-600/25 border border-red-500/45 text-xs font-bold text-white shadow-sm transition-colors cursor-pointer"
+                    >
+                      <Maximize2 className="w-4 h-4 text-red-400 shrink-0" />
+                      <span>
+                        {language === "ar"
+                          ? "تكبير الشاشة · عرض الحلقة بملء شاشة الهاتف"
+                          : "Maximize Screen · Full Phone View"}
+                      </span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Row 2: Organized 3x2 Quick Actions Menu */}

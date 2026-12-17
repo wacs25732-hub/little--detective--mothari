@@ -180,7 +180,7 @@ export default function AgasaAssistantModal({
 
     const historyForApi = messages
       .filter((m) => !m.id.startsWith("agasa-welcome"))
-      .filter((m, idx, arr) => !(options?.isRetry && idx === arr.length - 1 && m.role === "user"))
+      .filter((m, idx, arr) => !(idx === arr.length - 1 && m.role === "user"))
       .slice(-10)
       .map((m) => ({ role: m.role, text: m.text }));
 
@@ -198,7 +198,7 @@ export default function AgasaAssistantModal({
     setIsLoading(true);
 
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 45000);
 
     try {
       const res = await fetch("/api/agasa/chat", {
