@@ -459,6 +459,11 @@ export default function GoogleDrivePlayer({
       return;
     }
 
+    if (phoneMode && typeof window !== "undefined" && window.innerWidth >= 768) {
+      setIsExpandedFallback(true);
+      return;
+    }
+
     const target = playerViewportRef.current as
       | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
       | null;
@@ -480,7 +485,7 @@ export default function GoogleDrivePlayer({
     } catch {
       setIsExpandedFallback(true);
     }
-  }, [isFullscreenActive]);
+  }, [isFullscreenActive, phoneMode]);
 
   useEffect(() => {
     try {
@@ -786,7 +791,9 @@ export default function GoogleDrivePlayer({
     <div
       className={`fixed inset-x-0 bottom-0 flex flex-col ${
         isExpandedFallback
-          ? "top-0 z-[220] bg-black overflow-hidden"
+          ? phoneMode
+            ? "top-0 z-[220] w-full md:max-w-[440px] md:mx-auto bg-black overflow-hidden"
+            : "top-0 z-[220] bg-black overflow-hidden"
           : theaterMode
           ? "top-0 z-[115] bg-[#04060A]/95 backdrop-blur-md overflow-y-auto"
           : phoneMode
@@ -1361,12 +1368,14 @@ export default function GoogleDrivePlayer({
             </div>
             )}
 
-            {/* 16:9 Video Frame (Sticky directly beneath Top Bar in Phone Mode) */}
+            {/* 16:9 Video Frame (Sticky directly beneath Top Bar in Phone Mode, or Full Phone Screen when Maximized) */}
             <div
               ref={playerViewportRef}
               className={
                 isExpandedFallback
-                  ? "fixed inset-0 z-[220] w-screen h-[100dvh] bg-black overflow-hidden"
+                  ? phoneMode
+                    ? "fixed inset-0 z-[220] w-full md:max-w-[440px] md:mx-auto h-[100dvh] bg-black overflow-hidden"
+                    : "fixed inset-0 z-[220] w-screen h-[100dvh] bg-black overflow-hidden"
                   : isNativeFullscreen
                   ? "relative w-screen h-screen bg-black overflow-hidden"
                   : phoneMode
@@ -1391,7 +1400,7 @@ export default function GoogleDrivePlayer({
                     <button
                       type="button"
                       onClick={() => void toggleFullscreen()}
-                      className="absolute top-3 right-3 z-20 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="absolute top-3 end-3 z-20 min-h-[38px] px-3.5 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
                     >
                       <Minimize2 className="w-3.5 h-3.5" />
                       <span>{t(language, "fullscreenExit")}</span>
@@ -1435,6 +1444,26 @@ export default function GoogleDrivePlayer({
                     allowFullScreen
                     className="w-full h-full border-0 bg-black"
                   />
+                  {phoneMode && isFullscreenActive && (
+                    <div className="absolute top-3 inset-x-3 z-30 flex items-center justify-between gap-2 pointer-events-none pt-safe">
+                      <div className="pointer-events-auto max-w-[62%] px-3 py-1.5 rounded-full bg-black/80 border border-white/15 backdrop-blur-sm flex items-center gap-1.5 text-[11px] text-white truncate">
+                        <span className="font-mono font-bold text-red-400 shrink-0">{numberLabel}</span>
+                        <span aria-hidden="true" className="text-white/30">·</span>
+                        <span className="truncate font-semibold">{item.title}</span>
+                      </div>
+
+                      <button
+                        type="button"
+                        data-sfx="tab"
+                        onClick={() => void toggleFullscreen()}
+                        aria-label={t(language, "fullscreenExit")}
+                        className="pointer-events-auto min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-600/95 hover:bg-red-500 text-white text-xs font-bold border border-red-400/50 shadow-lg cursor-pointer transition-colors shrink-0"
+                      >
+                        <Minimize2 className="w-3.5 h-3.5" />
+                        <span>{t(language, "fullscreenExit")}</span>
+                      </button>
+                    </div>
+                  )}
                   {!phoneMode && (
                   <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 opacity-90 hover:opacity-100 transition-opacity">
                     <button
@@ -1489,6 +1518,22 @@ export default function GoogleDrivePlayer({
             {/* Mobile-First Organized Player Controls, Quick Actions Menu & Section Tabs */}
             {phoneMode && (
               <div className="px-3 pt-3 space-y-2.5">
+                {/* Dedicated Full Phone Screen Button */}
+                <button
+                  type="button"
+                  data-sfx="tab"
+                  onClick={() => void toggleFullscreen()}
+                  aria-pressed={isFullscreenActive}
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-red-600/15 hover:bg-red-600/25 border border-red-500/45 text-xs font-bold text-white shadow-sm transition-colors cursor-pointer"
+                >
+                  <Maximize2 className="w-4 h-4 text-red-400 shrink-0" />
+                  <span>
+                    {language === "ar"
+                      ? "تكبير الشاشة · عرض الحلقة بملء شاشة الهاتف"
+                      : "Maximize Screen · Full Phone View"}
+                  </span>
+                </button>
+
                 {/* Row 1: Server Switcher (Drive / MEGA) + Prev/Next Episode Stepper */}
                 <div className="flex items-center justify-between gap-2 bg-[#0B0F18] border border-white/10 rounded-2xl p-2">
                   <div
