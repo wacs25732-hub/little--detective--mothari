@@ -970,7 +970,7 @@ export function useLibrary() {
       id: string,
       currentSeconds: number,
       durationSeconds: number,
-      source: "drive" | "mega" = "drive"
+      source: PlaybackSourceType = "drive"
     ): { justCompleted: boolean; progressPct: number } => {
       if (!Number.isFinite(currentSeconds) || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
         return { justCompleted: false, progressPct: 0 };

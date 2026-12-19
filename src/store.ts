@@ -16,6 +16,7 @@ import {
   CommunityStatsSummary,
 } from "./types";
 import { fetchShowsAndEpisodes, setCachedSpreadsheetId, syncToGoogleSheets } from "./lib/sheets";
+import { setMoqtadaAuthToken } from "./lib/moqtadaStorage";
 import {
   auth,
   initAuth,
@@ -440,6 +441,10 @@ export function useStore() {
   // In-memory session token and role (never stored in localStorage/sessionStorage)
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [role, setRole] = useState<Role>("guest");
+
+  useEffect(() => {
+    setMoqtadaAuthToken(authToken);
+  }, [authToken]);
   const [securityStatus, setSecurityStatus] = useState<SecurityPublicStatus | null>(null);
 
   const [memberUser, setMemberUser] = useState<User | null>(null);

@@ -1,20 +1,66 @@
+function unwrapUrlCandidate(raw: string): string {
+  if (!raw) return "";
+  let s = raw.trim();
+  // If the user pasted a full <iframe ... src="..."> embed code, extract the src URL
+  const iframeSrcMatch = s.match(/src\s*=\s*["']([^"']+)["']/i);
+  if (iframeSrcMatch && iframeSrcMatch[1]) {
+    s = iframeSrcMatch[1].trim();
+  }
+  // Decode HTML entities like &amp; that can sneak in from copied embed snippets
+  s = s.replace(/&amp;/gi, "&").trim();
+  return s;
+}
+
+export function isGoogleDriveFolderUrl(url: string): boolean {
+  const s = unwrapUrlCandidate(url);
+  if (!s) return false;
+  return /(?:^|\/|\.)drive\.google\.com\/(?:drive\/)?(?:u\/\d+\/)?folders\/[a-zA-Z0-9_-]+/i.test(s);
+}
+
+export function extractDriveResourceKey(url: string): string | null {
+  const s = unwrapUrlCandidate(url);
+  if (!s) return null;
+  const match = s.match(/[?&]resourcekey=([a-zA-Z0-9_-]+)/i);
+  return match && match[1] ? match[1] : null;
+}
+
 export function extractDriveFileId(url: string): string | null {
   if (!url) return null;
-  const trimmed = url.trim();
+  const trimmed = unwrapUrlCandidate(url);
+  if (!trimmed) return null;
 
-  // Handle raw Google Drive file ID (typically 25-50 chars alphanumeric, underscore, hyphen)
-  if (/^[a-zA-Z0-9_-]{25,50}$/.test(trimmed)) {
+  // Folder links are NOT playable file IDs
+  if (isGoogleDriveFolderUrl(trimmed)) {
+    return null;
+  }
+
+  // Handle raw Google Drive file ID (19-80 chars alphanumeric, underscore, hyphen)
+  if (/^[a-zA-Z0-9_-]{19,80}$/.test(trimmed)) {
     return trimmed;
   }
 
-  // Handle /file/d/{id}
-  const fileMatch = trimmed.match(/https?:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  // Restrict URL parsing to Google Drive / Docs / Usercontent hosts to avoid false positives
+  const isGoogleHost = /(?:^|https?:\/\/|\/\/)(?:www\.)?(?:drive\.google\.com|drive\.usercontent\.google\.com|docs\.google\.com|lh3\.googleusercontent\.com)\//i.test(
+    trimmed
+  );
+  if (!isGoogleHost) {
+    return null;
+  }
+
+  // Handle /file/d/{id}, /file/u/0/d/{id}, /a/domain/file/d/{id}, /d/{id}/preview|view|edit
+  const fileMatch = trimmed.match(/\/(?:file\/)?(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]{10,})/);
   if (fileMatch && fileMatch[1]) {
     return fileMatch[1];
   }
 
-  // Handle /open?id={id} or /uc?id={id} or ?id={id}
-  const idMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  // Handle lh3.googleusercontent.com/d/{id}
+  const lh3Match = trimmed.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (lh3Match && lh3Match[1]) {
+    return lh3Match[1];
+  }
+
+  // Handle /open?id={id}, /uc?id={id}, /download?id={id}, /thumbnail?id={id}
+  const idMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
   if (idMatch && idMatch[1]) {
     return idMatch[1];
   }
@@ -24,6 +70,22 @@ export function extractDriveFileId(url: string): string | null {
 
 export function isGoogleDriveUrl(url: string): boolean {
   return Boolean(extractDriveFileId(url));
+}
+
+export function isDirectVideoUrl(url: string): boolean {
+  if (!url) return false;
+  const trimmed = unwrapUrlCandidate(url);
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  if (isGoogleDriveUrl(trimmed) || isMegaUrl(trimmed)) return false;
+  return /\.(mp4|webm|m4v|mov|ogg)(\?.*)?$/i.test(trimmed);
+}
+
+export function normalizeDriveUrl(url: string): string {
+  const fileId = extractDriveFileId(url);
+  if (!fileId) return unwrapUrlCandidate(url);
+  const rk = extractDriveResourceKey(url);
+  const base = `https://drive.google.com/file/d/${fileId}/view`;
+  return rk ? `${base}?resourcekey=${encodeURIComponent(rk)}` : base;
 }
 
 export interface MegaUrlInfo {
@@ -156,11 +218,32 @@ export function getDriveDirectLink(url: string): string {
   return url;
 }
 
-export function getDrivePreviewLink(url: string): string {
+export function getDrivePreviewLink(url: string, options?: { minimal?: boolean }): string {
   if (!url) return url;
   const fileId = extractDriveFileId(url);
   if (fileId) {
-    return `https://drive.google.com/file/d/${fileId}/preview`;
+    const params = new URLSearchParams();
+    const rk = extractDriveResourceKey(url);
+    if (rk) params.set("resourcekey", rk);
+    if (options?.minimal) params.set("rm", "minimal");
+    const qs = params.toString();
+    return `https://drive.google.com/file/d/${fileId}/preview${qs ? `?${qs}` : ""}`;
+  }
+  return url;
+}
+
+export function getDriveDirectStreamLink(url: string): string {
+  if (!url) return url;
+  const fileId = extractDriveFileId(url);
+  if (fileId) {
+    const params = new URLSearchParams({
+      id: fileId,
+      export: "download",
+      confirm: "t",
+    });
+    const rk = extractDriveResourceKey(url);
+    if (rk) params.set("resourcekey", rk);
+    return `https://drive.usercontent.google.com/download?${params.toString()}`;
   }
   return url;
 }
@@ -169,7 +252,13 @@ export function getDriveDownloadLink(url: string): string {
   if (!url) return url;
   const fileId = extractDriveFileId(url);
   if (fileId) {
-    return `https://drive.google.com/uc?export=download&id=${fileId}`;
+    const params = new URLSearchParams({
+      export: "download",
+      id: fileId,
+    });
+    const rk = extractDriveResourceKey(url);
+    if (rk) params.set("resourcekey", rk);
+    return `https://drive.google.com/uc?${params.toString()}`;
   }
   return url;
 }
@@ -178,7 +267,10 @@ export function getDriveViewLink(url: string): string {
   if (!url) return url;
   const fileId = extractDriveFileId(url);
   if (fileId) {
-    return `https://drive.google.com/file/d/${fileId}/view`;
+    const rk = extractDriveResourceKey(url);
+    return `https://drive.google.com/file/d/${fileId}/view${
+      rk ? `?resourcekey=${encodeURIComponent(rk)}` : ""
+    }`;
   }
   return url;
 }

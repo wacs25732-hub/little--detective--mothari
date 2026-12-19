@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import {
   Show,
   Episode,
@@ -21,11 +21,20 @@ import {
 import {
   extractDriveFileId,
   extractMegaUrlInfo,
+  isGoogleDriveFolderUrl,
   isGoogleDriveUrl,
   isMegaUrl,
+  normalizeDriveUrl,
   resolveImageKey,
 } from "../utils";
 import { EXPLICIT_IMAGES } from "../lib/initialData";
+import AdminMoqtadaTab from "./AdminMoqtadaTab";
+import {
+  formatBytes,
+  hasMoqtadaServerWriteAccess,
+  saveLocalMoqtadaFile,
+  uploadFileToMoqtadaServer,
+} from "../lib/moqtadaStorage";
 import {
   Shield,
   ShieldCheck,
@@ -323,6 +332,11 @@ export default function AdminPanel({
     return configured;
   })();
   const [activeTab, setActiveTab] = useState<RoomTabKey>(initialRoomTab);
+  const [moqtadaTargetEpisodeId, setMoqtadaTargetEpisodeId] = useState<string>("");
+  const moqtadaDeviceInputRef = useRef<HTMLInputElement | null>(null);
+  const [moqtadaDeviceFile, setMoqtadaDeviceFile] = useState<File | null>(null);
+  const [moqtadaDeviceTarget, setMoqtadaDeviceTarget] = useState<"server" | "local">("server");
+  const [moqtadaDeviceUploadPct, setMoqtadaDeviceUploadPct] = useState<number>(0);
   const [roomDensity, setRoomDensity] = useState<"comfortable" | "compact">(() => {
     try {
       return localStorage.getItem("conan_room_density") === "compact" ? "compact" : "comfortable";
@@ -708,6 +722,9 @@ export default function AdminPanel({
     setAdminNotes("");
     setStaff("ترجمة: فريق موثاري");
     setType(selectedShowId === "conan-movies" ? "movie" : "manga");
+    setMoqtadaDeviceFile(null);
+    setMoqtadaDeviceUploadPct(0);
+    if (moqtadaDeviceInputRef.current) moqtadaDeviceInputRef.current.value = "";
   };
 
   const handleCoverFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1065,8 +1082,7 @@ export default function AdminPanel({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitEpisodeCore = async (allowMoqtadaOnly = false) => {
     if (!selectedShowId) {
       showToast("يرجى اختيار القسم (الحلقات أو الأفلام) أولاً.", "error");
       return;
@@ -1080,8 +1096,12 @@ export default function AdminPanel({
     const cleanDrive = driveUrl.trim();
     const cleanMega = megaUrl.trim();
 
+    if (cleanDrive && isGoogleDriveFolderUrl(cleanDrive)) {
+      showToast("هذا رابط مجلد Google Drive وليس ملف فيديو! افتح الحلقة داخل Drive وانسخ رابط الملف.", "error");
+      return;
+    }
     if (cleanDrive && !isGoogleDriveUrl(cleanDrive)) {
-      showToast("رابط Google Drive غير صالح. أدخل رابط Drive صحيح أو File ID.", "error");
+      showToast("رابط Google Drive غير صالح. أدخل رابط ملف Drive صحيح أو File ID.", "error");
       return;
     }
     if (cleanMega && !isMegaUrl(cleanMega)) {
@@ -1089,35 +1109,47 @@ export default function AdminPanel({
       return;
     }
 
+    const normalizedDrive = cleanDrive ? normalizeDriveUrl(cleanDrive) : "";
+
     const cleanedExtraWatch = extraWatchLinks
       .filter((w) => w.url.trim())
-      .map((w) => ({
-        quality: w.quality.trim() || (isMegaUrl(w.url) ? "MEGA" : "Google Drive"),
-        url: w.url.trim(),
-      }));
+      .map((w) => {
+        const rawUrl = w.url.trim();
+        return {
+          quality: w.quality.trim() || (isMegaUrl(rawUrl) ? "MEGA" : "Google Drive"),
+          url: isGoogleDriveUrl(rawUrl) ? normalizeDriveUrl(rawUrl) : rawUrl,
+        };
+      });
 
+    if (cleanedExtraWatch.some((w) => isGoogleDriveFolderUrl(w.url))) {
+      showToast("أحد السيرفرات الإضافية يحتوي على رابط مجلد Drive وليس رابط فيديو.", "error");
+      return;
+    }
     if (cleanedExtraWatch.some((w) => !isGoogleDriveUrl(w.url) && !isMegaUrl(w.url))) {
       showToast("السيرفرات الإضافية تدعم روابط Google Drive أو MEGA فقط.", "error");
       return;
     }
 
     const combinedWatchLinks: MediaLink[] = [];
-    if (cleanDrive) {
-      combinedWatchLinks.push({ quality: "Google Drive", url: cleanDrive });
+    if (normalizedDrive) {
+      combinedWatchLinks.push({ quality: "Google Drive", url: normalizedDrive });
     }
     if (cleanMega) {
       combinedWatchLinks.push({ quality: "MEGA", url: cleanMega });
     }
     combinedWatchLinks.push(...cleanedExtraWatch);
 
-    if (combinedWatchLinks.length === 0) {
-      showToast("يرجى إدخال رابط Google Drive أو رابط MEGA واحد على الأقل.", "error");
+    if (combinedWatchLinks.length === 0 && !allowMoqtadaOnly && !moqtadaDeviceFile) {
+      showToast(
+        "يرجى إدخال رابط Google Drive / MEGA أو استيراد فيديو من جهازك لمشغّل moqtada.",
+        "error"
+      );
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const cleanUrl = cleanDrive || cleanMega || combinedWatchLinks[0]?.url || "";
+      const cleanUrl = normalizedDrive || cleanMega || combinedWatchLinks[0]?.url || "";
 
       const cleanedDownloads = downloadLinks
         .filter((d) => d.url.trim())
@@ -1147,25 +1179,81 @@ export default function AdminPanel({
         type: isMovie ? "movie" : type,
       };
 
+      let targetEpId = editingEpisodeId || "";
       if (editingEpisodeId) {
         await onUpdateEpisode(editingEpisodeId, episodeData);
         showToast("تم تعديل البيانات وحفظها بنجاح.");
       } else {
         const createdEp = await onAddEpisode(selectedShowId, episodeData);
+        if (createdEp && createdEp.id) targetEpId = createdEp.id;
         showToast(isMovie ? "تمت إضافة الفيلم بنجاح." : "تمت إضافة الحلقة بنجاح.");
         if (episodeData.status === "published" && createdEp && getGmailAccessToken().token) {
           void handleOpenBroadcastConfirm(createdEp);
         }
       }
 
+      if (moqtadaDeviceFile && targetEpId) {
+        setMoqtadaDeviceUploadPct(5);
+        const wantServer = moqtadaDeviceTarget === "server" && hasMoqtadaServerWriteAccess();
+        let importedOk = false;
+        if (wantServer) {
+          const uploadRes = await uploadFileToMoqtadaServer(
+            moqtadaDeviceFile,
+            { title: episodeData.title, episodeId: targetEpId },
+            (pct) => setMoqtadaDeviceUploadPct(pct)
+          );
+          if (uploadRes.ok) {
+            importedOk = true;
+            showToast("تم رفع الفيديو من جهازك وربطه بمشغّل moqtada بنجاح!");
+          } else if ("status" in uploadRes && (uploadRes.status === 401 || uploadRes.status === 403)) {
+            await saveLocalMoqtadaFile(moqtadaDeviceFile, {
+              title: episodeData.title,
+              episodeId: targetEpId,
+            });
+            importedOk = true;
+            showToast("تم حفظ الفيديو من جهازك في مشغّل moqtada المحلي.");
+          } else {
+            showToast(
+              "error" in uploadRes
+                ? uploadRes.error
+                : "تم حفظ الحلقة لكن تعذر رفع الفيديو إلى السيرفر.",
+              "error"
+            );
+          }
+        } else {
+          setMoqtadaDeviceUploadPct(60);
+          await saveLocalMoqtadaFile(moqtadaDeviceFile, {
+            title: episodeData.title,
+            episodeId: targetEpId,
+          });
+          setMoqtadaDeviceUploadPct(100);
+          importedOk = true;
+          showToast("تم استيراد الفيديو من جهازك وربطه بمشغّل moqtada!");
+        }
+        if (importedOk) {
+          window.dispatchEvent(new Event("moqtada-library-updated"));
+        }
+      }
+
+      const hadAttachedDeviceFile = Boolean(moqtadaDeviceFile);
       handleResetForm();
-      setActiveTab("list");
+      if (allowMoqtadaOnly && targetEpId && !hadAttachedDeviceFile) {
+        setMoqtadaTargetEpisodeId(targetEpId);
+        setActiveTab("moqtada");
+      } else {
+        setActiveTab("list");
+      }
     } catch (err) {
       console.error(err);
       showToast("حدث خطأ أثناء الحفظ، يرجى المحاولة مجدداً.", "error");
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitEpisodeCore(false);
   };
 
   const handleSavePlatformConfig = (e?: React.FormEvent) => {
@@ -1664,6 +1752,19 @@ export default function AdminPanel({
 
         <button
           type="button"
+          onClick={() => setActiveTab("moqtada")}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === "moqtada"
+              ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/25"
+              : "bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 hover:bg-emerald-500/20 hover:text-white"
+          }`}
+        >
+          <Film className="w-4 h-4" />
+          <span>مشغّل moqtada</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab("customize")}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === "customize"
@@ -1970,7 +2071,11 @@ export default function AdminPanel({
                       <span>رابط Google Drive</span>
                     </span>
                     {driveUrl.trim() && (
-                      detectedDriveId ? (
+                      isGoogleDriveFolderUrl(driveUrl) ? (
+                        <span className="text-[11px] text-amber-400">
+                          رابط مجلد — انسخ رابط الفيديو نفسه
+                        </span>
+                      ) : detectedDriveId ? (
                         <span className="text-[11px] font-mono text-emerald-400">
                           ✓ Drive ID: {detectedDriveId.slice(0, 14)}...
                         </span>
@@ -2030,6 +2135,105 @@ export default function AdminPanel({
                   <p className="text-[11px] text-slate-400">
                     يدعم روابط MEGA القياسية (<span dir="ltr">mega.nz/file/...#...</span>) وروابط التضمين أو الروابط القديمة.
                   </p>
+                </div>
+
+                {/* Direct Device Video Import for moqtada Player */}
+                <div className="p-3.5 rounded-xl bg-emerald-950/20 border border-emerald-500/30 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>استيراد فيديو من الجهاز مباشرة (مشغّل moqtada)</span>
+                    </span>
+
+                    <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#07090E] border border-white/10 text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setMoqtadaDeviceTarget("server")}
+                        className={`px-2 py-1 rounded cursor-pointer ${
+                          moqtadaDeviceTarget === "server"
+                            ? "bg-emerald-600 text-white"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        تخزين السيرفر (للجميع)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMoqtadaDeviceTarget("local")}
+                        className={`px-2 py-1 rounded cursor-pointer ${
+                          moqtadaDeviceTarget === "local"
+                            ? "bg-sky-600 text-white"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        جهازك الحالي
+                      </button>
+                    </div>
+                  </div>
+
+                  <input
+                    ref={moqtadaDeviceInputRef}
+                    type="file"
+                    accept="video/*,.mp4,.m4v,.webm,.mov,.mkv,.ogg,.ogv,.3gp,.avi"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0] ?? null;
+                      setMoqtadaDeviceFile(picked);
+                      if (picked && !title.trim()) {
+                        setTitle(picked.name.replace(/\.[^.]+$/, ""));
+                      }
+                    }}
+                    className="hidden"
+                  />
+
+                  {moqtadaDeviceFile ? (
+                    <div className="flex items-center justify-between gap-3 bg-[#07090E] border border-emerald-500/40 rounded-lg px-3 py-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Film className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">{moqtadaDeviceFile.name}</div>
+                          <div className="text-[11px] font-mono text-emerald-300">
+                            {formatBytes(moqtadaDeviceFile.size)} · سيُربط تلقائياً بمشغّل moqtada عند الحفظ
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoqtadaDeviceFile(null);
+                          setMoqtadaDeviceUploadPct(0);
+                          if (moqtadaDeviceInputRef.current) moqtadaDeviceInputRef.current.value = "";
+                        }}
+                        className="p-1.5 rounded-lg bg-white/5 hover:bg-red-600 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                        title="إزالة الملف"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => moqtadaDeviceInputRef.current?.click()}
+                      className="w-full py-3 rounded-xl border border-dashed border-emerald-500/40 hover:border-emerald-400 bg-[#07090E]/70 hover:bg-emerald-500/10 text-xs font-semibold text-emerald-200 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <Upload className="w-4 h-4 text-emerald-400" />
+                      <span>اختر ملف فيديو من جهازك (MP4 · MKV · WebM · MOV)</span>
+                    </button>
+                  )}
+
+                  {isSubmitting && moqtadaDeviceFile && moqtadaDeviceUploadPct > 0 && (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-emerald-300 font-mono">
+                        <span>جاري رفع الفيديو لمشغّل moqtada...</span>
+                        <span>{moqtadaDeviceUploadPct}%</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-400 transition-all duration-150"
+                          style={{ width: `${moqtadaDeviceUploadPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Additional Watch Qualities */}
@@ -2417,20 +2621,33 @@ export default function AdminPanel({
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full bg-red-600 hover:bg-red-500 text-white font-semibold text-sm py-3.5 rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>
-                  {editingEpisodeId
-                    ? "حفظ التعديلات"
-                    : status === "published"
-                    ? "حفظ ونشر الآن"
-                    : "حفظ كمسودة"}
-                </span>
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="flex-1 bg-red-600 hover:bg-red-500 text-white font-semibold text-sm py-3.5 rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {editingEpisodeId
+                      ? "حفظ التعديلات"
+                      : status === "published"
+                      ? "حفظ ونشر الآن"
+                      : "حفظ كمسودة"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => void submitEpisodeCore(true)}
+                  className="sm:w-auto px-5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm py-3.5 rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                  title="حفظ الحلقة والانتقال مباشرة لرفع أو استيراد الفيديو في مشغّل moqtada"
+                >
+                  <Film className="w-4 h-4" />
+                  <span>حفظ وربط بمشغّل moqtada</span>
+                </button>
+              </div>
             </form>
           </div>
         )}
@@ -2682,6 +2899,19 @@ export default function AdminPanel({
                           className="px-3 py-2 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 cursor-pointer"
                         >
                           {ep.status === "draft" ? "نشر" : "إخفاء"}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMoqtadaTargetEpisodeId(ep.id);
+                            setActiveTab("moqtada");
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/35 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                          title="رفع أو ربط فيديو لهذه الحلقة في مشغّل moqtada"
+                        >
+                          <Film className="w-3.5 h-3.5" />
+                          <span>moqtada</span>
                         </button>
 
                         <button
@@ -4640,6 +4870,16 @@ export default function AdminPanel({
           </div>
         )}
 
+        {activeTab === "moqtada" && (
+          <AdminMoqtadaTab
+            shows={shows}
+            preselectedEpisodeId={moqtadaTargetEpisodeId}
+            onClearPreselected={() => setMoqtadaTargetEpisodeId("")}
+            onAddEpisode={onAddEpisode}
+            showToast={showToast}
+          />
+        )}
+
         {activeTab === "customize" && (
           <div className="max-w-3xl mx-auto space-y-6">
             {/* Top Save & Quick Tools Bar */}
@@ -4908,6 +5148,7 @@ export default function AdminPanel({
                     <option value="trivia">أسئلة الاختبار</option>
                     <option value="users_stats">إحصائيات المستخدمين</option>
                     <option value="images">مكتبة الصور</option>
+                    <option value="moqtada">مشغّل moqtada</option>
                     <option value="customize">تخصيص المنصة</option>
                   </select>
                 </div>

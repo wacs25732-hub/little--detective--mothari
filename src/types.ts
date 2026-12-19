@@ -56,6 +56,7 @@ export type RoomTabKey =
   | 'trivia'
   | 'users_stats'
   | 'images'
+  | 'moqtada'
   | 'customize'
   | 'settings';
 

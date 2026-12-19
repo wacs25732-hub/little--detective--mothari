@@ -983,7 +983,7 @@ export default function App() {
       )}
 
       <main
-        className="relative z-10 flex-1"
+        className="flex-1"
         style={
           screenPrefs.sidePadding > 0
             ? { paddingInline: "var(--app-side-pad, 0px)" }

@@ -1,16 +1,21 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 import { Episode, EpisodeRatingSummary, ImageLibraryItem } from "../types";
 import {
   extractDriveFileId,
+  getDriveDirectStreamLink,
   getDriveDownloadLink,
   getDrivePreviewLink,
   getDriveViewLink,
   getMegaEmbedLink,
   getMegaViewLink,
+  isDirectVideoUrl,
+  isGoogleDriveFolderUrl,
   isGoogleDriveUrl,
   isMegaUrl,
+  normalizeDriveUrl,
   resolveImageKey,
   buildEpisodeShareUrl,
   copyTextToClipboard,
@@ -27,6 +32,8 @@ import {
 import { getEpisodeWatchState } from "../lib/watchProgress";
 import { getVerifiedCloudUid, updateUserPreferencesInCloud } from "../lib/firestoreVault";
 import PersonalWatchNotesPanel from "./PersonalWatchNotesPanel";
+import MoqtadaPlayerPanel from "./MoqtadaPlayerPanel";
+import { listServerMoqtadaItems, MoqtadaVideoItem } from "../lib/moqtadaStorage";
 import {
   X,
   ExternalLink,
@@ -67,6 +74,7 @@ import {
   FileText,
   RotateCcw,
   RotateCw,
+  Film,
 } from "lucide-react";
 
 interface GoogleDrivePlayerProps {
@@ -157,7 +165,24 @@ export default function GoogleDrivePlayer({
 
   const isMovie = item.type === "movie" || item.showId === "conan-movies";
 
-  const { driveSources, megaSources } = useMemo(() => {
+  const [manualDriveOverride, setManualDriveOverride] = useState<string>("");
+  const [quickLinkDraft, setQuickLinkDraft] = useState<string>("");
+  const [showQuickPaste, setShowQuickPaste] = useState(false);
+  const [showDriveHelp, setShowDriveHelp] = useState(false);
+  const [drivePlayMode, setDrivePlayMode] = useState<"preview" | "minimal" | "direct">("preview");
+  const [portraitTallFrame, setPortraitTallFrame] = useState(true);
+  const [directVideoError, setDirectVideoError] = useState(false);
+
+  useEffect(() => {
+    setManualDriveOverride("");
+    setQuickLinkDraft("");
+    setShowQuickPaste(false);
+    setShowDriveHelp(false);
+    setDirectVideoError(false);
+    setDrivePlayMode("preview");
+  }, [item.id]);
+
+  const { driveSources, megaSources, directSources, hasFolderLink } = useMemo(() => {
     const rawList =
       item.watchLinks && item.watchLinks.length > 0
         ? item.watchLinks.map((s) => ({ ...s }))
@@ -188,44 +213,94 @@ export default function GoogleDrivePlayer({
     const dedup = new Set<string>();
     const drives: Array<{ quality: string; url: string }> = [];
     const megas: Array<{ quality: string; url: string }> = [];
+    const directs: Array<{ quality: string; url: string }> = [];
+    let foundFolder = false;
+
+    const cleanOverride = manualDriveOverride.trim();
+    if (cleanOverride && isGoogleDriveUrl(cleanOverride)) {
+      const normalized = normalizeDriveUrl(cleanOverride);
+      dedup.add(normalized);
+      drives.push({ quality: "Google Drive (Custom)", url: normalized });
+    } else if (cleanOverride && isDirectVideoUrl(cleanOverride)) {
+      dedup.add(cleanOverride);
+      directs.push({ quality: "Direct Video", url: cleanOverride });
+    }
 
     for (const s of rawList) {
       const url = (s?.url || "").trim();
-      if (!url || dedup.has(url)) continue;
+      if (!url) continue;
+      if (isGoogleDriveFolderUrl(url)) {
+        foundFolder = true;
+        continue;
+      }
       if (isGoogleDriveUrl(url)) {
-        dedup.add(url);
-        drives.push({ quality: s.quality || "Google Drive", url });
+        const normalized = normalizeDriveUrl(url);
+        if (dedup.has(normalized)) continue;
+        dedup.add(normalized);
+        drives.push({ quality: s.quality || "Google Drive", url: normalized });
       } else if (isMegaUrl(url)) {
+        if (dedup.has(url)) continue;
         dedup.add(url);
         megas.push({ quality: s.quality || "MEGA", url });
+      } else if (isDirectVideoUrl(url)) {
+        if (dedup.has(url)) continue;
+        dedup.add(url);
+        directs.push({ quality: s.quality || "Direct MP4", url });
       }
     }
 
-    return { driveSources: drives, megaSources: megas };
-  }, [item.watchLinks, item.link]);
+    return {
+      driveSources: drives,
+      megaSources: megas,
+      directSources: directs,
+      hasFolderLink: foundFolder,
+    };
+  }, [item.watchLinks, item.link, manualDriveOverride]);
 
-  const hasDrive = driveSources.length > 0;
+  const hasDrive = driveSources.length > 0 || directSources.length > 0;
   const hasMega = megaSources.length > 0;
   const hasAnySource = hasDrive || hasMega;
 
-  const [playerEngine, setPlayerEngine] = useState<"drive" | "mega">(() => {
+  const [moqtadaServerItems, setMoqtadaServerItems] = useState<MoqtadaVideoItem[]>([]);
+  useEffect(() => {
+    let active = true;
+    const sync = () => {
+      void listServerMoqtadaItems().then((rows) => {
+        if (active) setMoqtadaServerItems(rows);
+      });
+    };
+    sync();
+    window.addEventListener("moqtada-library-updated", sync);
+    return () => {
+      active = false;
+      window.removeEventListener("moqtada-library-updated", sync);
+    };
+  }, [item.id]);
+
+  const hasMoqtadaMatch = useMemo(
+    () => moqtadaServerItems.some((m) => m.episodeId && m.episodeId === item.id),
+    [moqtadaServerItems, item.id]
+  );
+
+  const [playerEngine, setPlayerEngine] = useState<"drive" | "mega" | "moqtada">(() => {
     try {
       const saved = localStorage.getItem("conan_player_engine");
+      if (saved === "moqtada") return "moqtada";
       if (saved === "mega" && hasMega) return "mega";
       if (saved === "drive" && hasDrive) return "drive";
     } catch {
       /* ignore storage errors */
     }
-    return hasDrive ? "drive" : hasMega ? "mega" : "drive";
+    return hasDrive ? "drive" : hasMega ? "mega" : "moqtada";
   });
 
   const engineSources = useMemo(
-    () => (playerEngine === "mega" ? megaSources : driveSources),
-    [playerEngine, megaSources, driveSources]
+    () => (playerEngine === "mega" ? megaSources : [...driveSources, ...directSources]),
+    [playerEngine, megaSources, driveSources, directSources]
   );
   const sources = useMemo(
-    () => (engineSources.length > 0 ? engineSources : [...driveSources, ...megaSources]),
-    [engineSources, driveSources, megaSources]
+    () => (engineSources.length > 0 ? engineSources : [...driveSources, ...directSources, ...megaSources]),
+    [engineSources, driveSources, directSources, megaSources]
   );
 
   const [selectedSourceIndex, setSelectedSourceIndex] = useState(0);
@@ -233,11 +308,20 @@ export default function GoogleDrivePlayer({
   const activeUrl = activeSource?.url || "";
 
   const isActiveMega = playerEngine === "mega" && isMegaUrl(activeUrl);
+  const isDirectSource = isDirectVideoUrl(activeUrl);
   const isDrive = Boolean(extractDriveFileId(activeUrl)) && !isActiveMega;
+  const useNativeVideo = isDirectSource || (isDrive && drivePlayMode === "direct");
+  const nativeVideoSrc = isDirectSource
+    ? activeUrl
+    : isDrive
+    ? getDriveDirectStreamLink(activeUrl)
+    : "";
   const embedSrc = isActiveMega
     ? getMegaEmbedLink(activeUrl)
-    : activeUrl && isGoogleDriveUrl(activeUrl)
-    ? getDrivePreviewLink(activeUrl)
+    : isDrive && drivePlayMode !== "direct"
+    ? getDrivePreviewLink(activeUrl, { minimal: drivePlayMode === "minimal" })
+    : isDirectSource
+    ? activeUrl
     : "";
 
   const [isLoadingFrame, setIsLoadingFrame] = useState(true);
@@ -277,20 +361,22 @@ export default function GoogleDrivePlayer({
   const activeListItemRef = useRef<HTMLButtonElement>(null);
   const controlsMenuRef = useRef<HTMLDivElement>(null);
 
-  const handleSelectEngine = useCallback((engine: "drive" | "mega") => {
+  const handleSelectEngine = useCallback((engine: "drive" | "mega" | "moqtada") => {
     setPlayerEngine(engine);
     setSelectedSourceIndex(0);
-    setIsLoadingFrame(true);
+    setIsLoadingFrame(engine !== "moqtada");
     try {
       localStorage.setItem("conan_player_engine", engine);
     } catch {
       /* ignore storage errors */
     }
-    const uid = getVerifiedCloudUid();
-    if (uid) {
-      void updateUserPreferencesInCloud(uid, { preferredPlayer: engine }).catch(() => {
-        /* non-blocking preference sync */
-      });
+    if (engine === "drive" || engine === "mega") {
+      const uid = getVerifiedCloudUid();
+      if (uid) {
+        void updateUserPreferencesInCloud(uid, { preferredPlayer: engine }).catch(() => {
+          /* non-blocking preference sync */
+        });
+      }
     }
   }, []);
 
@@ -308,15 +394,72 @@ export default function GoogleDrivePlayer({
   );
   const seekDebounceRef = useRef<number | null>(null);
   const seekFeedbackTimerRef = useRef<number | null>(null);
+  const moqtadaLastSyncRef = useRef(0);
 
+  const handleMoqtadaProgress = useCallback(
+    (currentSecs: number, durationSecs: number) => {
+      if (!Number.isFinite(durationSecs) || durationSecs <= 0) return;
+      trackedSecondsRef.current = currentSecs;
+      setTrackedSeconds(currentSecs);
+      const now = Date.now();
+      const nearEnd = currentSecs / durationSecs >= 0.9;
+      if (nearEnd || now - moqtadaLastSyncRef.current >= 10000) {
+        moqtadaLastSyncRef.current = now;
+        const result = updatePlaybackProgress(item.id, currentSecs, durationSecs, "manual");
+        if (result.justCompleted && completedNoticeShownRef.current !== item.id) {
+          completedNoticeShownRef.current = item.id;
+          toast.success(t(language, "autoCompletedToast"));
+          setShowPostEpisodeQuizBanner(true);
+        }
+      }
+    },
+    [item.id, language, updatePlaybackProgress]
+  );
+
+  const handleApplyQuickDriveLink = useCallback(
+    (e?: React.FormEvent) => {
+      if (e) e.preventDefault();
+      const raw = quickLinkDraft.trim();
+      if (!raw) return;
+      if (isGoogleDriveFolderUrl(raw)) {
+        toast.error(
+          language === "ar"
+            ? "هذا رابط مجلد Google Drive وليس فيديو! افتح الحلقة داخل Drive وانسخ رابط الملف."
+            : "This is a Google Drive folder link, not a video file link."
+        );
+        return;
+      }
+      if (!isGoogleDriveUrl(raw) && !isDirectVideoUrl(raw)) {
+        toast.error(
+          language === "ar"
+            ? "أدخل رابط Google Drive صحيح (أو File ID) أو رابط فيديو مباشر (.mp4)."
+            : "Enter a valid Google Drive link, File ID, or direct .mp4 URL."
+        );
+        return;
+      }
+      setManualDriveOverride(raw);
+      setPlayerEngine("drive");
+      setSelectedSourceIndex(0);
+      setDirectVideoError(false);
+      setDrivePlayMode(isDirectVideoUrl(raw) ? "direct" : "preview");
+      setIsLoadingFrame(true);
+      setFrameNonce((n) => n + 1);
+      setShowQuickPaste(false);
+      setShowDriveHelp(false);
+      toast.success(
+        language === "ar"
+          ? "تم تحميل الرابط في المشغل — إذا لم يبدأ جرب وضع «خفيف» أو «مباشر»."
+          : "Link loaded! If it stalls, try Minimal or Direct mode."
+      );
+    },
+    [language, quickLinkDraft]
+  );
+
+  // Google Drive /preview iframe ignores ?t= seeking and appending it can break playback
   const resolvedEmbedSrc = useMemo(() => {
     if (!embedSrc) return "";
-    if (isDrive && appliedSeekSeconds !== null && appliedSeekSeconds >= 0) {
-      const sep = embedSrc.includes("?") ? "&" : "?";
-      return `${embedSrc}${sep}t=${Math.floor(appliedSeekSeconds)}`;
-    }
     return embedSrc;
-  }, [embedSrc, isDrive, appliedSeekSeconds]);
+  }, [embedSrc]);
 
   useEffect(() => {
     completedNoticeShownRef.current = itemWatchState.completed ? item.id : null;
@@ -347,7 +490,7 @@ export default function GoogleDrivePlayer({
 
   // Foreground watch tracker for Google Drive & MEGA embeds (1s smooth clock + 15s persistence sync)
   useEffect(() => {
-    if (!embedSrc) return;
+    if (!embedSrc || playerEngine === "moqtada") return;
     let tickCount = 0;
     const intervalId = window.setInterval(() => {
       if (document.visibilityState !== "visible" || isLoadingFrame) return;
@@ -399,16 +542,21 @@ export default function GoogleDrivePlayer({
         setSeekFeedback(null);
       }, 1250);
 
-      updatePlaybackProgress(item.id, clamped, expectedDurationSeconds, playerEngine);
+      updatePlaybackProgress(
+        item.id,
+        clamped,
+        expectedDurationSeconds,
+        playerEngine === "moqtada" ? "manual" : playerEngine
+      );
 
-      if (isDrive && embedSrc) {
-        if (seekDebounceRef.current) window.clearTimeout(seekDebounceRef.current);
-        seekDebounceRef.current = window.setTimeout(() => {
-          setIsLoadingFrame(true);
-          setAppliedSeekSeconds(clamped);
-          setFrameNonce((n) => n + 1);
-          seekDebounceRef.current = null;
-        }, 420);
+      if (playerEngine === "moqtada") return;
+
+      if (isDrive && embedSrc && !useNativeVideo) {
+        toast(
+          language === "ar"
+            ? `تم ضبط علامة التتبع عند ${formatTimestamp(clamped)}`
+            : `Watch tracker moved to ${formatTimestamp(clamped)}`
+        );
       } else if (!isDrive && embedSrc) {
         toast(
           language === "ar"
@@ -417,7 +565,7 @@ export default function GoogleDrivePlayer({
         );
       }
     },
-    [embedSrc, expectedDurationSeconds, isDrive, item.id, language, playerEngine, updatePlaybackProgress]
+    [embedSrc, expectedDurationSeconds, isDrive, useNativeVideo, item.id, language, playerEngine, updatePlaybackProgress]
   );
 
   const handleSeekBy = useCallback(
@@ -432,10 +580,11 @@ export default function GoogleDrivePlayer({
     : `${t(language, "ep")} ${item.episodeNumber.toString().padStart(2, "0")}`;
 
   useEffect(() => {
-    let nextEngine: "drive" | "mega" = hasDrive ? "drive" : hasMega ? "mega" : "drive";
+    let nextEngine: "drive" | "mega" | "moqtada" = hasDrive ? "drive" : hasMega ? "mega" : "moqtada";
     try {
       const saved = localStorage.getItem("conan_player_engine");
-      if (saved === "mega" && hasMega) nextEngine = "mega";
+      if (saved === "moqtada") nextEngine = "moqtada";
+      else if (saved === "mega" && hasMega) nextEngine = "mega";
       else if (saved === "drive" && hasDrive) nextEngine = "drive";
     } catch {
       /* ignore */
@@ -456,7 +605,7 @@ export default function GoogleDrivePlayer({
     setBookmarkLabelInput("");
     setShowPostEpisodeQuizBanner(false);
     setHoverRating(null);
-    setIsLoadingFrame(Boolean(hasDrive || hasMega));
+    setIsLoadingFrame(nextEngine !== "moqtada" && Boolean(hasDrive || hasMega));
     setOpenMenu(null);
   }, [item.id, hasDrive, hasMega, driveSources, megaSources, preferredResolution]);
 
@@ -551,6 +700,11 @@ export default function GoogleDrivePlayer({
           /* ignore */
         }
       }
+      try {
+        (screen.orientation as { unlock?: () => void } | undefined)?.unlock?.();
+      } catch {
+        /* ignore */
+      }
       setIsExpandedFallback(false);
       return;
     }
@@ -572,6 +726,13 @@ export default function GoogleDrivePlayer({
       if (target.requestFullscreen) {
         await target.requestFullscreen();
         setIsExpandedFallback(false);
+        if (typeof window !== "undefined" && window.innerWidth < 768) {
+          try {
+            await (screen.orientation as { lock?: (o: string) => Promise<void> } | undefined)?.lock?.("landscape");
+          } catch {
+            /* orientation lock unsupported in browser */
+          }
+        }
       } else if (target.webkitRequestFullscreen) {
         await target.webkitRequestFullscreen();
         setIsExpandedFallback(false);
@@ -883,7 +1044,10 @@ export default function GoogleDrivePlayer({
   const hasSidebar = playlist.length > 1 && showPlaylist && !theaterMode;
   const activePhoneTab = phoneTab === "playlist" && !hasSidebar ? "info" : phoneTab;
 
-  return (
+  const isPortraitIframeCropRisk =
+    !isFullscreenActive && playerEngine !== "moqtada" && !useNativeVideo && portraitTallFrame;
+
+  const playerNode = (
     <div
       className={`fixed inset-x-0 bottom-0 flex flex-col ${
         isExpandedFallback
@@ -891,9 +1055,9 @@ export default function GoogleDrivePlayer({
             ? "top-0 z-[220] w-full md:max-w-[440px] md:mx-auto bg-black overflow-hidden"
             : "top-0 z-[220] bg-black overflow-hidden"
           : theaterMode
-          ? "top-0 z-[115] bg-[#04060A]/95 backdrop-blur-md overflow-y-auto"
+          ? "top-0 z-[125] bg-[#04060A]/95 backdrop-blur-md overflow-y-auto"
           : phoneMode
-          ? "top-0 z-[120] w-full md:max-w-[440px] md:mx-auto md:border-x md:border-white/10 shadow-2xl bg-[#04060A]/98 backdrop-blur-md overflow-y-auto"
+          ? "top-0 z-[130] w-full md:max-w-[440px] md:mx-auto md:border-x md:border-white/10 shadow-2xl bg-[#04060A]/98 backdrop-blur-md overflow-y-auto"
           : "top-[105px] md:top-16 z-[90] bg-[#04060A]/95 backdrop-blur-md overflow-y-auto"
       }`}
       dir={language === "ar" ? "rtl" : "ltr"}
@@ -902,7 +1066,7 @@ export default function GoogleDrivePlayer({
       <div
         className={`w-full border-b border-white/10 flex items-center justify-between gap-2.5 shrink-0 ${
           phoneMode
-            ? "sticky top-0 z-30 h-[52px] px-3 bg-[#080B12]/95 backdrop-blur-md"
+            ? "sticky top-0 z-30 h-[56px] px-3 bg-[#080B12] backdrop-blur-md"
             : "bg-[#080B12]/90 px-4 sm:px-8 py-3.5 gap-4"
         }`}
       >
@@ -1083,7 +1247,7 @@ export default function GoogleDrivePlayer({
                   </div>
                 )}
 
-                {/* Dual Stream Engine Switcher: Google Drive & MEGA */}
+                {/* Triple Stream Engine Switcher: Google Drive, MEGA & moqtada */}
                 <div
                   className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#07090E] border border-white/10 shrink-0"
                   role="group"
@@ -1123,6 +1287,36 @@ export default function GoogleDrivePlayer({
                   >
                     <Cloud className="w-3.5 h-3.5" />
                     <span>{t(language, "playerMega")}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-sfx="tab"
+                    onClick={() => handleSelectEngine("moqtada")}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                      phoneMode ? "min-h-[34px]" : ""
+                    } ${
+                      playerEngine === "moqtada"
+                        ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/25"
+                        : "text-emerald-300 hover:text-white hover:bg-emerald-500/15"
+                    }`}
+                    title={t(language, "switchToMoqtada")}
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    <span>{t(language, "playerMoqtada")}</span>
+                    {(hasMoqtadaMatch || moqtadaServerItems.length > 0) && (
+                      <span
+                        className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold ${
+                          playerEngine === "moqtada"
+                            ? "bg-white/20 text-white"
+                            : hasMoqtadaMatch
+                            ? "bg-emerald-500/30 text-emerald-200 border border-emerald-400/50"
+                            : "bg-white/10 text-slate-300"
+                        }`}
+                      >
+                        {hasMoqtadaMatch ? "✓" : moqtadaServerItems.length}
+                      </span>
+                    )}
                   </button>
                 </div>
 
@@ -1475,11 +1669,19 @@ export default function GoogleDrivePlayer({
                   : isNativeFullscreen
                   ? "relative w-screen h-screen bg-black overflow-hidden"
                   : phoneMode
-                  ? "sticky top-[52px] z-20 relative w-full aspect-video bg-black border-b border-white/10 overflow-hidden shadow-2xl"
+                  ? playerEngine === "moqtada"
+                    ? "relative w-full bg-black border-b border-white/10 overflow-hidden shadow-2xl"
+                    : isPortraitIframeCropRisk
+                    ? "sticky top-[56px] z-20 relative w-full aspect-[4/3] bg-black border-b border-white/10 overflow-hidden shadow-2xl"
+                    : "sticky top-[56px] z-20 relative w-full aspect-video bg-black border-b border-white/10 overflow-hidden shadow-2xl"
+                  : playerEngine === "moqtada"
+                  ? "relative w-full aspect-video bg-black border border-white/10 rounded-b-xl overflow-hidden shadow-2xl"
+                  : isPortraitIframeCropRisk
+                  ? "relative w-full aspect-[4/3] sm:aspect-video bg-black border border-white/10 rounded-b-xl overflow-hidden shadow-2xl"
                   : "relative w-full aspect-video bg-black border border-white/10 rounded-b-xl overflow-hidden shadow-2xl"
               }
             >
-              {isLoadingFrame && Boolean(embedSrc) && (
+              {playerEngine !== "moqtada" && isLoadingFrame && Boolean(useNativeVideo ? nativeVideoSrc : resolvedEmbedSrc) && !directVideoError && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#07090E] z-10 pointer-events-none">
                   <div className="w-10 h-10 border-2 border-red-600 border-t-transparent rounded-full animate-spin mb-3" />
                   <p className="text-xs text-slate-400 font-mono">{t(language, "loadingStream")}</p>
@@ -1490,8 +1692,18 @@ export default function GoogleDrivePlayer({
                 <div className="absolute inset-0 bg-white/70 z-30 pointer-events-none transition-opacity duration-200" />
               )}
 
-              {!hasAnySource || !embedSrc ? (
-                <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#07090E] px-6 text-center space-y-4">
+              {playerEngine === "moqtada" ? (
+                <MoqtadaPlayerPanel
+                  episodeId={item.id}
+                  episodeTitle={item.title}
+                  language={language}
+                  playbackSpeed={playbackSpeed}
+                  initialSeconds={itemWatchState.currentSeconds || 0}
+                  onProgressTick={handleMoqtadaProgress}
+                  phoneMode={phoneMode}
+                />
+              ) : !hasAnySource || !(useNativeVideo ? nativeVideoSrc : resolvedEmbedSrc) ? (
+                <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#07090E] px-5 text-center space-y-3.5 overflow-y-auto py-4">
                   {isFullscreenActive && (
                     <button
                       type="button"
@@ -1502,102 +1714,169 @@ export default function GoogleDrivePlayer({
                       <span>{t(language, "fullscreenExit")}</span>
                     </button>
                   )}
-                  <div className="w-14 h-14 rounded-2xl bg-red-600/15 border border-red-500/35 text-red-400 flex items-center justify-center">
+                  <div className="w-12 h-12 rounded-2xl bg-red-600/15 border border-red-500/35 text-red-400 flex items-center justify-center shrink-0">
                     {playerEngine === "mega" ? (
-                      <Cloud className="w-7 h-7" />
+                      <Cloud className="w-6 h-6" />
                     ) : (
-                      <HardDrive className="w-7 h-7" />
+                      <HardDrive className="w-6 h-6" />
                     )}
                   </div>
-                  <div className="space-y-1.5 max-w-md">
+                  <div className="space-y-1 max-w-md">
                     <p className="text-sm font-bold text-white">
-                      {language === "ar"
+                      {hasFolderLink
+                        ? language === "ar"
+                          ? "الرابط المضاف هو رابط مجلد Google Drive وليس فيديو!"
+                          : "The attached link is a Google Drive folder, not a video file"
+                        : language === "ar"
                         ? "لا يوجد رابط Google Drive أو MEGA مضاف حالياً"
                         : "No Google Drive or MEGA source attached"}
                     </p>
                     <p className="text-xs text-slate-400 leading-relaxed">
-                      {t(language, "noPlayerSourceMsg")}
+                      {hasFolderLink
+                        ? language === "ar"
+                          ? "افتح الحلقة داخل Google Drive واضغط مشاركة لنسخ رابط ملف الفيديو نفسه (يحتوي على /file/d/...)."
+                          : "Open the episode file inside Drive and copy the file link containing /file/d/..."
+                        : t(language, "noPlayerSourceMsg")}
                     </p>
                   </div>
-                  {(hasDrive || hasMega) && (
+
+                  {/* Quick Paste Drive Link Form for Instant Playback */}
+                  <form
+                    onSubmit={handleApplyQuickDriveLink}
+                    className="w-full max-w-md flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1"
+                  >
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={quickLinkDraft}
+                      onChange={(e) => setQuickLinkDraft(e.target.value)}
+                      placeholder="https://drive.google.com/file/d/.../view"
+                      className="flex-1 min-w-0 bg-black/70 border border-white/15 focus:border-red-500 rounded-xl px-3.5 py-2 text-xs text-white font-mono placeholder:text-slate-500 outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>{language === "ar" ? "تشغيل الرابط" : "Play Link"}</span>
+                    </button>
+                  </form>
+
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => handleSelectEngine(hasDrive ? "drive" : "mega")}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer"
+                      onClick={() => handleSelectEngine("moqtada")}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer shadow-lg shadow-emerald-600/20"
                     >
-                      <span>{hasDrive ? t(language, "switchToDrive") : t(language, "switchToMega")}</span>
+                      <Film className="w-3.5 h-3.5" />
+                      <span>
+                        {language === "ar" ? "استيراد وتشغيل عبر moqtada" : "Import with moqtada"}
+                      </span>
                     </button>
-                  )}
+
+                    {(hasDrive || hasMega) && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectEngine(hasDrive ? "drive" : "mega")}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <span>{hasDrive ? t(language, "switchToDrive") : t(language, "switchToMega")}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="relative w-full h-full">
-                  <iframe
-                    key={`${resolvedEmbedSrc}-${frameNonce}`}
-                    src={resolvedEmbedSrc}
-                    title={item.title}
-                    onLoad={() => setIsLoadingFrame(false)}
-                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                    allowFullScreen
-                    className="w-full h-full border-0 bg-black"
-                  />
+                  {useNativeVideo ? (
+                    directVideoError ? (
+                      <div className="w-full h-full flex flex-col items-center justify-center bg-[#07090E] px-5 text-center gap-3">
+                        <HardDrive className="w-9 h-9 text-amber-400" />
+                        <div className="space-y-1 max-w-md">
+                          <p className="text-sm font-bold text-white">
+                            {language === "ar"
+                              ? "تعذر التشغيل المباشر لهذا الرابط من Google Drive"
+                              : "Direct streaming was blocked by Google Drive"}
+                          </p>
+                          <p className="text-xs text-slate-400 leading-relaxed">
+                            {language === "ar"
+                              ? "تأكد أن مشاركة الملف مضبوطة على «أي شخص لديه الرابط يمكنه العرض»، أو جرّب وضع المعاينة أو فتحه مباشرة في Drive."
+                              : "Ensure Drive sharing is set to Anyone with the link (Viewer), or switch back to Preview mode."}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDirectVideoError(false);
+                              setDrivePlayMode("preview");
+                              setIsLoadingFrame(true);
+                              setFrameNonce((n) => n + 1);
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+                          >
+                            {language === "ar" ? "الرجوع لوضع المعاينة" : "Switch to Preview"}
+                          </button>
+                          {activeUrl && (
+                            <a
+                              href={isDrive ? getDriveViewLink(activeUrl) : activeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>{t(language, "openInGoogleDrive")}</span>
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <video
+                        key={`${nativeVideoSrc}-${frameNonce}`}
+                        src={nativeVideoSrc}
+                        controls
+                        playsInline
+                        autoPlay
+                        preload="metadata"
+                        onLoadedData={() => setIsLoadingFrame(false)}
+                        onCanPlay={() => setIsLoadingFrame(false)}
+                        onError={() => {
+                          setIsLoadingFrame(false);
+                          setDirectVideoError(true);
+                        }}
+                        className="w-full h-full bg-black object-contain"
+                      />
+                    )
+                  ) : (
+                    <iframe
+                      key={`${resolvedEmbedSrc}-${frameNonce}`}
+                      src={resolvedEmbedSrc}
+                      title={item.title}
+                      onLoad={() => setIsLoadingFrame(false)}
+                      referrerPolicy="origin"
+                      allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write"
+                      allowFullScreen
+                      className="w-full h-full border-0 bg-black"
+                    />
+                  )}
                   {phoneMode && isFullscreenActive && (
-                    <>
-                      <div className="absolute top-3 inset-x-3 z-30 flex items-center justify-between gap-2 pointer-events-none pt-safe">
-                        <div className="pointer-events-auto max-w-[62%] px-3 py-1.5 rounded-full bg-black/80 border border-white/15 backdrop-blur-sm flex items-center gap-1.5 text-[11px] text-white truncate">
-                          <span className="font-mono font-bold text-red-400 shrink-0">{numberLabel}</span>
-                          <span aria-hidden="true" className="text-white/30">·</span>
-                          <span className="truncate font-semibold">{item.title}</span>
-                        </div>
-
-                        <button
-                          type="button"
-                          data-sfx="tab"
-                          onClick={() => void toggleFullscreen()}
-                          aria-label={t(language, "fullscreenExit")}
-                          className="pointer-events-auto min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-600/95 hover:bg-red-500 text-white text-xs font-bold border border-red-400/50 shadow-lg cursor-pointer transition-colors shrink-0"
-                        >
-                          <Minimize2 className="w-3.5 h-3.5" />
-                          <span>{t(language, "fullscreenExit")}</span>
-                        </button>
+                    <div className="absolute top-3 inset-x-3 z-30 flex items-center justify-between gap-2 pointer-events-none pt-safe">
+                      <div className="pointer-events-auto max-w-[62%] px-3 py-1.5 rounded-full bg-black/80 border border-white/15 backdrop-blur-sm flex items-center gap-1.5 text-[11px] text-white truncate">
+                        <span className="font-mono font-bold text-red-400 shrink-0">{numberLabel}</span>
+                        <span aria-hidden="true" className="text-white/30">·</span>
+                        <span className="truncate font-semibold">{item.title}</span>
                       </div>
 
-                      <div className="absolute bottom-4 inset-x-3 z-30 flex justify-center pointer-events-none pb-safe">
-                        <div className="pointer-events-auto inline-flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-black/80 border border-white/15 backdrop-blur-md shadow-2xl">
-                          <button
-                            type="button"
-                            data-sfx="tab"
-                            onClick={() => handleSeekBy(-10)}
-                            aria-label={language === "ar" ? "تأخير 10 ثواني" : "Rewind 10 seconds"}
-                            className="min-h-[36px] px-3 py-1 rounded-full bg-white/10 hover:bg-red-600/30 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                            <span>{language === "ar" ? "-10 ث" : "-10s"}</span>
-                          </button>
-
-                          <div className="px-2 text-center min-w-[82px]">
-                            <span className="font-mono text-[11px] font-bold text-white tabular-nums">
-                              {formatTimestamp(trackedSeconds)}
-                            </span>
-                            {seekFeedback && (
-                              <span className="ms-1.5 text-[10px] font-bold text-red-400">
-                                {seekFeedback.delta > 0 ? "+10" : "-10"}
-                              </span>
-                            )}
-                          </div>
-
-                          <button
-                            type="button"
-                            data-sfx="tab"
-                            onClick={() => handleSeekBy(10)}
-                            aria-label={language === "ar" ? "تقديم 10 ثواني" : "Forward 10 seconds"}
-                            className="min-h-[36px] px-3 py-1 rounded-full bg-white/10 hover:bg-red-600/30 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                          >
-                            <span>{language === "ar" ? "+10 ث" : "+10s"}</span>
-                            <RotateCw className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                          </button>
-                        </div>
-                      </div>
-                    </>
+                      <button
+                        type="button"
+                        data-sfx="tab"
+                        onClick={() => void toggleFullscreen()}
+                        aria-label={t(language, "fullscreenExit")}
+                        className="pointer-events-auto min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-600/95 hover:bg-red-500 text-white text-xs font-bold border border-red-400/50 shadow-lg cursor-pointer transition-colors shrink-0"
+                      >
+                        <Minimize2 className="w-3.5 h-3.5" />
+                        <span>{t(language, "fullscreenExit")}</span>
+                      </button>
+                    </div>
                   )}
                   {!phoneMode && (
                   <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 opacity-90 hover:opacity-100 transition-opacity">
@@ -1622,6 +1901,7 @@ export default function GoogleDrivePlayer({
                     <button
                       type="button"
                       onClick={() => {
+                        setDirectVideoError(false);
                         setIsLoadingFrame(true);
                         setFrameNonce((n) => n + 1);
                       }}
@@ -1633,7 +1913,7 @@ export default function GoogleDrivePlayer({
                     </button>
                     {activeUrl && (
                       <a
-                        href={isActiveMega ? getMegaViewLink(activeUrl) : getDriveViewLink(activeUrl)}
+                        href={isActiveMega ? getMegaViewLink(activeUrl) : isDrive ? getDriveViewLink(activeUrl) : activeUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="px-2.5 py-1 rounded-md bg-black/85 hover:bg-white/20 text-[11px] font-semibold text-slate-200 border border-white/20 transition-colors shadow inline-flex items-center gap-1"
@@ -1649,6 +1929,168 @@ export default function GoogleDrivePlayer({
                 </div>
               )}
             </div>
+
+            {/* Compact Drive Playback Mode & Rescue Strip (Desktop & Phone Mode) */}
+            {hasAnySource && playerEngine !== "moqtada" && (
+              <div className="mt-2 px-3 sm:px-3.5 py-2 rounded-xl bg-[#0B0F18] border border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {isDrive && (
+                    <div
+                      className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#07090E] border border-white/10"
+                      role="group"
+                      aria-label={language === "ar" ? "وضع تشغيل Google Drive" : "Google Drive playback mode"}
+                    >
+                      {(
+                        [
+                          { id: "preview", label: language === "ar" ? "معاينة" : "Preview" },
+                          { id: "minimal", label: language === "ar" ? "خفيف" : "Minimal" },
+                          { id: "direct", label: language === "ar" ? "مباشر" : "Direct" },
+                        ] as const
+                      ).map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => {
+                            setDirectVideoError(false);
+                            setDrivePlayMode(mode.id);
+                            setIsLoadingFrame(true);
+                            setFrameNonce((n) => n + 1);
+                          }}
+                          className={`px-2.5 py-1 rounded-md font-bold cursor-pointer transition-colors ${
+                            drivePlayMode === mode.id
+                              ? "bg-red-600 text-white"
+                              : "text-slate-300 hover:text-white"
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {!useNativeVideo && (
+                    <button
+                      type="button"
+                      onClick={() => setPortraitTallFrame((v) => !v)}
+                      title={
+                        language === "ar"
+                          ? "توسيع ارتفاع المشغّل في الوضع العمودي لإظهار كامل الصورة والترجمة السفلية"
+                          : "Expand portrait height so full frame & subtitles remain visible"
+                      }
+                      className={`px-2.5 py-1.5 rounded-lg border font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors sm:hidden ${
+                        phoneMode ? "!inline-flex" : ""
+                      } ${
+                        portraitTallFrame
+                          ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                          : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-300"
+                      }`}
+                    >
+                      <span>
+                        {portraitTallFrame
+                          ? language === "ar"
+                            ? "إطار كامل (للترجمة)"
+                            : "Full Frame (Subs)"
+                          : language === "ar"
+                          ? "إطار 16:9"
+                          : "16:9 Fit"}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickPaste((v) => !v)}
+                    className={`px-2.5 py-1.5 rounded-lg border font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                      showQuickPaste
+                        ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                        : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-200"
+                    }`}
+                  >
+                    <HardDrive className="w-3.5 h-3.5 text-red-400" />
+                    <span>{language === "ar" ? "تغيير / تجربة رابط" : "Paste Drive Link"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowDriveHelp((v) => !v)}
+                    className={`px-2.5 py-1.5 rounded-lg border font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                      showDriveHelp
+                        ? "bg-sky-500/20 border-sky-400/45 text-sky-200"
+                        : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-300"
+                    }`}
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                    <span>{language === "ar" ? "الحلقة لا تعمل؟" : "Won't play?"}</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDirectVideoError(false);
+                      setIsLoadingFrame(true);
+                      setFrameNonce((n) => n + 1);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>{language === "ar" ? "تحديث" : "Reload"}</span>
+                  </button>
+                  {activeUrl && (
+                    <a
+                      href={isActiveMega ? getMegaViewLink(activeUrl) : isDrive ? getDriveViewLink(activeUrl) : activeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 font-semibold inline-flex items-center gap-1"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>{language === "ar" ? "فتح خارجياً" : "Open"}</span>
+                    </a>
+                  )}
+                </div>
+
+                {showQuickPaste && (
+                  <form
+                    onSubmit={handleApplyQuickDriveLink}
+                    className="w-full pt-2 mt-1 border-t border-white/10 flex flex-col sm:flex-row gap-2"
+                  >
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={quickLinkDraft}
+                      onChange={(e) => setQuickLinkDraft(e.target.value)}
+                      placeholder="https://drive.google.com/file/d/FILE_ID/view أو FILE_ID"
+                      className="flex-1 min-w-0 bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      {language === "ar" ? "تشغيل فوراً" : "Play Now"}
+                    </button>
+                  </form>
+                )}
+
+                {showDriveHelp && (
+                  <div className="w-full pt-2 mt-1 border-t border-white/10 text-xs text-slate-300 leading-relaxed space-y-1">
+                    {language === "ar" ? (
+                      <>
+                        <p>• تأكد أن رابط Google Drive لملف فيديو وليس مجلداً (يجب أن يحتوي على <span className="font-mono text-amber-300">/file/d/...</span>).</p>
+                        <p>• اضبط الصلاحية في Drive على: <strong className="text-white">أي شخص لديه الرابط ← عارض</strong>.</p>
+                        <p>• إذا بقي الإطار أسوداً، بدّل الوضع أعلاه إلى <strong className="text-white">خفيف</strong> أو <strong className="text-white">مباشر</strong>، أو افتح الحلقة خارجياً في Drive.</p>
+                      </>
+                    ) : (
+                      <>
+                        <p>• Make sure the link points to a video file (<span className="font-mono text-amber-300">/file/d/...</span>), not a folder.</p>
+                        <p>• Set Drive sharing permission to <strong className="text-white">Anyone with the link → Viewer</strong>.</p>
+                        <p>• Try switching between <strong className="text-white">Preview</strong>, <strong className="text-white">Minimal</strong>, and <strong className="text-white">Direct</strong> modes or open directly in Drive.</p>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Mobile-First Organized Player Controls, Quick Actions Menu & Section Tabs */}
             {phoneMode && (
@@ -1720,8 +2162,8 @@ export default function GoogleDrivePlayer({
                     </motion.button>
                   </div>
 
-                  {/* Server Switcher (Drive / MEGA) + Prev/Next Episode Stepper */}
-                  <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
+                  {/* Server Switcher (Drive / MEGA / moqtada) + Prev/Next Episode Stepper */}
+                  <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
                     <div
                       className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#07090E] border border-white/10 shrink-0"
                       role="group"
@@ -1755,6 +2197,33 @@ export default function GoogleDrivePlayer({
                       >
                         <Cloud className="w-3.5 h-3.5 shrink-0" />
                         <span>{t(language, "playerMega")}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-sfx="tab"
+                        onClick={() => handleSelectEngine("moqtada")}
+                        className={`inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                          playerEngine === "moqtada"
+                            ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/25"
+                            : "text-emerald-300 hover:text-white hover:bg-emerald-500/15"
+                        }`}
+                      >
+                        <Film className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t(language, "playerMoqtada")}</span>
+                        {(hasMoqtadaMatch || moqtadaServerItems.length > 0) && (
+                          <span
+                            className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold ${
+                              playerEngine === "moqtada"
+                                ? "bg-white/20 text-white"
+                                : hasMoqtadaMatch
+                                ? "bg-emerald-500/30 text-emerald-200 border border-emerald-400/50"
+                                : "bg-white/10 text-slate-300"
+                            }`}
+                          >
+                            {hasMoqtadaMatch ? "✓" : moqtadaServerItems.length}
+                          </span>
+                        )}
                       </button>
                     </div>
 
@@ -2959,4 +3428,9 @@ export default function GoogleDrivePlayer({
       )}
     </div>
   );
+
+  if (typeof document !== "undefined") {
+    return createPortal(playerNode, document.body);
+  }
+  return playerNode;
 }
