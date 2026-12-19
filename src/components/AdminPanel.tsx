@@ -5,6 +5,9 @@ import {
   NewsItem,
   MediaLink,
   PlatformConfig,
+  AnnouncementTone,
+  AccentTheme,
+  RoomTabKey,
   AdminSecurityOverview,
   ImageLibraryItem,
   TriviaDifficulty,
@@ -66,6 +69,12 @@ import {
   Cloud,
   Send,
   Unlink,
+  Palette,
+  Megaphone,
+  LayoutGrid,
+  RotateCcw,
+  ShieldAlert,
+  Info,
 } from "lucide-react";
 import { User } from "firebase/auth";
 import { CatalogCloudStatus } from "../store";
@@ -307,9 +316,31 @@ export default function AdminPanel({
   onSignInGoogle,
 }: AdminPanelProps) {
   const isAdmin = mode === "admin";
-  const [activeTab, setActiveTab] = useState<
-    "list" | "form" | "characters" | "news" | "trivia" | "users_stats" | "images" | "settings"
-  >(initialOneTimeCode && isAdmin ? "settings" : "list");
+  const initialRoomTab: RoomTabKey = (() => {
+    if (initialOneTimeCode && isAdmin) return "settings";
+    const configured = platformConfig.defaultRoomTab || "list";
+    if (!isAdmin && configured === "settings") return "list";
+    return configured;
+  })();
+  const [activeTab, setActiveTab] = useState<RoomTabKey>(initialRoomTab);
+  const [roomDensity, setRoomDensity] = useState<"comfortable" | "compact">(() => {
+    try {
+      return localStorage.getItem("conan_room_density") === "compact" ? "compact" : "comfortable";
+    } catch {
+      return "comfortable";
+    }
+  });
+  const [roomAccent, setRoomAccent] = useState<AccentTheme>(() => {
+    try {
+      const saved = localStorage.getItem("conan_room_accent");
+      if (saved === "cobalt" || saved === "amber" || saved === "emerald" || saved === "crimson") {
+        return saved;
+      }
+    } catch {
+      /* ignore */
+    }
+    return isAdmin ? "crimson" : "amber";
+  });
   const [isRefreshingUsersStats, setIsRefreshingUsersStats] = useState(false);
   const [isManualCloudSyncing, setIsManualCloudSyncing] = useState(false);
   const [staffRecords, setStaffRecords] = useState<CatalogStaffRecord[]>([]);
@@ -346,12 +377,41 @@ export default function AdminPanel({
   const [statusFilter, setStatusFilter] = useState<"all" | "published" | "draft">("all");
   const [collectionFilter, setCollectionFilter] = useState<string>("all");
 
-  // Platform Settings & Periodic Rotation States
+  // Platform Settings & Customization States
   const [heroTitleAr, setHeroTitleAr] = useState(platformConfig.heroTitleAr);
   const [heroTitleEn, setHeroTitleEn] = useState(platformConfig.heroTitleEn);
   const [heroDescAr, setHeroDescAr] = useState(platformConfig.heroDescAr);
   const [heroDescEn, setHeroDescEn] = useState(platformConfig.heroDescEn);
   const [heroImage, setHeroImage] = useState(platformConfig.heroImage);
+  const [brandNameAr, setBrandNameAr] = useState(platformConfig.brandNameAr || "المتحري الصغير · Mothari");
+  const [brandNameEn, setBrandNameEn] = useState(platformConfig.brandNameEn || "Little Detective · Mothari");
+  const [accentTheme, setAccentTheme] = useState<AccentTheme>(platformConfig.accentTheme || "crimson");
+  const [telegramUrl, setTelegramUrl] = useState(platformConfig.telegramUrl || "https://t.me/detective1196");
+  const [announcementEnabled, setAnnouncementEnabled] = useState(Boolean(platformConfig.announcementEnabled));
+  const [announcementTextAr, setAnnouncementTextAr] = useState(platformConfig.announcementTextAr || "");
+  const [announcementTextEn, setAnnouncementTextEn] = useState(platformConfig.announcementTextEn || "");
+  const [announcementTone, setAnnouncementTone] = useState<AnnouncementTone>(
+    platformConfig.announcementTone || "crimson"
+  );
+  const [announcementLink, setAnnouncementLink] = useState(platformConfig.announcementLink || "");
+  const [showHeroSection, setShowHeroSection] = useState(platformConfig.showHeroSection !== false);
+  const [showMetricsStrip, setShowMetricsStrip] = useState(platformConfig.showMetricsStrip !== false);
+  const [showCharactersShowcase, setShowCharactersShowcase] = useState(
+    platformConfig.showCharactersShowcase !== false
+  );
+  const [showNewsStrip, setShowNewsStrip] = useState(platformConfig.showNewsStrip !== false);
+  const [showAgasaButton, setShowAgasaButton] = useState(platformConfig.showAgasaButton !== false);
+  const [showQuizButton, setShowQuizButton] = useState(platformConfig.showQuizButton !== false);
+  const [showFooterToggle, setShowFooterToggle] = useState(platformConfig.showFooterToggle !== false);
+  const [staffNoteAr, setStaffNoteAr] = useState(platformConfig.staffNoteAr || "");
+  const [defaultRoomTab, setDefaultRoomTab] = useState<RoomTabKey>(platformConfig.defaultRoomTab || "list");
+  const [maintenanceMode, setMaintenanceMode] = useState(Boolean(platformConfig.maintenanceMode));
+  const [maintenanceMessageAr, setMaintenanceMessageAr] = useState(
+    platformConfig.maintenanceMessageAr || ""
+  );
+  const [maintenanceMessageEn, setMaintenanceMessageEn] = useState(
+    platformConfig.maintenanceMessageEn || ""
+  );
 
   const [securityOverview, setSecurityOverview] = useState<AdminSecurityOverview | null>(null);
   const [recipientEmail, setRecipientEmail] = useState("wacs25732@gmail.com");
@@ -1108,16 +1168,123 @@ export default function AdminPanel({
     }
   };
 
-  const handleSavePlatformConfig = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSavePlatformConfig = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     onUpdatePlatformConfig({
       heroTitleAr: heroTitleAr.trim(),
       heroTitleEn: heroTitleEn.trim(),
       heroDescAr: heroDescAr.trim(),
       heroDescEn: heroDescEn.trim(),
       heroImage: heroImage.trim(),
+      brandNameAr: brandNameAr.trim(),
+      brandNameEn: brandNameEn.trim(),
+      accentTheme,
+      telegramUrl: telegramUrl.trim(),
+      announcementEnabled,
+      announcementTextAr: announcementTextAr.trim(),
+      announcementTextEn: announcementTextEn.trim(),
+      announcementTone,
+      announcementLink: announcementLink.trim(),
+      showHeroSection,
+      showMetricsStrip,
+      showCharactersShowcase,
+      showNewsStrip,
+      showAgasaButton,
+      showQuizButton,
+      showFooterToggle,
+      defaultRoomTab,
+      ...(isAdmin
+        ? {
+            staffNoteAr: staffNoteAr.trim(),
+            maintenanceMode,
+            maintenanceMessageAr: maintenanceMessageAr.trim(),
+            maintenanceMessageEn: maintenanceMessageEn.trim(),
+          }
+        : {}),
     });
-    showToast("تم حفظ إعدادات الواجهة الرئيسية بنجاح.");
+    showToast("تم حفظ تخصيصات المنصة والغرفة بنجاح.");
+  };
+
+  const handleRoomDensityChange = (next: "comfortable" | "compact") => {
+    setRoomDensity(next);
+    try {
+      localStorage.setItem("conan_room_density", next);
+    } catch {
+      /* ignore */
+    }
+    showToast(next === "compact" ? "تم تفعيل العرض المضغوط للغرفة." : "تم تفعيل العرض المريح للغرفة.");
+  };
+
+  const handleRoomAccentChange = (next: AccentTheme) => {
+    setRoomAccent(next);
+    try {
+      localStorage.setItem("conan_room_accent", next);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleExportConfigBackup = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      platformConfig: {
+        heroTitleAr,
+        heroTitleEn,
+        heroDescAr,
+        heroDescEn,
+        heroImage,
+        brandNameAr,
+        brandNameEn,
+        accentTheme,
+        telegramUrl,
+        announcementEnabled,
+        announcementTextAr,
+        announcementTextEn,
+        announcementTone,
+        announcementLink,
+        showHeroSection,
+        showMetricsStrip,
+        showCharactersShowcase,
+        showNewsStrip,
+        showAgasaButton,
+        showQuizButton,
+        showFooterToggle,
+        staffNoteAr,
+        defaultRoomTab,
+        maintenanceMode,
+        maintenanceMessageAr,
+        maintenanceMessageEn,
+      },
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `mothari-config-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("تم تنزيل نسخة احتياطية لإعدادات المنصة.");
+  };
+
+  const handleResetCustomizationDefaults = () => {
+    setBrandNameAr("المتحري الصغير · Mothari");
+    setBrandNameEn("Little Detective · Mothari");
+    setAccentTheme("crimson");
+    setTelegramUrl("https://t.me/detective1196");
+    setAnnouncementEnabled(false);
+    setAnnouncementTextAr("");
+    setAnnouncementTextEn("");
+    setAnnouncementTone("crimson");
+    setAnnouncementLink("");
+    setShowHeroSection(true);
+    setShowMetricsStrip(true);
+    setShowCharactersShowcase(true);
+    setShowNewsStrip(true);
+    setShowAgasaButton(true);
+    setShowQuizButton(true);
+    setShowFooterToggle(true);
+    setDefaultRoomTab("list");
+    showToast("تمت استعادة القيم الافتراضية في النموذج — اضغط حفظ لتطبيقها.");
   };
 
   const handleSaveRotationSettings = async (e: React.FormEvent) => {
@@ -1291,6 +1458,15 @@ export default function AdminPanel({
     }
   };
 
+  const roomAccentClasses =
+    roomAccent === "cobalt"
+      ? { tabActive: "bg-blue-600 text-white", iconBox: "bg-blue-600/15 border-blue-500/35 text-blue-400" }
+      : roomAccent === "amber"
+      ? { tabActive: "bg-amber-600 text-white", iconBox: "bg-amber-500/15 border-amber-500/35 text-amber-400" }
+      : roomAccent === "emerald"
+      ? { tabActive: "bg-emerald-600 text-white", iconBox: "bg-emerald-500/15 border-emerald-500/35 text-emerald-400" }
+      : { tabActive: "bg-red-600 text-white", iconBox: "bg-red-600/15 border-red-500/35 text-red-400" };
+
   return (
     <div
       className="fixed inset-0 z-[120] bg-[#06080D]/95 backdrop-blur-xl flex flex-col overflow-hidden text-white font-sans"
@@ -1318,11 +1494,7 @@ export default function AdminPanel({
       <header className="h-20 bg-[#0B0F17] border-b border-white/10 px-4 sm:px-8 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3.5">
           <div
-            className={`w-10 h-10 rounded-xl border flex items-center justify-center ${
-              isAdmin
-                ? "bg-red-600/15 border-red-500/30 text-red-500"
-                : "bg-amber-500/15 border-amber-500/30 text-amber-400"
-            }`}
+            className={`w-10 h-10 rounded-xl border flex items-center justify-center ${roomAccentClasses.iconBox}`}
           >
             {isAdmin ? <Shield className="w-5 h-5" /> : <ShieldCheck className="w-5 h-5" />}
           </div>
@@ -1490,24 +1662,51 @@ export default function AdminPanel({
           <span>مكتبة الصور ({EXPLICIT_IMAGES.length + imageLibrary.length})</span>
         </button>
 
+        <button
+          type="button"
+          onClick={() => setActiveTab("customize")}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === "customize"
+              ? roomAccentClasses.tabActive
+              : "bg-white/5 text-slate-300 hover:text-white"
+          }`}
+        >
+          <Palette className="w-4 h-4" />
+          <span>تخصيص المنصة والغرفة</span>
+        </button>
+
         {isAdmin && (
           <button
             type="button"
             onClick={() => setActiveTab("settings")}
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === "settings"
-                ? "bg-red-600 text-white"
+                ? roomAccentClasses.tabActive
                 : "bg-white/5 text-slate-300 hover:text-white"
             }`}
           >
             <Sliders className="w-4 h-4" />
-            <span>الأمان والتدوير التلقائي والواجهة</span>
+            <span>الأمان والتدوير التلقائي</span>
           </button>
         )}
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-8 max-w-5xl w-full mx-auto">
+      <div
+        className={`flex-1 overflow-y-auto max-w-5xl w-full mx-auto ${
+          roomDensity === "compact" ? "p-3 sm:p-5" : "p-4 sm:p-8"
+        }`}
+      >
+        {/* Internal Admin Note Banner for Moderators & Admins */}
+        {platformConfig.staffNoteAr && (
+          <div className="mb-4 rounded-xl bg-amber-500/10 border border-amber-500/30 px-4 py-2.5 flex items-start gap-2.5 text-xs text-amber-100">
+            <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <span className="font-bold text-amber-300">ملاحظة داخلية للفريق: </span>
+              <span className="leading-relaxed">{platformConfig.staffNoteAr}</span>
+            </div>
+          </div>
+        )}
         {catalogCloudStatus && (
           <div
             className={`mb-5 rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -4437,6 +4636,417 @@ export default function AdminPanel({
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "customize" && (
+          <div className="max-w-3xl mx-auto space-y-6">
+            {/* Top Save & Quick Tools Bar */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <Palette className="w-4 h-4 text-red-400" />
+                  <span>تخصيص المنصة وغرفة {isAdmin ? "الإدارة" : "المشرفين"}</span>
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  تحكم مباشر في شريط الإعلانات، الهوية والألوان، إظهار الأقسام، ومظهر الغرفة.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportConfigBackup}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg text-xs font-semibold text-slate-200 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>نسخة احتياطية</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetCustomizationDefaults}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg text-xs font-semibold text-slate-300 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>افتراضي</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSavePlatformConfig()}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${roomAccentClasses.tabActive}`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>حفظ جميع التخصيصات</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 1. Live Announcement Banner */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
+                <div className="flex items-center gap-2">
+                  <Megaphone className="w-4 h-4 text-amber-400" />
+                  <h3 className="font-bold text-sm text-white">شريط الإعلان العلوي المباشر</h3>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={announcementEnabled}
+                    onChange={(e) => setAnnouncementEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-red-600 rounded cursor-pointer"
+                  />
+                  <span>{announcementEnabled ? "ظاهر للزوار" : "مخفي"}</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="text-xs text-slate-300 block mb-1.5">نص الإعلان (عربي)</label>
+                  <input
+                    type="text"
+                    value={announcementTextAr}
+                    onChange={(e) => setAnnouncementTextAr(e.target.value)}
+                    placeholder="مثال: تم رفع الحلقة الجديدة بجودة 1080p!"
+                    className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-300 block mb-1.5">Announcement (English)</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={announcementTextEn}
+                    onChange={(e) => setAnnouncementTextEn(e.target.value)}
+                    placeholder="e.g., New episode uploaded in 1080p!"
+                    className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="text-xs text-slate-300 block mb-1.5">لون شريط الإعلان</label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {(
+                      [
+                        { key: "crimson", label: "أحمر", cls: "bg-red-600" },
+                        { key: "amber", label: "كهرماني", cls: "bg-amber-500" },
+                        { key: "emerald", label: "أخضر", cls: "bg-emerald-500" },
+                        { key: "slate", label: "داكن", cls: "bg-slate-500" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setAnnouncementTone(opt.key)}
+                        className={`flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                          announcementTone === opt.key
+                            ? "border-white text-white bg-white/10"
+                            : "border-white/10 text-slate-400 bg-[#07090E]"
+                        }`}
+                      >
+                        <span className={`w-2.5 h-2.5 rounded-full ${opt.cls}`} />
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs text-slate-300 block mb-1.5">رابط التفاصيل (اختياري)</label>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={announcementLink}
+                    onChange={(e) => setAnnouncementLink(e.target.value)}
+                    placeholder="https://t.me/..."
+                    className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs font-mono outline-none"
+                  />
+                </div>
+              </div>
+
+              {(announcementTextAr || announcementTextEn) && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-xs text-center font-semibold ${
+                    announcementTone === "amber"
+                      ? "bg-amber-950/70 border-amber-500/35 text-amber-100"
+                      : announcementTone === "emerald"
+                      ? "bg-emerald-950/70 border-emerald-500/35 text-emerald-100"
+                      : announcementTone === "slate"
+                      ? "bg-slate-900 border-white/15 text-slate-100"
+                      : "bg-red-950/75 border-red-500/35 text-red-100"
+                  }`}
+                >
+                  معاينة: {announcementTextAr || announcementTextEn}
+                </div>
+              )}
+            </div>
+
+            {/* 2. Brand Identity & Site Accent Theme */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-5 space-y-4">
+              <h3 className="font-bold text-sm text-white flex items-center gap-2 pb-3 border-b border-white/10">
+                <Sparkles className="w-4 h-4 text-red-400" />
+                <span>هوية المنصة ولون الواجهة الرئيسي</span>
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="text-xs text-slate-300 block mb-1.5">اسم المنصة (عربي)</label>
+                  <input
+                    type="text"
+                    value={brandNameAr}
+                    onChange={(e) => setBrandNameAr(e.target.value)}
+                    className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-300 block mb-1.5">Brand Name (English)</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={brandNameEn}
+                    onChange={(e) => setBrandNameEn(e.target.value)}
+                    className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="text-xs text-slate-300 block mb-1.5">لون التمييز العام للموقع</label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {(
+                      [
+                        { key: "crimson", label: "قرمزي", swatch: "bg-red-600" },
+                        { key: "cobalt", label: "أزرق", swatch: "bg-blue-600" },
+                        { key: "amber", label: "ذهبي", swatch: "bg-amber-500" },
+                        { key: "emerald", label: "زمردي", swatch: "bg-emerald-500" },
+                      ] as const
+                    ).map((theme) => (
+                      <button
+                        key={theme.key}
+                        type="button"
+                        onClick={() => setAccentTheme(theme.key)}
+                        className={`flex flex-col items-center gap-1.5 p-2 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                          accentTheme === theme.key
+                            ? "border-white bg-white/10 text-white"
+                            : "border-white/10 bg-[#07090E] text-slate-400"
+                        }`}
+                      >
+                        <span className={`w-5 h-5 rounded-full ${theme.swatch} shadow`} />
+                        <span>{theme.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs text-slate-300 block mb-1.5">رابط قناة/حساب التواصل (التذييل)</label>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={telegramUrl}
+                    onChange={(e) => setTelegramUrl(e.target.value)}
+                    placeholder="https://t.me/detective1196"
+                    className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs font-mono outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Homepage Section Visibility Toggles */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-5 space-y-4">
+              <h3 className="font-bold text-sm text-white flex items-center gap-2 pb-3 border-b border-white/10">
+                <LayoutGrid className="w-4 h-4 text-emerald-400" />
+                <span>إظهار أو إخفاء أقسام الصفحة الرئيسية</span>
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {(
+                  [
+                    { label: "الواجهة الرئيسية (Hero)", checked: showHeroSection, set: setShowHeroSection },
+                    { label: "شريط الإحصائيات بالأعلى", checked: showMetricsStrip, set: setShowMetricsStrip },
+                    { label: "شريط الشخصيات المميزة", checked: showCharactersShowcase, set: setShowCharactersShowcase },
+                    { label: "شريط آخر الأخبار", checked: showNewsStrip, set: setShowNewsStrip },
+                    { label: "زر ومساعد الدكتور أغاسا", checked: showAgasaButton, set: setShowAgasaButton },
+                    { label: "زر اختبار المحقق", checked: showQuizButton, set: setShowQuizButton },
+                    { label: "زر عرض تذييل الموقع", checked: showFooterToggle, set: setShowFooterToggle },
+                  ] as const
+                ).map((item) => (
+                  <label
+                    key={item.label}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[#07090E] border border-white/10 hover:border-white/25 text-xs text-slate-200 cursor-pointer select-none"
+                  >
+                    <span className="font-semibold">{item.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={item.checked}
+                      onChange={(e) => item.set(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-500 rounded cursor-pointer shrink-0"
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* 4. Room Workspace & Staff Preferences */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-5 space-y-4">
+              <h3 className="font-bold text-sm text-white flex items-center gap-2 pb-3 border-b border-white/10">
+                <Sliders className="w-4 h-4 text-blue-400" />
+                <span>تخصيص مساحة عمل غرفة الإدارة والمشرفين</span>
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="text-xs text-slate-300 block mb-1.5">التبويب الافتراضي عند الفتح</label>
+                  <select
+                    value={defaultRoomTab}
+                    onChange={(e) => setDefaultRoomTab(e.target.value as RoomTabKey)}
+                    className="w-full bg-[#07090E] border border-white/15 rounded-lg px-3 py-2 text-xs text-white outline-none"
+                  >
+                    <option value="list">إدارة الحلقات والأفلام</option>
+                    <option value="form">إضافة حلقة أو فيلم</option>
+                    <option value="characters">غرفة الشخصيات</option>
+                    <option value="news">غرفة الأخبار</option>
+                    <option value="trivia">أسئلة الاختبار</option>
+                    <option value="users_stats">إحصائيات المستخدمين</option>
+                    <option value="images">مكتبة الصور</option>
+                    <option value="customize">تخصيص المنصة</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs text-slate-300 block mb-1.5">كثافة عرض الغرفة (شخصي)</label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleRoomDensityChange("comfortable")}
+                      className={`py-2 rounded-lg text-xs font-semibold border cursor-pointer ${
+                        roomDensity === "comfortable"
+                          ? "bg-white/15 border-white/40 text-white"
+                          : "bg-[#07090E] border-white/10 text-slate-400"
+                      }`}
+                    >
+                      مريح
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRoomDensityChange("compact")}
+                      className={`py-2 rounded-lg text-xs font-semibold border cursor-pointer ${
+                        roomDensity === "compact"
+                          ? "bg-white/15 border-white/40 text-white"
+                          : "bg-[#07090E] border-white/10 text-slate-400"
+                      }`}
+                    >
+                      مضغوط
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs text-slate-300 block mb-1.5">لون أزرار الغرفة (شخصي)</label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { key: "crimson", cls: "bg-red-600" },
+                        { key: "amber", cls: "bg-amber-500" },
+                        { key: "cobalt", cls: "bg-blue-600" },
+                        { key: "emerald", cls: "bg-emerald-500" },
+                      ] as const
+                    ).map((c) => (
+                      <button
+                        key={c.key}
+                        type="button"
+                        aria-label={c.key}
+                        onClick={() => handleRoomAccentChange(c.key)}
+                        className={`h-9 rounded-lg border flex items-center justify-center cursor-pointer ${
+                          roomAccent === c.key ? "border-white bg-white/10" : "border-white/10 bg-[#07090E]"
+                        }`}
+                      >
+                        <span className={`w-4 h-4 rounded-full ${c.cls}`} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {isAdmin && (
+                <div className="pt-2">
+                  <label className="text-xs text-slate-300 block mb-1.5">
+                    ملاحظة داخلية مثبتة أعلى غرفة الإدارة والمشرفين (تظهر للفريق فقط)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={staffNoteAr}
+                    onChange={(e) => setStaffNoteAr(e.target.value)}
+                    placeholder="مثال: يرجى التأكد من فحص رابط Google Drive قبل نشر أي حلقة جديدة."
+                    className="w-full bg-[#07090E] border border-white/15 focus:border-amber-500 rounded-lg px-3.5 py-2 text-xs text-white outline-none resize-none"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* 5. Maintenance Mode (Admin editable, Moderator read-only status) */}
+            <div className="bg-[#0D111A] border border-amber-500/25 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-400" />
+                  <h3 className="font-bold text-sm text-white">وضع الصيانة المؤقت</h3>
+                </div>
+                {isAdmin ? (
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={maintenanceMode}
+                      onChange={(e) => setMaintenanceMode(e.target.checked)}
+                      className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                    />
+                    <span className={maintenanceMode ? "text-amber-300" : "text-slate-400"}>
+                      {maintenanceMode ? "مفعّل حالياً" : "متوقف (الموقع متاح)"}
+                    </span>
+                  </label>
+                ) : (
+                  <span
+                    className={`text-xs font-semibold ${
+                      maintenanceMode ? "text-amber-300" : "text-emerald-400"
+                    }`}
+                  >
+                    {maintenanceMode ? "مفعّل (تعديل المدير فقط)" : "الموقع متاح للزوار"}
+                  </span>
+                )}
+              </div>
+
+              {isAdmin && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="text-xs text-slate-300 block mb-1.5">رسالة الصيانة (عربي)</label>
+                    <textarea
+                      rows={2}
+                      value={maintenanceMessageAr}
+                      onChange={(e) => setMaintenanceMessageAr(e.target.value)}
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-amber-500 rounded-lg px-3.5 py-2 text-xs text-white outline-none resize-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-slate-300 block mb-1.5">Maintenance Message (EN)</label>
+                    <textarea
+                      rows={2}
+                      dir="ltr"
+                      value={maintenanceMessageEn}
+                      onChange={(e) => setMaintenanceMessageEn(e.target.value)}
+                      className="w-full bg-[#07090E] border border-white/15 focus:border-amber-500 rounded-lg px-3.5 py-2 text-xs text-white outline-none resize-none"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => handleSavePlatformConfig()}
+                className={`inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-bold cursor-pointer ${roomAccentClasses.tabActive}`}
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>حفظ وتطبيق التخصيصات على المنصة</span>
+              </button>
             </div>
           </div>
         )}

@@ -46,12 +46,51 @@ export interface NewsItem {
 
 export type Role = 'guest' | 'moderator' | 'admin' | null;
 
+export type AnnouncementTone = 'crimson' | 'amber' | 'emerald' | 'slate';
+export type AccentTheme = 'crimson' | 'cobalt' | 'amber' | 'emerald';
+export type RoomTabKey =
+  | 'list'
+  | 'form'
+  | 'characters'
+  | 'news'
+  | 'trivia'
+  | 'users_stats'
+  | 'images'
+  | 'customize'
+  | 'settings';
+
 export interface PlatformConfig {
   heroTitleAr: string;
   heroTitleEn: string;
   heroDescAr: string;
   heroDescEn: string;
   heroImage: string;
+  // Brand & Theme
+  brandNameAr: string;
+  brandNameEn: string;
+  accentTheme: AccentTheme;
+  telegramUrl: string;
+  // Live Top Announcement Bar
+  announcementEnabled: boolean;
+  announcementTextAr: string;
+  announcementTextEn: string;
+  announcementTone: AnnouncementTone;
+  announcementLink: string;
+  // Section & Feature Visibility Toggles
+  showHeroSection: boolean;
+  showMetricsStrip: boolean;
+  showCharactersShowcase: boolean;
+  showNewsStrip: boolean;
+  showAgasaButton: boolean;
+  showQuizButton: boolean;
+  showFooterToggle: boolean;
+  // Staff Room Customization
+  staffNoteAr: string;
+  defaultRoomTab: RoomTabKey;
+  // Maintenance Mode (Admin-only write)
+  maintenanceMode: boolean;
+  maintenanceMessageAr: string;
+  maintenanceMessageEn: string;
 }
 
 export interface SecurityPublicStatus {

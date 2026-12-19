@@ -3,41 +3,73 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  /* Distinct role-based font pairing for clear editorial hierarchy */
+  --font-display: "Outfit", "Alexandria", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: "Plus Jakarta Sans", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
-  --font-display: "Outfit", "Changa", "Cairo", ui-sans-serif, system-ui, sans-serif;
 
-  /* Bold, thick stroke weights across all typography levels (no thin text) */
-  --font-weight-light: 600;
-  --font-weight-normal: 600;
+  /* Clear visual weight contrast: heavy headings, crisp medium body (never too thin!) */
+  --font-weight-light: 500;
+  --font-weight-normal: 500;
   --font-weight-medium: 600;
   --font-weight-semibold: 700;
   --font-weight-bold: 800;
   --font-weight-extrabold: 900;
+  --font-weight-black: 900;
 
-  /* Larger, clearer typography scale for Arabic & English readability */
-  --text-xs: 0.875rem;
-  --text-xs--line-height: 1.55;
-  --text-sm: 1rem;
-  --text-sm--line-height: 1.65;
-  --text-base: 1.125rem;
-  --text-base--line-height: 1.7;
-  --text-lg: 1.3125rem;
-  --text-lg--line-height: 1.55;
-  --text-xl: 1.5rem;
-  --text-xl--line-height: 1.45;
-  --text-2xl: 1.8125rem;
-  --text-2xl--line-height: 1.35;
-  --text-3xl: 2.1875rem;
-  --text-3xl--line-height: 1.28;
-  --text-4xl: 2.6875rem;
-  --text-4xl--line-height: 1.2;
-  --text-5xl: 3.25rem;
-  --text-5xl--line-height: 1.15;
+  /* Generous, crisp sizing for effortless readability on phones & desktop */
+  --text-xs: 0.85rem;
+  --text-xs--line-height: 1.52;
+  --text-sm: 0.96rem;
+  --text-sm--line-height: 1.62;
+  --text-base: 1.0625rem;
+  --text-base--line-height: 1.68;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.5;
+  --text-xl: 1.48rem;
+  --text-xl--line-height: 1.38;
+  --text-2xl: 1.85rem;
+  --text-2xl--line-height: 1.28;
+  --text-3xl: 2.28rem;
+  --text-3xl--line-height: 1.22;
+  --text-4xl: 2.78rem;
+  --text-4xl--line-height: 1.16;
+  --text-5xl: 3.35rem;
+  --text-5xl--line-height: 1.1;
 
-  /* Higher-contrast muted text tones on dark backgrounds */
-  --color-slate-400: #b8c4d6;
-  --color-slate-500: #93a4bc;
+  /* High-contrast slate colors so lighter body & meta copy stay razor sharp */
+  --color-slate-300: #dce5f2;
+  --color-slate-400: #c2cfdf;
+  --color-slate-500: #9cb0c9;
+}
+
+/* Optional User-Selected Font Presets (keep headings & body distinctly paired) */
+[data-font-preset="editorial"] {
+  --font-display: "Outfit", "Alexandria", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: "Plus Jakarta Sans", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+}
+[data-font-preset="alexandria"],
+[data-font-preset="plex"] {
+  --font-display: "Outfit", "Alexandria", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: "Plus Jakarta Sans", "Alexandria", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+}
+[data-font-preset="changa"] {
+  --font-display: "Outfit", "Changa", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: "Plus Jakarta Sans", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Tajawal", ui-sans-serif, system-ui, sans-serif;
+}
+[data-font-preset="cairo"] {
+  --font-display: "Outfit", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: "Plus Jakarta Sans", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+}
+[data-font-preset="tajawal"] {
+  --font-display: "Outfit", "Alexandria", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: "Plus Jakarta Sans", "Tajawal", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Tajawal", ui-sans-serif, system-ui, sans-serif;
 }
 
 @layer base {
@@ -46,39 +78,87 @@
     color: #f8fafc;
     font-family: var(--font-sans);
     font-size: 1rem;
-    font-weight: 600;
-    line-height: 1.65;
+    font-weight: 500;
+    line-height: 1.66;
+    text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     overflow-x: clip;
   }
 
+  /* 1. Major Headings: Thickest, punchiest display font (Alexandria / Outfit 900) */
+  h1, h2, .font-display {
+    font-family: var(--font-display);
+    font-weight: 900;
+  }
+
+  /* 2. Subheadings & Card Titles: Distinct strong UI font (Cairo / Plus Jakarta Sans 800) */
+  h3, h4 {
+    font-family: var(--font-ui);
+    font-weight: 800;
+  }
+
+  /* 3. Buttons, Navigation, Labels & Interactive Controls: Crisp Cairo / Jakarta 700 */
   button,
   a,
+  nav,
+  label,
+  select,
   [role="button"] {
+    font-family: var(--font-ui);
+    font-weight: 700;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
 
-  h1, h2, h3, h4, .font-display {
-    font-family: var(--font-display);
-    font-weight: 800;
+  /* 4. Inputs: Clean readable sans 600 */
+  input,
+  textarea {
+    font-family: var(--font-sans);
+    font-weight: 600;
   }
 
+  /* 5. Descriptions, Paragraphs & Subtle Metadata: Slightly thinner & super clear (IBM Plex Arabic 500) */
+  p,
+  small,
+  figcaption {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    line-height: 1.68;
+  }
+
+  /* 6. Numbers, Episode Codes, Timers & Ratings: Sharp technical mono 600 */
   .font-mono {
+    font-family: var(--font-mono);
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Keep Arabic ligatures clean & unbroken (never spread connected letters) */
+  [lang="ar"],
+  [lang="ar"] * {
+    letter-spacing: 0;
   }
 
   [lang="ar"] h1,
   [lang="ar"] h2,
   [lang="ar"] h3,
   [lang="ar"] h4 {
-    letter-spacing: 0;
-    line-height: 1.38;
+    line-height: 1.35;
+  }
+
+  [lang="ar"] .font-mono {
+    font-family: var(--font-mono);
   }
 
   [lang="en"] h1,
   [lang="en"] h2 {
-    letter-spacing: -0.015em;
+    letter-spacing: -0.02em;
+  }
+
+  [lang="en"] h3,
+  [lang="en"] h4 {
+    letter-spacing: -0.01em;
   }
 }
 
@@ -112,16 +192,81 @@
 .hide-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
 }
 .hide-scrollbar::-webkit-scrollbar {
   display: none;
 }
 
+.scroll-strip {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scroll-behavior: smooth;
+  scroll-snap-type: x proximity;
+}
+
+.scroll-strip > * {
+  scroll-snap-align: start;
+}
+
+.section-anchor {
+  scroll-margin-top: 84px;
+}
+
+/* ---- Platform Accent Theme Customizations (configured in Admin / Moderator Room) ---- */
+:root {
+  --platform-accent: #dc2626;
+  --platform-accent-soft: rgba(220, 38, 38, 0.14);
+  --platform-accent-border: rgba(239, 68, 68, 0.45);
+}
+[data-accent="cobalt"] {
+  --platform-accent: #2563eb;
+  --platform-accent-soft: rgba(37, 99, 235, 0.16);
+  --platform-accent-border: rgba(96, 165, 250, 0.5);
+}
+[data-accent="cobalt"] .glass-btn-active {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.92), rgba(29, 78, 216, 0.92)) !important;
+  border-color: rgba(147, 197, 253, 0.55) !important;
+  box-shadow: 0 8px 24px -8px rgba(37, 99, 235, 0.65) !important;
+}
+[data-accent="amber"] {
+  --platform-accent: #d97706;
+  --platform-accent-soft: rgba(217, 119, 6, 0.16);
+  --platform-accent-border: rgba(251, 191, 36, 0.5);
+}
+[data-accent="amber"] .glass-btn-active {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.94), rgba(180, 83, 9, 0.94)) !important;
+  border-color: rgba(252, 211, 77, 0.55) !important;
+  box-shadow: 0 8px 24px -8px rgba(217, 119, 6, 0.65) !important;
+}
+[data-accent="emerald"] {
+  --platform-accent: #059669;
+  --platform-accent-soft: rgba(5, 150, 105, 0.16);
+  --platform-accent-border: rgba(52, 211, 153, 0.5);
+}
+[data-accent="emerald"] .glass-btn-active {
+  background: linear-gradient(135deg, rgba(5, 150, 105, 0.94), rgba(4, 120, 87, 0.94)) !important;
+  border-color: rgba(110, 231, 183, 0.55) !important;
+  box-shadow: 0 8px 24px -8px rgba(5, 150, 105, 0.65) !important;
+}
+
 /* ---- Interaction polish & Glassmorphism ---- */
-html { scroll-behavior: smooth; }
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 76px;
+}
+
+[data-phone-mode="true"] {
+  scroll-padding-top: 64px;
+}
 
 @keyframes fadeUp {
   from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes sectionEnter {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
   to { opacity: 1; transform: none; }
 }
 @keyframes modalPop {
@@ -134,6 +279,7 @@ html { scroll-behavior: smooth; }
 }
 
 .fade-up { animation: fadeUp 0.34s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+.section-enter { animation: sectionEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .card-in { animation: fadeUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
 .modal-pop { animation: modalPop 0.26s cubic-bezier(0.16, 1, 0.3, 1) both; }
 .modal-fade { animation: fadeInBackdrop 0.2s ease-out both; }
@@ -149,6 +295,158 @@ html { scroll-behavior: smooth; }
   }
 }
 
+/* ---- Smooth Staggered Entrance & 3D Hover Tilt Cards ---- */
+@keyframes cardEntranceReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.965);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.tilt-card {
+  position: relative;
+  opacity: 0;
+  transform: translate3d(0, 18px, 0) scale(0.97);
+  transition:
+    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease,
+    box-shadow 0.28s ease;
+}
+
+.tilt-card.card-revealed {
+  opacity: 1;
+  transform: none;
+  animation: cardEntranceReveal 0.48s cubic-bezier(0.16, 1, 0.3, 1) var(--card-enter-delay, 0ms) backwards;
+}
+
+.tilt-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 30;
+  opacity: var(--glare-o, 0);
+  background: radial-gradient(
+    360px circle at var(--glare-x, 50%) var(--glare-y, 50%),
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(239, 68, 68, 0.08) 28%,
+    transparent 65%
+  );
+  transition: opacity 0.28s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tilt-card[data-tilting="true"] {
+    will-change: transform;
+    transform:
+      perspective(950px)
+      rotateX(var(--tilt-rx, 0deg))
+      rotateY(var(--tilt-ry, 0deg))
+      translate3d(0, -5px, 0)
+      scale3d(1.015, 1.015, 1.015);
+    transition:
+      transform 0.08s ease-out,
+      border-color 0.22s ease,
+      box-shadow 0.22s ease;
+    box-shadow:
+      0 26px 48px -14px rgba(220, 38, 38, 0.36),
+      0 14px 28px -10px rgba(0, 0, 0, 0.84);
+  }
+}
+
+[data-battery-saver="true"] .tilt-card {
+  opacity: 1 !important;
+  transform: none !important;
+  animation: none !important;
+}
+[data-battery-saver="true"] .tilt-card::after {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tilt-card {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+  }
+  .tilt-card::after {
+    display: none !important;
+  }
+}
+
+/* ---- Dedicated Manga Reader 3D Page Flip Animations ---- */
+@keyframes mangaFlipNext {
+  0% {
+    opacity: 0.25;
+    transform: perspective(1800px) rotateY(-62deg) scale(0.96);
+    filter: brightness(0.75);
+  }
+  55% {
+    opacity: 1;
+    transform: perspective(1800px) rotateY(8deg) scale(1.006);
+    filter: brightness(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1800px) rotateY(0deg) scale(1);
+    filter: brightness(1);
+  }
+}
+
+@keyframes mangaFlipPrev {
+  0% {
+    opacity: 0.25;
+    transform: perspective(1800px) rotateY(62deg) scale(0.96);
+    filter: brightness(0.75);
+  }
+  55% {
+    opacity: 1;
+    transform: perspective(1800px) rotateY(-8deg) scale(1.006);
+    filter: brightness(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1800px) rotateY(0deg) scale(1);
+    filter: brightness(1);
+  }
+}
+
+.manga-flip-next {
+  transform-origin: right center;
+  animation: mangaFlipNext 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.manga-flip-prev {
+  transform-origin: left center;
+  animation: mangaFlipPrev 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.manga-halftone {
+  background-image: radial-gradient(rgba(0, 0, 0, 0.14) 1px, transparent 1px);
+  background-size: 7px 7px;
+}
+
+.manga-halftone-dark {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+
+.manga-spine-shadow {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.08) 46%,
+    rgba(0, 0, 0, 0.28) 50%,
+    rgba(0, 0, 0, 0.08) 54%,
+    transparent 100%
+  );
+}
+
 .glass-surface {
   background: linear-gradient(180deg, rgba(16, 22, 37, 0.82) 0%, rgba(10, 14, 24, 0.78) 100%);
   backdrop-filter: blur(14px) saturate(130%);
@@ -162,15 +460,137 @@ html { scroll-behavior: smooth; }
   -webkit-backdrop-filter: blur(6px);
 }
 
+[data-phone-mode="true"] {
+  overscroll-behavior-y: contain;
+  -webkit-touch-callout: none;
+}
+
 [data-phone-mode="true"] .glass-surface {
-  background: linear-gradient(180deg, rgba(16, 22, 37, 0.95) 0%, rgba(10, 14, 24, 0.93) 100%);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: linear-gradient(180deg, rgba(14, 19, 32, 0.94) 0%, rgba(9, 13, 22, 0.92) 100%);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
 }
 
 [data-phone-mode="true"] .perf-card.glass-surface {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+.phone-app-chrome {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.phone-shell-sized {
+  width: 100%;
+  max-width: min(100%, var(--phone-max-width, 430px));
+  margin-inline: auto;
+}
+
+.phone-dock-sized {
+  max-width: var(--phone-dock-max-width, min(calc(100% - 20px), 410px));
+  bottom: calc(max(10px, env(safe-area-inset-bottom, 10px)) + var(--safe-bottom-offset, 0px));
+}
+
+.phone-header-safe {
+  padding-top: calc(env(safe-area-inset-top, 0px) + var(--safe-top-offset, 0px));
+}
+
+.desktop-content-sized {
+  max-width: var(--desktop-max-width, 1152px);
+}
+
+[data-phone-mode="false"] main .max-w-6xl {
+  max-width: var(--desktop-max-width, 1152px);
+}
+
+/* ---- Smooth Auto-Hide Bottom Dock in Phone Mode ---- */
+.phone-dock-sized {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+  will-change: transform, opacity;
+}
+[data-dock-hidden="true"] .phone-dock-sized {
+  transform: translateY(calc(100% + 28px + var(--safe-bottom-offset, 0px)));
+  opacity: 0;
+  pointer-events: none;
+}
+[data-dock-hidden="true"] .phone-btt-lift {
+  bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px) + var(--safe-bottom-offset, 0px));
+}
+
+/* ---- Visual Density Presets ---- */
+[data-ui-density="compact"] main section {
+  row-gap: 0.75rem;
+}
+[data-ui-density="compact"] main .perf-card {
+  padding-block: 0.65rem;
+}
+[data-ui-density="compact"] main .space-y-10 > :not(:first-child),
+[data-ui-density="compact"] main .space-y-12 > :not(:first-child) {
+  margin-top: 1.5rem;
+}
+
+[data-ui-density="spacious"] main .perf-card {
+  padding-block: 1.1rem;
+}
+[data-ui-density="spacious"] main .space-y-8 > :not(:first-child),
+[data-ui-density="spacious"] main .space-y-10 > :not(:first-child) {
+  margin-top: 3rem;
+}
+
+/* ---- Corner Radius Styles (keeps circular avatars/pills intact) ---- */
+[data-corner-style="crisp"] main .rounded-2xl,
+[data-corner-style="crisp"] main .rounded-3xl {
+  border-radius: 0.5rem;
+}
+[data-corner-style="crisp"] main .rounded-xl {
+  border-radius: 0.375rem;
+}
+[data-corner-style="round"] main .rounded-xl {
+  border-radius: 1.15rem;
+}
+[data-corner-style="round"] main .rounded-2xl {
+  border-radius: 1.6rem;
+}
+[data-corner-style="round"] main .rounded-3xl {
+  border-radius: 2rem;
+}
+
+/* ---- Battery Saver / Reduced Effects Mode ---- */
+[data-battery-saver="true"] .glass-surface,
+[data-battery-saver="true"] .perf-card.glass-surface,
+[data-battery-saver="true"] .phone-dock-sized {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+[data-battery-saver="true"] .latest-neon-frame,
+[data-battery-saver="true"] .latest-dot-blink {
+  animation: none !important;
+}
+[data-battery-saver="true"] *,
+[data-battery-saver="true"] *::before,
+[data-battery-saver="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* ---- Non-blocking Night Comfort & Screen Dimmer Overlays ---- */
+.screen-eye-comfort-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 998;
+  pointer-events: none;
+  background-color: rgba(255, 182, 100, 0.18);
+  mix-blend-mode: multiply;
+}
+.screen-dimmer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  pointer-events: none;
+  background-color: rgba(4, 6, 12, var(--screen-dim-opacity, 0));
+  transition: background-color 0.18s ease;
 }
 
 .glass-btn {
@@ -284,6 +704,24 @@ html { scroll-behavior: smooth; }
 }
 .pt-safe {
   padding-top: env(safe-area-inset-top, 0px);
+}
+
+@keyframes soundboardEq {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
+}
+.soundboard-eq-bar {
+  transform-origin: bottom;
+  animation: soundboardEq 0.72s ease-in-out infinite;
+}
+
+@keyframes soundboardPadFlash {
+  0% { transform: scale(0.965); opacity: 0.9; }
+  55% { transform: scale(1.015); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.soundboard-pad-active {
+  animation: soundboardPadFlash 0.34s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {

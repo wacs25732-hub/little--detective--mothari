@@ -165,6 +165,29 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   heroDescEn:
     "Stream Detective Conan episodes, multi-hour specials, and theatrical movies directly through our integrated Google Drive and MEGA players.",
   heroImage: HERO_FEATURE_IMAGE,
+  brandNameAr: "المتحري الصغير · Mothari",
+  brandNameEn: "Little Detective · Mothari",
+  accentTheme: "crimson",
+  telegramUrl: "https://t.me/detective1196",
+  announcementEnabled: false,
+  announcementTextAr: "",
+  announcementTextEn: "",
+  announcementTone: "crimson",
+  announcementLink: "",
+  showHeroSection: true,
+  showMetricsStrip: true,
+  showCharactersShowcase: true,
+  showNewsStrip: true,
+  showAgasaButton: true,
+  showQuizButton: true,
+  showFooterToggle: true,
+  staffNoteAr: "",
+  defaultRoomTab: "list",
+  maintenanceMode: false,
+  maintenanceMessageAr:
+    "نجري حالياً تحديثات وصيانة سريعة للمنصة لتحسين تجربة المشاهدة. سنعود للعمل خلال دقائق.",
+  maintenanceMessageEn:
+    "We are performing a quick update to improve your streaming experience. We will be back shortly.",
 };
 
 function isLegacyOrRemovedVideoUrl(url?: string): boolean {
@@ -865,6 +888,9 @@ export function useStore() {
           const serverCfg = boot.platformConfig as Partial<PlatformConfig>;
           setPlatformConfig((prev) => {
             const merged: PlatformConfig = {
+              ...DEFAULT_PLATFORM_CONFIG,
+              ...prev,
+              ...serverCfg,
               heroTitleAr: serverCfg.heroTitleAr || prev.heroTitleAr,
               heroTitleEn: serverCfg.heroTitleEn || prev.heroTitleEn,
               heroDescAr: serverCfg.heroDescAr || prev.heroDescAr,
@@ -873,6 +899,9 @@ export function useStore() {
                 serverCfg.heroImage !== undefined
                   ? sanitizeImageRef(serverCfg.heroImage) || DEFAULT_PLATFORM_CONFIG.heroImage
                   : prev.heroImage,
+              brandNameAr: serverCfg.brandNameAr || DEFAULT_PLATFORM_CONFIG.brandNameAr,
+              brandNameEn: serverCfg.brandNameEn || DEFAULT_PLATFORM_CONFIG.brandNameEn,
+              telegramUrl: serverCfg.telegramUrl || DEFAULT_PLATFORM_CONFIG.telegramUrl,
             };
             try {
               localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(merged));

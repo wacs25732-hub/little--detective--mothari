@@ -232,6 +232,27 @@ db.exec(`
     heroDescAr TEXT NOT NULL DEFAULT '',
     heroDescEn TEXT NOT NULL DEFAULT '',
     heroImage TEXT DEFAULT '',
+    brandNameAr TEXT NOT NULL DEFAULT '',
+    brandNameEn TEXT NOT NULL DEFAULT '',
+    accentTheme TEXT NOT NULL DEFAULT 'crimson',
+    telegramUrl TEXT NOT NULL DEFAULT '',
+    announcementEnabled INTEGER NOT NULL DEFAULT 0,
+    announcementTextAr TEXT NOT NULL DEFAULT '',
+    announcementTextEn TEXT NOT NULL DEFAULT '',
+    announcementTone TEXT NOT NULL DEFAULT 'crimson',
+    announcementLink TEXT NOT NULL DEFAULT '',
+    showHeroSection INTEGER NOT NULL DEFAULT 1,
+    showMetricsStrip INTEGER NOT NULL DEFAULT 1,
+    showCharactersShowcase INTEGER NOT NULL DEFAULT 1,
+    showNewsStrip INTEGER NOT NULL DEFAULT 1,
+    showAgasaButton INTEGER NOT NULL DEFAULT 1,
+    showQuizButton INTEGER NOT NULL DEFAULT 1,
+    showFooterToggle INTEGER NOT NULL DEFAULT 1,
+    staffNoteAr TEXT NOT NULL DEFAULT '',
+    defaultRoomTab TEXT NOT NULL DEFAULT 'list',
+    maintenanceMode INTEGER NOT NULL DEFAULT 0,
+    maintenanceMessageAr TEXT NOT NULL DEFAULT '',
+    maintenanceMessageEn TEXT NOT NULL DEFAULT '',
     updatedAt INTEGER NOT NULL
   );
 
@@ -2325,86 +2346,237 @@ app.get("/api/config", (_req, res) => {
   });
 });
 
+const PLATFORM_CONFIG_EXTRA_COLUMNS: Array<[string, string]> = [
+  ["brandNameAr", "TEXT NOT NULL DEFAULT ''"],
+  ["brandNameEn", "TEXT NOT NULL DEFAULT ''"],
+  ["accentTheme", "TEXT NOT NULL DEFAULT 'crimson'"],
+  ["telegramUrl", "TEXT NOT NULL DEFAULT ''"],
+  ["announcementEnabled", "INTEGER NOT NULL DEFAULT 0"],
+  ["announcementTextAr", "TEXT NOT NULL DEFAULT ''"],
+  ["announcementTextEn", "TEXT NOT NULL DEFAULT ''"],
+  ["announcementTone", "TEXT NOT NULL DEFAULT 'crimson'"],
+  ["announcementLink", "TEXT NOT NULL DEFAULT ''"],
+  ["showHeroSection", "INTEGER NOT NULL DEFAULT 1"],
+  ["showMetricsStrip", "INTEGER NOT NULL DEFAULT 1"],
+  ["showCharactersShowcase", "INTEGER NOT NULL DEFAULT 1"],
+  ["showNewsStrip", "INTEGER NOT NULL DEFAULT 1"],
+  ["showAgasaButton", "INTEGER NOT NULL DEFAULT 1"],
+  ["showQuizButton", "INTEGER NOT NULL DEFAULT 1"],
+  ["showFooterToggle", "INTEGER NOT NULL DEFAULT 1"],
+  ["staffNoteAr", "TEXT NOT NULL DEFAULT ''"],
+  ["defaultRoomTab", "TEXT NOT NULL DEFAULT 'list'"],
+  ["maintenanceMode", "INTEGER NOT NULL DEFAULT 0"],
+  ["maintenanceMessageAr", "TEXT NOT NULL DEFAULT ''"],
+  ["maintenanceMessageEn", "TEXT NOT NULL DEFAULT ''"],
+];
+
+for (const [col, def] of PLATFORM_CONFIG_EXTRA_COLUMNS) {
+  try {
+    db.exec(`ALTER TABLE platform_config ADD COLUMN ${col} ${def}`);
+  } catch {
+    // Column already exists
+  }
+}
+
+const VALID_ACCENT_THEMES = new Set(["crimson", "cobalt", "amber", "emerald"]);
+const VALID_ANNOUNCEMENT_TONES = new Set(["crimson", "amber", "emerald", "slate"]);
+const VALID_ROOM_TABS = new Set([
+  "list",
+  "form",
+  "characters",
+  "news",
+  "trivia",
+  "users_stats",
+  "images",
+  "customize",
+  "settings",
+]);
+
+function mapPlatformConfigRow(row: Record<string, any>) {
+  const safeAccent = VALID_ACCENT_THEMES.has(String(row.accentTheme))
+    ? String(row.accentTheme)
+    : "crimson";
+  const safeTone = VALID_ANNOUNCEMENT_TONES.has(String(row.announcementTone))
+    ? String(row.announcementTone)
+    : "crimson";
+  const safeTab = VALID_ROOM_TABS.has(String(row.defaultRoomTab))
+    ? String(row.defaultRoomTab)
+    : "list";
+  return {
+    heroTitleAr: String(row.heroTitleAr || ""),
+    heroTitleEn: String(row.heroTitleEn || ""),
+    heroDescAr: String(row.heroDescAr || ""),
+    heroDescEn: String(row.heroDescEn || ""),
+    heroImage: sanitizeUrlInput(String(row.heroImage || "")),
+    brandNameAr: String(row.brandNameAr || ""),
+    brandNameEn: String(row.brandNameEn || ""),
+    accentTheme: safeAccent,
+    telegramUrl: sanitizeUrlInput(String(row.telegramUrl || "")),
+    announcementEnabled: Boolean(row.announcementEnabled),
+    announcementTextAr: String(row.announcementTextAr || ""),
+    announcementTextEn: String(row.announcementTextEn || ""),
+    announcementTone: safeTone,
+    announcementLink: sanitizeUrlInput(String(row.announcementLink || "")),
+    showHeroSection: row.showHeroSection === undefined ? true : Boolean(row.showHeroSection),
+    showMetricsStrip: row.showMetricsStrip === undefined ? true : Boolean(row.showMetricsStrip),
+    showCharactersShowcase:
+      row.showCharactersShowcase === undefined ? true : Boolean(row.showCharactersShowcase),
+    showNewsStrip: row.showNewsStrip === undefined ? true : Boolean(row.showNewsStrip),
+    showAgasaButton: row.showAgasaButton === undefined ? true : Boolean(row.showAgasaButton),
+    showQuizButton: row.showQuizButton === undefined ? true : Boolean(row.showQuizButton),
+    showFooterToggle: row.showFooterToggle === undefined ? true : Boolean(row.showFooterToggle),
+    staffNoteAr: String(row.staffNoteAr || ""),
+    defaultRoomTab: safeTab,
+    maintenanceMode: Boolean(row.maintenanceMode),
+    maintenanceMessageAr: String(row.maintenanceMessageAr || ""),
+    maintenanceMessageEn: String(row.maintenanceMessageEn || ""),
+  };
+}
+
 app.get("/api/platform-config", (_req, res) => {
   try {
     const row = db
-      .prepare(
-        "SELECT heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage, updatedAt FROM platform_config WHERE id = 'default'"
-      )
-      .get() as
-      | {
-          heroTitleAr: string;
-          heroTitleEn: string;
-          heroDescAr: string;
-          heroDescEn: string;
-          heroImage: string;
-          updatedAt: number;
-        }
-      | undefined;
+      .prepare("SELECT * FROM platform_config WHERE id = 'default'")
+      .get() as Record<string, any> | undefined;
 
     if (!row) {
       return res.json({ config: null });
     }
     res.json({
-      config: {
-        heroTitleAr: row.heroTitleAr,
-        heroTitleEn: row.heroTitleEn,
-        heroDescAr: row.heroDescAr,
-        heroDescEn: row.heroDescEn,
-        heroImage: sanitizeUrlInput(row.heroImage),
-      },
-      updatedAt: row.updatedAt,
+      config: mapPlatformConfigRow(row),
+      updatedAt: Number(row.updatedAt || Date.now()),
     });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "Failed to load platform config" });
   }
 });
 
-app.put("/api/platform-config", requireRole(["admin", "moderator"]), (req, res) => {
-  const existing = db
-    .prepare(
-      "SELECT heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage FROM platform_config WHERE id = 'default'"
-    )
-    .get() as
-    | {
-        heroTitleAr: string;
-        heroTitleEn: string;
-        heroDescAr: string;
-        heroDescEn: string;
-        heroImage: string;
-      }
-    | undefined;
+app.put("/api/platform-config", requireRole(["admin", "moderator"]), (req: AuthenticatedRequest, res) => {
+  const existingRow = db
+    .prepare("SELECT * FROM platform_config WHERE id = 'default'")
+    .get() as Record<string, any> | undefined;
+  const existing = existingRow ? mapPlatformConfigRow(existingRow) : null;
+  const isAdminCaller = req.authSession?.role === "admin";
+  const body = req.body && typeof req.body === "object" ? req.body : {};
 
-  const heroTitleAr =
-    typeof req.body?.heroTitleAr === "string"
-      ? req.body.heroTitleAr.trim().slice(0, 300)
-      : existing?.heroTitleAr || "";
-  const heroTitleEn =
-    typeof req.body?.heroTitleEn === "string"
-      ? req.body.heroTitleEn.trim().slice(0, 300)
-      : existing?.heroTitleEn || "";
-  const heroDescAr =
-    typeof req.body?.heroDescAr === "string"
-      ? req.body.heroDescAr.trim().slice(0, 1200)
-      : existing?.heroDescAr || "";
-  const heroDescEn =
-    typeof req.body?.heroDescEn === "string"
-      ? req.body.heroDescEn.trim().slice(0, 1200)
-      : existing?.heroDescEn || "";
-  const heroImage =
-    typeof req.body?.heroImage === "string"
-      ? sanitizeUrlInput(req.body.heroImage)
-      : existing?.heroImage || "";
+  const strField = (key: string, maxLen: number, fallback: string) =>
+    typeof body[key] === "string" ? body[key].trim().slice(0, maxLen) : fallback;
+  const boolField = (key: string, fallback: boolean) =>
+    typeof body[key] === "boolean" ? body[key] : fallback;
+
+  const config = {
+    heroTitleAr: strField("heroTitleAr", 300, existing?.heroTitleAr || ""),
+    heroTitleEn: strField("heroTitleEn", 300, existing?.heroTitleEn || ""),
+    heroDescAr: strField("heroDescAr", 1200, existing?.heroDescAr || ""),
+    heroDescEn: strField("heroDescEn", 1200, existing?.heroDescEn || ""),
+    heroImage:
+      typeof body.heroImage === "string"
+        ? sanitizeUrlInput(body.heroImage)
+        : existing?.heroImage || "",
+    brandNameAr: strField("brandNameAr", 120, existing?.brandNameAr || ""),
+    brandNameEn: strField("brandNameEn", 120, existing?.brandNameEn || ""),
+    accentTheme:
+      typeof body.accentTheme === "string" && VALID_ACCENT_THEMES.has(body.accentTheme)
+        ? body.accentTheme
+        : existing?.accentTheme || "crimson",
+    telegramUrl:
+      typeof body.telegramUrl === "string"
+        ? sanitizeUrlInput(body.telegramUrl)
+        : existing?.telegramUrl || "",
+    announcementEnabled: boolField("announcementEnabled", existing?.announcementEnabled ?? false),
+    announcementTextAr: strField("announcementTextAr", 400, existing?.announcementTextAr || ""),
+    announcementTextEn: strField("announcementTextEn", 400, existing?.announcementTextEn || ""),
+    announcementTone:
+      typeof body.announcementTone === "string" &&
+      VALID_ANNOUNCEMENT_TONES.has(body.announcementTone)
+        ? body.announcementTone
+        : existing?.announcementTone || "crimson",
+    announcementLink:
+      typeof body.announcementLink === "string"
+        ? sanitizeUrlInput(body.announcementLink)
+        : existing?.announcementLink || "",
+    showHeroSection: boolField("showHeroSection", existing?.showHeroSection ?? true),
+    showMetricsStrip: boolField("showMetricsStrip", existing?.showMetricsStrip ?? true),
+    showCharactersShowcase: boolField(
+      "showCharactersShowcase",
+      existing?.showCharactersShowcase ?? true
+    ),
+    showNewsStrip: boolField("showNewsStrip", existing?.showNewsStrip ?? true),
+    showAgasaButton: boolField("showAgasaButton", existing?.showAgasaButton ?? true),
+    showQuizButton: boolField("showQuizButton", existing?.showQuizButton ?? true),
+    showFooterToggle: boolField("showFooterToggle", existing?.showFooterToggle ?? true),
+    staffNoteAr: isAdminCaller
+      ? strField("staffNoteAr", 500, existing?.staffNoteAr || "")
+      : existing?.staffNoteAr || "",
+    defaultRoomTab:
+      typeof body.defaultRoomTab === "string" && VALID_ROOM_TABS.has(body.defaultRoomTab)
+        ? body.defaultRoomTab
+        : existing?.defaultRoomTab || "list",
+    maintenanceMode: isAdminCaller
+      ? boolField("maintenanceMode", existing?.maintenanceMode ?? false)
+      : existing?.maintenanceMode ?? false,
+    maintenanceMessageAr: isAdminCaller
+      ? strField("maintenanceMessageAr", 600, existing?.maintenanceMessageAr || "")
+      : existing?.maintenanceMessageAr || "",
+    maintenanceMessageEn: isAdminCaller
+      ? strField("maintenanceMessageEn", 600, existing?.maintenanceMessageEn || "")
+      : existing?.maintenanceMessageEn || "",
+  };
 
   const updatedAt = Date.now();
   db.prepare(
-    `INSERT OR REPLACE INTO platform_config (id, heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage, updatedAt)
-     VALUES ('default', ?, ?, ?, ?, ?, ?)`
-  ).run(heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage, updatedAt);
+    `INSERT OR REPLACE INTO platform_config (
+      id, heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage,
+      brandNameAr, brandNameEn, accentTheme, telegramUrl,
+      announcementEnabled, announcementTextAr, announcementTextEn, announcementTone, announcementLink,
+      showHeroSection, showMetricsStrip, showCharactersShowcase, showNewsStrip,
+      showAgasaButton, showQuizButton, showFooterToggle,
+      staffNoteAr, defaultRoomTab,
+      maintenanceMode, maintenanceMessageAr, maintenanceMessageEn,
+      updatedAt
+    ) VALUES (
+      'default', ?, ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?,
+      ?, ?,
+      ?, ?, ?,
+      ?
+    )`
+  ).run(
+    config.heroTitleAr,
+    config.heroTitleEn,
+    config.heroDescAr,
+    config.heroDescEn,
+    config.heroImage,
+    config.brandNameAr,
+    config.brandNameEn,
+    config.accentTheme,
+    config.telegramUrl,
+    config.announcementEnabled ? 1 : 0,
+    config.announcementTextAr,
+    config.announcementTextEn,
+    config.announcementTone,
+    config.announcementLink,
+    config.showHeroSection ? 1 : 0,
+    config.showMetricsStrip ? 1 : 0,
+    config.showCharactersShowcase ? 1 : 0,
+    config.showNewsStrip ? 1 : 0,
+    config.showAgasaButton ? 1 : 0,
+    config.showQuizButton ? 1 : 0,
+    config.showFooterToggle ? 1 : 0,
+    config.staffNoteAr,
+    config.defaultRoomTab,
+    config.maintenanceMode ? 1 : 0,
+    config.maintenanceMessageAr,
+    config.maintenanceMessageEn,
+    updatedAt
+  );
 
   res.json({
     success: true,
-    config: { heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage },
+    config,
     updatedAt,
   });
 });
@@ -3477,29 +3649,10 @@ app.get("/api/bootstrap", async (req, res) => {
     };
 
     const platformRow = db
-      .prepare(
-        "SELECT heroTitleAr, heroTitleEn, heroDescAr, heroDescEn, heroImage, updatedAt FROM platform_config WHERE id = 'default'"
-      )
-      .get() as
-      | {
-          heroTitleAr: string;
-          heroTitleEn: string;
-          heroDescAr: string;
-          heroDescEn: string;
-          heroImage: string;
-          updatedAt: number;
-        }
-      | undefined;
+      .prepare("SELECT * FROM platform_config WHERE id = 'default'")
+      .get() as Record<string, any> | undefined;
 
-    const platformConfig = platformRow
-      ? {
-          heroTitleAr: platformRow.heroTitleAr,
-          heroTitleEn: platformRow.heroTitleEn,
-          heroDescAr: platformRow.heroDescAr,
-          heroDescEn: platformRow.heroDescEn,
-          heroImage: sanitizeUrlInput(platformRow.heroImage),
-        }
-      : null;
+    const platformConfig = platformRow ? mapPlatformConfigRow(platformRow) : null;
 
     const images = db
       .prepare("SELECT key, label, url, updatedAt FROM image_library ORDER BY updatedAt DESC")

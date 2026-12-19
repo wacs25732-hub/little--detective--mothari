@@ -3,6 +3,14 @@ import { Language } from './lib/i18n';
 import { isConanSfxEnabled, playConanChime, setConanSfxEnabled } from './lib/conanSfx';
 import { getVerifiedCloudUid, updateUserPreferencesInCloud } from './lib/firestoreVault';
 import { safeStorageGet, safeStorageSet } from './lib/storage';
+import {
+  DEFAULT_SCREEN_PREFS,
+  ScreenDimensionsConfig,
+  applyScreenPrefsToDocument,
+  loadScreenPrefs,
+  sanitizeScreenPrefs,
+  saveScreenPrefs,
+} from './lib/screenPrefs';
 
 type Theme = 'light' | 'dark';
 export type LayoutPreference = 'auto' | 'phone' | 'desktop';
@@ -42,10 +50,13 @@ interface AppContextType {
   layoutPreference: LayoutPreference;
   detectedMobile: boolean;
   soundEnabled: boolean;
+  screenPrefs: ScreenDimensionsConfig;
   setTheme: (theme: Theme) => void;
   setLanguage: (lang: Language) => void;
   setLayoutPreference: (pref: LayoutPreference) => void;
   setPhoneMode: (enabled: boolean) => void;
+  updateScreenPrefs: (partial: Partial<ScreenDimensionsConfig>) => void;
+  resetScreenPrefs: () => void;
   toggleTheme: () => void;
   togglePhoneMode: () => void;
   toggleSound: () => void;
@@ -72,6 +83,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const phoneMode = resolvePhoneMode(layoutPreference, detectedMobile);
 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isConanSfxEnabled());
+  const [screenPrefs, setScreenPrefs] = useState<ScreenDimensionsConfig>(() => loadScreenPrefs());
   const skipNextCloudPrefPushRef = useRef(false);
   const prefSyncTimerRef = useRef<number | null>(null);
 
@@ -134,6 +146,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [layoutPreference, phoneMode]);
 
   useEffect(() => {
+    saveScreenPrefs(screenPrefs);
+    applyScreenPrefsToDocument(screenPrefs, phoneMode);
+  }, [screenPrefs, phoneMode]);
+
+  useEffect(() => {
     if (skipNextCloudPrefPushRef.current) return;
     const uid = getVerifiedCloudUid();
     if (!uid) return;
@@ -189,6 +206,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const updateScreenPrefs = useCallback((partial: Partial<ScreenDimensionsConfig>) => {
+    setScreenPrefs((prev) => sanitizeScreenPrefs({ ...prev, ...partial }));
+  }, []);
+
+  const resetScreenPrefs = useCallback(() => {
+    setScreenPrefs({ ...DEFAULT_SCREEN_PREFS });
+  }, []);
+
   return (
     <AppContext.Provider
       value={{
@@ -198,10 +223,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         layoutPreference,
         detectedMobile,
         soundEnabled,
+        screenPrefs,
         setTheme,
         setLanguage,
         setLayoutPreference,
         setPhoneMode,
+        updateScreenPrefs,
+        resetScreenPrefs,
         toggleTheme,
         togglePhoneMode,
         toggleSound,

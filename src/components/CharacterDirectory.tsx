@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, lazy, Suspense } from "react";
 import {
   CharacterAffiliation,
   CharacterNotableEpisode,
@@ -21,7 +21,11 @@ import {
   Film,
   ArrowUpRight,
   Globe,
+  Network,
+  LayoutGrid,
 } from "lucide-react";
+
+const CharacterNetworkGraph = lazy(() => import("./CharacterNetworkGraph"));
 
 interface CharacterDirectoryProps {
   characters?: ConanCharacter[];
@@ -155,6 +159,7 @@ export default function CharacterDirectory({
 }: CharacterDirectoryProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [affiliationFilter, setAffiliationFilter] = useState<"all" | CharacterAffiliation>("all");
+  const [viewMode, setViewMode] = useState<"cards" | "network">("cards");
   const [selectedCharacter, setSelectedCharacter] = useState<ConanCharacter | null>(null);
 
   useEffect(() => {
@@ -367,8 +372,8 @@ export default function CharacterDirectory({
 
       {/* Glassmorphic Interactive Faction Cards */}
       <div
-        className={`grid gap-3.5 ${
-          phoneMode ? "grid-cols-2" : "grid-cols-2 lg:grid-cols-4"
+        className={`grid gap-3 items-stretch ${
+          phoneMode ? "grid-cols-2" : "grid-cols-2 lg:grid-cols-4 sm:gap-3.5"
         }`}
       >
         {factionCards.map((faction, idx) => {
@@ -379,6 +384,7 @@ export default function CharacterDirectory({
               key={faction.key}
               type="button"
               data-sfx="tab"
+              aria-pressed={isSelected}
               style={{
                 animationDelay: `${idx * 45}ms`,
                 boxShadow: isSelected
@@ -388,9 +394,11 @@ export default function CharacterDirectory({
               onClick={() =>
                 setAffiliationFilter((prev) => (prev === faction.key ? "all" : faction.key))
               }
-              className={`group card-in card-lift text-start p-4 rounded-2xl border relative overflow-hidden cursor-pointer ${
+              className={`group card-in card-lift h-full flex flex-col justify-between text-start rounded-2xl border relative overflow-hidden cursor-pointer ${
+                phoneMode ? "p-3.5 min-h-[124px]" : "p-4 min-h-[136px]"
+              } ${
                 isSelected
-                  ? "glass-btn-active border-red-400/70"
+                  ? "glass-btn-active border-red-400/75 ring-1 ring-red-400/35"
                   : "glass-surface border-white/12 hover:border-red-500/50"
               }`}
             >
@@ -400,9 +408,11 @@ export default function CharacterDirectory({
                   background: `radial-gradient(circle, ${faction.glow} 0%, transparent 72%)`,
                 }}
               />
-              <div className="relative z-10 flex items-center justify-between gap-2">
+
+              {/* Top Row: Faction Icon + Overlapping Member Avatars */}
+              <div className="relative z-10 w-full flex items-center justify-between gap-2">
                 <span
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center border transition-colors ${
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center border transition-colors shrink-0 ${
                     isSelected
                       ? "bg-white/15 border-white/25 text-white"
                       : "bg-white/5 border-white/10 text-red-400 group-hover:text-white group-hover:bg-red-500/20"
@@ -412,7 +422,7 @@ export default function CharacterDirectory({
                 </span>
 
                 {faction.previewAvatars.length > 0 && (
-                  <div className="flex items-center -space-x-2 rtl:space-x-reverse">
+                  <div className="flex items-center -space-x-2 rtl:space-x-reverse shrink-0">
                     {faction.previewAvatars.map((member) => {
                       const src = resolveImageKey(member.portraitImage, imageLibrary);
                       if (!src) return null;
@@ -422,7 +432,7 @@ export default function CharacterDirectory({
                           src={src}
                           alt={language === "ar" ? member.nameAr : member.nameEn}
                           referrerPolicy="no-referrer"
-                          className="w-7 h-7 rounded-full object-cover object-top bg-[#050811] border border-white/25 ring-2 ring-[#07090E] transition-transform duration-300 group-hover:scale-105"
+                          className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover object-top bg-[#050811] border border-white/25 ring-2 ring-[#07090E] transition-transform duration-300 group-hover:scale-105"
                         />
                       );
                     })}
@@ -430,17 +440,20 @@ export default function CharacterDirectory({
                 )}
               </div>
 
-              <div className="relative z-10 mt-3.5">
-                <h2 className="text-xs sm:text-sm font-bold text-white line-clamp-1">
+              {/* Middle & Bottom Metadata Block */}
+              <div className="relative z-10 w-full mt-3">
+                <h2 className="text-xs sm:text-sm font-bold text-white leading-snug line-clamp-2 min-h-[2.25rem] flex items-center">
                   {faction.label}
                 </h2>
-                <div className="flex items-center justify-between gap-2 mt-1">
-                  <p className="text-[11px] font-mono text-slate-300/90 tabular-nums">
+
+                <div className="mt-2 pt-2 border-t border-white/[0.08] flex items-center justify-between gap-1.5">
+                  <p className="text-[11px] font-mono text-slate-300/90 tabular-nums truncate">
                     {faction.count} {t(language, "characterCountLabel")}
                   </p>
-                  {idx === 0 && (
+
+                  {idx === 0 ? (
                     <span
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide transition-all duration-200 group-hover:scale-105 ${
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide shrink-0 transition-all duration-200 group-hover:scale-105 ${
                         isSelected
                           ? "bg-white/15 text-white border border-white/25 shadow-[0_0_12px_rgba(255,255,255,0.28)]"
                           : "bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 group-hover:bg-emerald-500/25 group-hover:border-emerald-400/55"
@@ -470,6 +483,20 @@ export default function CharacterDirectory({
                           : "Live"}
                       </span>
                     </span>
+                  ) : (
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-semibold shrink-0 transition-colors ${
+                        isSelected
+                          ? "px-2 py-0.5 rounded-md bg-white/15 text-white border border-white/25"
+                          : "text-slate-400 group-hover:text-red-300"
+                      }`}
+                    >
+                      {isSelected ? (
+                        <span>{language === "ar" ? "محدد" : "Active"}</span>
+                      ) : (
+                        <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                      )}
+                    </span>
                   )}
                 </div>
               </div>
@@ -478,30 +505,84 @@ export default function CharacterDirectory({
         })}
       </div>
 
-      {/* Affiliation Segmented Glass Filter Controls */}
-      <div className="glass-surface flex items-center gap-1.5 p-1.5 border border-white/12 rounded-2xl overflow-x-auto hide-scrollbar">
-        {filterButtons.map((btn) => {
-          const Icon = btn.icon;
-          const active = affiliationFilter === btn.key;
-          return (
-            <button
-              key={btn.key}
-              type="button"
-              data-sfx="tab"
-              onClick={() => setAffiliationFilter(btn.key)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-medium rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
-                active
-                  ? "glass-btn-active text-white"
-                  : "glass-btn text-slate-200 hover:text-white"
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{btn.label}</span>
-            </button>
-          );
-        })}
+      {/* Affiliation Segmented Glass Filter Controls + View Switcher */}
+      <div className="glass-surface flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-1.5 border border-white/12 rounded-2xl">
+        <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar">
+          {filterButtons.map((btn) => {
+            const Icon = btn.icon;
+            const active = affiliationFilter === btn.key;
+            return (
+              <button
+                key={btn.key}
+                type="button"
+                data-sfx="tab"
+                onClick={() => setAffiliationFilter(btn.key)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-medium rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? "glass-btn-active text-white"
+                    : "glass-btn text-slate-200 hover:text-white"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{btn.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-black/35 border border-white/10 shrink-0 self-end sm:self-auto">
+          <button
+            type="button"
+            data-sfx="tab"
+            onClick={() => setViewMode("cards")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-all ${
+              viewMode === "cards"
+                ? "bg-white/15 text-white shadow-sm"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>{language === "ar" ? "البطاقات" : "Cards"}</span>
+          </button>
+          <button
+            type="button"
+            data-sfx="tab"
+            onClick={() => setViewMode("network")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-all ${
+              viewMode === "network"
+                ? "bg-red-600/85 text-white shadow-[0_0_14px_rgba(220,38,38,0.45)]"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            <Network className="w-3.5 h-3.5" />
+            <span>{language === "ar" ? "شبكة العلاقات" : "Network"}</span>
+          </button>
+        </div>
       </div>
 
+      {viewMode === "network" ? (
+        <Suspense
+          fallback={
+            <div className="glass-surface border border-white/12 rounded-3xl h-[460px] flex flex-col items-center justify-center gap-3 text-slate-300">
+              <div className="w-8 h-8 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
+              <span className="text-xs font-mono">
+                {language === "ar" ? "جاري بناء شبكة العلاقات..." : "Building relationship network..."}
+              </span>
+            </div>
+          }
+        >
+          <CharacterNetworkGraph
+            characters={characters}
+            imageLibrary={imageLibrary}
+            language={language}
+            phoneMode={phoneMode}
+            affiliationFilter={affiliationFilter}
+            searchQuery={searchQuery}
+            onOpenCharacterProfile={(char) => setSelectedCharacter(char)}
+          />
+        </Suspense>
+      ) : (
+        <>
       {/* Featured Lead Character Spotlight (Conan Edogawa with attached portrait asset) */}
       {featuredConan && (
         <article
@@ -690,6 +771,8 @@ export default function CharacterDirectory({
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* Character Full Bio & Notable Episodes Modal */}

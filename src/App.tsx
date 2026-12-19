@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense, useCallback } from "react";
+import { useState, useEffect, useRef, lazy, Suspense, useCallback } from "react";
 import { MotionConfig, AnimatePresence, motion } from "motion/react";
 import { Toaster, toast } from "sonner";
 import ScrollUI from "./components/ScrollUI";
@@ -10,12 +10,14 @@ import { t } from "./lib/i18n";
 import { useLibrary, initCloudLibrarySync } from "./lib/useLibrary";
 import { exportUserStatsFile } from "./lib/exportStats";
 import { safeStorageGet, safeStorageGetJson, safeStorageSet, safeStorageSetJson } from "./lib/storage";
+import { getScreenPrefsSummary } from "./lib/screenPrefs";
 import {
   Lock,
   X,
   LogOut,
   Shield,
   ShieldCheck,
+  ShieldAlert,
   AlertCircle,
   Globe,
   User as UserIcon,
@@ -39,8 +41,10 @@ import {
   Brain,
   Sparkles,
   Monitor,
-  ChevronDown,
-  ChevronUp,
+  ArrowLeft,
+  ArrowRight,
+  Gamepad2,
+  Maximize2,
 } from "lucide-react";
 import { readLocalNotificationPrefs } from "./components/NotificationSettingsSection";
 import {
@@ -58,6 +62,7 @@ const AdminPanel = lazy(() => import("./components/AdminPanel"));
 const ProfileStatsChart = lazy(() => import("./components/ProfileStatsChart"));
 const WelcomeOnboardingModal = lazy(() => import("./components/WelcomeOnboardingModal"));
 const AgasaAssistantModal = lazy(() => import("./components/AgasaAssistantModal"));
+const ScreenSizeModal = lazy(() => import("./components/ScreenSizeModal"));
 
 const ONBOARDING_STORAGE_KEY = "conan_onboarding_v1";
 
@@ -146,6 +151,9 @@ export default function App() {
     togglePhoneMode,
     soundEnabled,
     toggleSound,
+    screenPrefs,
+    updateScreenPrefs,
+    resetScreenPrefs,
   } = useAppContext();
   const { favorites, watched, watchLog, watchNotes, progressMap } = useLibrary();
 
@@ -155,7 +163,23 @@ export default function App() {
   const [showExportFormats, setShowExportFormats] = useState(false);
   const [agasaOpen, setAgasaOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
-  const [showFooter, setShowFooter] = useState(false);
+  const [screenSettingsOpen, setScreenSettingsOpen] = useState(false);
+  const [isQuizModalOpen, setIsQuizModalOpen] = useState(false);
+
+  useEffect(() => {
+    const onOpenScreenSettings = () => setScreenSettingsOpen(true);
+    window.addEventListener("open-screen-settings", onOpenScreenSettings);
+    return () => window.removeEventListener("open-screen-settings", onOpenScreenSettings);
+  }, []);
+
+  useEffect(() => {
+    const onQuizVisibility = (event: Event) => {
+      const detail = (event as CustomEvent<boolean>).detail;
+      setIsQuizModalOpen(Boolean(detail));
+    };
+    window.addEventListener("quiz-modal-visibility", onQuizVisibility);
+    return () => window.removeEventListener("quiz-modal-visibility", onQuizVisibility);
+  }, []);
 
   // Admin & Moderator Room Access States
   const [authModalMode, setAuthModalMode] = useState<"admin" | "moderator" | null>(null);
@@ -166,6 +190,38 @@ export default function App() {
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [initialOneTimeCode, setInitialOneTimeCode] = useState<string | null>(null);
   const [logoClicks, setLogoClicks] = useState<number[]>([]);
+
+  // Auto-hide Phone Mode floating dock while scrolling down (like a native iOS/Android app)
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!phoneMode || !screenPrefs.autoHideDock || mobileMoreOpen || screenSettingsOpen || isQuizModalOpen || activeRoomMode) {
+      root.dataset.dockHidden = "false";
+      return;
+    }
+    let lastY = window.scrollY;
+    let raf = 0;
+    const onScroll = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        const y = window.scrollY;
+        if (y < 60) {
+          root.dataset.dockHidden = "false";
+        } else if (y > lastY + 12) {
+          root.dataset.dockHidden = "true";
+        } else if (y < lastY - 8) {
+          root.dataset.dockHidden = "false";
+        }
+        lastY = y;
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (raf) window.cancelAnimationFrame(raf);
+      root.dataset.dockHidden = "false";
+    };
+  }, [phoneMode, screenPrefs.autoHideDock, mobileMoreOpen, screenSettingsOpen, isQuizModalOpen, activeRoomMode]);
 
   useEffect(() => {
     initCloudLibrarySync();
@@ -340,11 +396,25 @@ export default function App() {
     }
   };
 
+  const mobileTopNavRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const navEl = mobileTopNavRef.current;
+    if (!navEl) return;
+    const activeBtn = navEl.querySelector<HTMLButtonElement>(`[data-nav-tab="${activeTab}"]`);
+    if (activeBtn) {
+      activeBtn.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    }
+  }, [activeTab]);
+
   const handleSelectTab = (tab: DashboardTab) => {
+    const isSameTab = tab === activeTab;
     setActiveTab(tab);
     setMobileMoreOpen(false);
     window.dispatchEvent(new Event("close-player"));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (isSameTab || window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
 
   const handleCompleteOnboarding = useCallback(
@@ -469,45 +539,81 @@ export default function App() {
     <div
       className={`relative min-h-screen bg-[#07090E] text-slate-100 flex flex-col font-sans selection:bg-red-600/30 ${
         phoneMode
-          ? "w-full md:max-w-[440px] md:mx-auto md:border-x md:border-white/12 md:shadow-2xl overflow-x-clip pb-20"
+          ? `phone-shell-sized overflow-x-clip pb-[calc(6rem+var(--safe-bottom-offset,0px))] ${
+              screenPrefs.desktopBezelFrame && !screenPrefs.phoneFullWidth && screenPrefs.phoneWidthPreset !== "full"
+                ? "md:border-x md:border-white/15 md:shadow-[0_0_80px_rgba(0,0,0,0.88)]"
+                : ""
+            }`
           : "overflow-x-clip"
       }`}
+      data-accent={platformConfig.accentTheme || "crimson"}
       dir={language === "ar" ? "rtl" : "ltr"}
     >
       <ReactiveBackground activeTab={activeTab} phoneMode={phoneMode} />
-      {/* Strict 3-Zone Top Bar Contract (Mobile-First streamlined bar in Phone Mode) */}
-      <header className="sticky top-0 z-[105] glass-surface border-b border-white/12 pt-safe">
+      {/* Strict 3-Zone Top Bar Contract (Native App Header in Phone Mode) */}
+      <header className={`sticky top-0 z-[105] glass-surface border-b border-white/10 ${phoneMode ? "phone-app-chrome phone-header-safe" : "pt-safe"}`}>
         <div
           className={`max-w-6xl mx-auto flex items-center justify-between ${
             phoneMode ? "px-3 h-14 gap-2" : "px-4 sm:px-8 h-16 gap-6"
           }`}
         >
-          {/* Zone 1: Single-line Brand Wordmark + Site Emblem */}
-          <button
-            type="button"
-            onClick={handleLogoClick}
-            className={`font-display inline-flex items-center font-bold text-white hover:text-red-400 transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
-              phoneMode ? "gap-2.5 text-sm min-h-[44px]" : "gap-2.5 text-lg shrink-0"
-            }`}
-          >
-            <img
-              src="/assets/aistudio/image_71736792.png"
-              alt={language === "ar" ? "المتحري الصغير · Mothari" : "Little Detective · Mothari"}
-              referrerPolicy="no-referrer"
-              className={`rounded-lg object-cover border border-red-500/45 shadow-md shrink-0 ${
-                phoneMode ? "w-8 h-8" : "w-9 h-9"
+          {/* Zone 1: Dynamic App Bar (Back + Page Title on inner tabs in Phone Mode, Brand Emblem on Home) */}
+          {phoneMode && activeTab !== "all" ? (
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                data-sfx="tab"
+                onClick={() => handleSelectTab("all")}
+                aria-label={language === "ar" ? "العودة للرئيسية" : "Back to Home"}
+                className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 inline-flex items-center justify-center text-white active:scale-90 transition-transform cursor-pointer shrink-0"
+              >
+                {language === "ar" ? (
+                  <ArrowRight className="w-4 h-4" />
+                ) : (
+                  <ArrowLeft className="w-4 h-4" />
+                )}
+              </button>
+              <span className="font-display text-base font-bold text-white truncate">
+                {activeTab === "episodes"
+                  ? t(language, "navEpisodes")
+                  : activeTab === "movies"
+                  ? t(language, "navMovies")
+                  : activeTab === "specials"
+                  ? t(language, "navSpecials")
+                  : activeTab === "characters"
+                  ? t(language, "navCharacters")
+                  : activeTab === "stats"
+                  ? t(language, "navStats")
+                  : t(language, "navNews")}
+              </span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleLogoClick}
+              className={`font-display inline-flex items-center font-bold text-white hover:text-red-400 transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
+                phoneMode ? "gap-2.5 text-sm min-h-[44px]" : "gap-2.5 text-lg shrink-0"
               }`}
-            />
-            <span className="truncate">
-              {phoneMode
-                ? language === "ar"
-                  ? "المتحري الصغير"
-                  : "Mothari"
-                : language === "ar"
-                ? "المتحري الصغير · Mothari"
-                : "Little Detective · Mothari"}
-            </span>
-          </button>
+            >
+              <img
+                src="/assets/aistudio/image_71736792.png"
+                alt={language === "ar" ? "المتحري الصغير · Mothari" : "Little Detective · Mothari"}
+                referrerPolicy="no-referrer"
+                className={`object-cover border border-red-500/45 shadow-md shrink-0 ${
+                  phoneMode ? "w-8 h-8 rounded-xl" : "w-9 h-9 rounded-lg"
+                }`}
+              />
+              <span className="truncate">
+                {phoneMode
+                  ? language === "ar"
+                    ? (platformConfig.brandNameAr || "المتحري الصغير").split("·")[0].trim()
+                    : (platformConfig.brandNameEn || "Mothari").split("·").pop()?.trim() || "Mothari"
+                  : language === "ar"
+                  ? platformConfig.brandNameAr || "المتحري الصغير · Mothari"
+                  : platformConfig.brandNameEn || "Little Detective · Mothari"}
+              </span>
+            </button>
+          )}
 
           {/* Zone 2: Concise Single-line Navigation Links (hidden in Phone Mode) */}
           <nav
@@ -550,7 +656,7 @@ export default function App() {
                 onClick={() => window.dispatchEvent(new Event("open-palette"))}
                 aria-label={t(language, "quickSearch")}
                 title={t(language, "quickSearch")}
-                className="glass-btn min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-slate-200 hover:text-white cursor-pointer"
+                className="w-10 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 inline-flex items-center justify-center text-slate-200 hover:text-white active:scale-90 transition-all cursor-pointer"
               >
                 <SearchIcon className="w-4 h-4" />
               </button>
@@ -561,7 +667,7 @@ export default function App() {
                 onClick={() => window.dispatchEvent(new Event("open-notifications"))}
                 aria-label={t(language, "alertsNavLabel")}
                 title={t(language, "alertsNavLabel")}
-                className="glass-btn min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-slate-200 hover:text-red-400 cursor-pointer"
+                className="relative w-10 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 inline-flex items-center justify-center text-slate-200 hover:text-red-400 active:scale-90 transition-all cursor-pointer"
               >
                 <Bell className="w-4 h-4" />
               </button>
@@ -579,7 +685,7 @@ export default function App() {
                 }}
                 aria-label={t(language, "desktopMode")}
                 title={t(language, "desktopMode")}
-                className="glass-btn hidden md:inline-flex min-w-[44px] min-h-[44px] items-center justify-center rounded-xl text-slate-200 hover:text-white cursor-pointer"
+                className="hidden md:inline-flex w-10 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 items-center justify-center text-slate-200 hover:text-white active:scale-90 transition-all cursor-pointer"
               >
                 <Monitor className="w-4 h-4" />
               </button>
@@ -589,19 +695,17 @@ export default function App() {
                   type="button"
                   onClick={() => setShowMemberModal(true)}
                   aria-label={memberUser.displayName || t(language, "memberAccount")}
-                  className="glass-btn min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl cursor-pointer"
+                  className="w-10 h-10 rounded-full border border-white/15 bg-white/[0.06] inline-flex items-center justify-center overflow-hidden active:scale-90 transition-transform cursor-pointer"
                 >
                   {memberUser.photoURL ? (
                     <img
                       src={memberUser.photoURL}
                       alt={memberUser.displayName || "Member"}
                       referrerPolicy="no-referrer"
-                      className="w-7 h-7 rounded-full object-cover border border-white/15"
+                      className="w-full h-full object-cover"
                     />
                   ) : (
-                    <span className="w-7 h-7 rounded-full bg-red-600/20 text-red-400 flex items-center justify-center">
-                      <UserIcon className="w-3.5 h-3.5" />
-                    </span>
+                    <UserIcon className="w-4 h-4 text-red-400" />
                   )}
                 </button>
               ) : (
@@ -611,7 +715,7 @@ export default function App() {
                   onClick={signInMemberWithGoogle}
                   aria-label={t(language, "signInGoogle")}
                   title={t(language, "signInGoogle")}
-                  className="glass-btn min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-white cursor-pointer disabled:opacity-60"
+                  className="w-10 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 inline-flex items-center justify-center text-white active:scale-90 transition-all cursor-pointer disabled:opacity-60"
                 >
                   <GoogleGlyph />
                 </button>
@@ -654,6 +758,17 @@ export default function App() {
               >
                 <Smartphone className="w-4 h-4" />
                 <span className="hidden lg:inline">{t(language, "phoneMode")}</span>
+              </button>
+
+              <button
+                type="button"
+                data-sfx="click"
+                onClick={() => setScreenSettingsOpen(true)}
+                aria-label={language === "ar" ? "تخصيص حجم وأبعاد الشاشة" : "Screen Size Settings"}
+                title={language === "ar" ? "تخصيص حجم وأبعاد الشاشة" : "Screen Size Settings"}
+                className="glass-btn p-2 rounded-xl text-slate-300 hover:text-amber-300 cursor-pointer"
+              >
+                <Maximize2 className="w-4 h-4" />
               </button>
 
               <button
@@ -718,21 +833,25 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowMemberModal(true)}
-                  className="glass-btn inline-flex items-center gap-2.5 text-xs font-semibold text-white rounded-xl px-3 py-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  title={memberUser.displayName || memberUser.email || t(language, "memberAccount")}
+                  className="glass-btn inline-flex items-center gap-2 text-xs font-semibold text-white rounded-xl ps-1.5 pe-3 py-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {memberUser.photoURL ? (
                     <img
                       src={memberUser.photoURL}
                       alt={memberUser.displayName || "Member"}
                       referrerPolicy="no-referrer"
-                      className="w-6 h-6 rounded-full object-cover"
+                      className="w-6 h-6 rounded-full object-cover shrink-0 border border-white/15"
                     />
                   ) : (
-                    <span className="w-6 h-6 rounded-full bg-red-600/20 text-red-400 flex items-center justify-center">
+                    <span className="w-6 h-6 rounded-full bg-red-600/20 text-red-400 flex items-center justify-center shrink-0">
                       <UserIcon className="w-3.5 h-3.5" />
                     </span>
                   )}
-                  <span className="max-w-[120px] truncate">
+                  <span
+                    dir="auto"
+                    className="hidden sm:inline-block max-w-[115px] xl:max-w-[165px] truncate leading-tight"
+                  >
                     {memberUser.displayName || memberUser.email?.split("@")[0]}
                   </span>
                 </button>
@@ -756,7 +875,11 @@ export default function App() {
 
         {/* Mobile Viewport Strip (shown only on mobile browsers when NOT in dedicated Phone Mode bottom-tab shell) */}
         {!phoneMode && (
-          <nav className="md:hidden flex h-10 border-t border-white/5 px-4 items-center gap-5 overflow-x-auto hide-scrollbar text-xs font-medium">
+          <nav
+            ref={mobileTopNavRef}
+            aria-label={language === "ar" ? "شريط الأقسام" : "Section navigation"}
+            className="md:hidden flex h-11 border-t border-white/8 px-3.5 items-center gap-4 overflow-x-auto hide-scrollbar scroll-strip text-xs font-medium"
+          >
             {(
               [
                 { key: "all", label: t(language, "navHome") },
@@ -767,24 +890,139 @@ export default function App() {
                 { key: "stats", label: t(language, "navStats") },
                 { key: "news", label: t(language, "navNews") },
               ] as const
-            ).map((navItem) => (
-              <button
-                key={navItem.key}
-                type="button"
-                data-sfx="tab"
-                onClick={() => handleSelectTab(navItem.key)}
-                className={`py-1 whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeTab === navItem.key ? "text-red-500 font-semibold" : "text-slate-400"
-                }`}
-              >
-                {navItem.label}
-              </button>
-            ))}
+            ).map((navItem) => {
+              const isActive = activeTab === navItem.key;
+              return (
+                <button
+                  key={navItem.key}
+                  type="button"
+                  data-nav-tab={navItem.key}
+                  data-sfx="tab"
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() => handleSelectTab(navItem.key)}
+                  className={`relative h-full inline-flex items-center px-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95 ${
+                    isActive ? "text-red-400 font-semibold" : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  <span>{navItem.label}</span>
+                  {isActive && (
+                    <motion.span
+                      layoutId="mobileTopNavIndicator"
+                      transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                      className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.85)]"
+                    />
+                  )}
+                </button>
+              );
+            })}
           </nav>
         )}
       </header>
 
-      <main className="relative z-10 flex-1">
+      {/* Live Announcement Banner (Configured in Admin / Moderator Room) */}
+      {platformConfig.announcementEnabled &&
+        (language === "ar"
+          ? platformConfig.announcementTextAr || platformConfig.announcementTextEn
+          : platformConfig.announcementTextEn || platformConfig.announcementTextAr) && (
+          <div
+            role="status"
+            className={`relative z-20 border-b text-xs font-semibold ${
+              platformConfig.announcementTone === "amber"
+                ? "bg-amber-950/70 border-amber-500/35 text-amber-100"
+                : platformConfig.announcementTone === "emerald"
+                ? "bg-emerald-950/70 border-emerald-500/35 text-emerald-100"
+                : platformConfig.announcementTone === "slate"
+                ? "bg-slate-900/90 border-white/15 text-slate-100"
+                : "bg-red-950/75 border-red-500/35 text-red-100"
+            }`}
+          >
+            <div className="max-w-6xl mx-auto px-4 sm:px-8 py-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  platformConfig.announcementTone === "amber"
+                    ? "bg-amber-400"
+                    : platformConfig.announcementTone === "emerald"
+                    ? "bg-emerald-400"
+                    : platformConfig.announcementTone === "slate"
+                    ? "bg-slate-300"
+                    : "bg-red-400"
+                }`}
+                aria-hidden="true"
+              />
+              <span className="leading-snug">
+                {language === "ar"
+                  ? platformConfig.announcementTextAr || platformConfig.announcementTextEn
+                  : platformConfig.announcementTextEn || platformConfig.announcementTextAr}
+              </span>
+              {platformConfig.announcementLink && (
+                <a
+                  href={platformConfig.announcementLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline underline-offset-4 hover:text-white transition-colors shrink-0"
+                >
+                  {language === "ar" ? "التفاصيل" : "Details"}
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+
+      {/* Staff Maintenance Preview Notice (shown when Maintenance Mode is ON for authenticated staff) */}
+      {platformConfig.maintenanceMode && (role === "admin" || role === "moderator") && (
+        <div className="relative z-20 bg-amber-600/20 border-b border-amber-500/40 text-amber-100 text-xs font-semibold">
+          <div className="max-w-6xl mx-auto px-4 sm:px-8 py-1.5 flex items-center justify-center gap-2 text-center">
+            <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>
+              {language === "ar"
+                ? "وضع الصيانة مفعّل حالياً للزوار — يمكنك المتابعة والمعاينة بصلاحيتك كإداري أو مشرف."
+                : "Maintenance mode is active for visitors — previewing with staff access."}
+            </span>
+          </div>
+        </div>
+      )}
+
+      <main
+        className="relative z-10 flex-1"
+        style={
+          screenPrefs.sidePadding > 0
+            ? { paddingInline: "var(--app-side-pad, 0px)" }
+            : undefined
+        }
+      >
+        {platformConfig.maintenanceMode && role !== "admin" && role !== "moderator" ? (
+          <div className="max-w-xl mx-auto px-6 py-24 text-center space-y-5">
+            <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-500/15 border border-amber-400/40 text-amber-400 flex items-center justify-center">
+              <ShieldAlert className="w-8 h-8" />
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-white">
+              {language === "ar" ? "المنصة تحت الصيانة المؤقتة" : "Temporary Maintenance"}
+            </h1>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              {language === "ar"
+                ? platformConfig.maintenanceMessageAr ||
+                  "نجري حالياً تحديثات سريعة للمنصة لتحسين تجربة المشاهدة. سنعود للعمل قريباً."
+                : platformConfig.maintenanceMessageEn ||
+                  "We are performing a quick update to improve your experience. Back shortly."}
+            </p>
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={openModeratorRoom}
+                className="glass-btn px-4 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:text-white cursor-pointer"
+              >
+                {t(language, "moderatorRoom")}
+              </button>
+              <button
+                type="button"
+                onClick={openAdminRoom}
+                className="glass-btn px-4 py-2 rounded-xl text-xs font-semibold text-amber-300 hover:text-white cursor-pointer"
+              >
+                {t(language, "adminRoom")}
+              </button>
+            </div>
+          </div>
+        ) : (
         <ConanDashboard
           activeTab={activeTab}
           onChangeTab={handleSelectTab}
@@ -803,83 +1041,48 @@ export default function App() {
           isMemberSigningIn={isMemberSigningIn}
           onSignInGoogle={signInMemberWithGoogle}
         />
+        )}
       </main>
 
-      {/* Footer Reveal Toggle + Clean Quiet Glass Footer (Hidden until clicked) */}
-      <div
-        className={`relative z-10 mt-auto flex justify-center border-t border-white/10 ${
-          phoneMode ? "py-4 px-4" : "py-5 px-4 sm:px-8"
-        }`}
-      >
-        <button
-          type="button"
-          data-sfx="tab"
-          aria-expanded={showFooter}
-          onClick={() => setShowFooter((prev) => !prev)}
-          className="glass-btn min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 hover:text-white cursor-pointer"
+      {/* Clean Quiet Glass Footer (Home screen only, hidden while an event/quiz modal is open) */}
+      {activeTab === "all" && !isQuizModalOpen && platformConfig.showFooterToggle !== false && (
+        <footer
+          className={`relative z-[5] mt-auto border-t border-white/10 glass-surface ${
+            phoneMode ? "py-1.5 px-2.5" : "py-1.5 px-3 sm:px-4"
+          }`}
         >
-          <span>
-            {showFooter
-              ? language === "ar"
-                ? "إخفاء التذييل"
-                : "Hide Footer"
-              : language === "ar"
-              ? "عرض تذييل الموقع والروابط"
-              : "Show Site Footer & Links"}
-          </span>
-          {showFooter ? (
-            <ChevronUp className="w-4 h-4 text-red-400" />
-          ) : (
-            <ChevronDown className="w-4 h-4 text-red-400" />
-          )}
-        </button>
-      </div>
-
-      <AnimatePresence initial={false}>
-        {showFooter && (
-          <motion.footer
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 12 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-            className={`relative z-10 border-t border-white/12 glass-surface ${
-              phoneMode ? "py-6 px-4" : "py-8 px-4 sm:px-8"
-            }`}
-          >
             <div
-              className={`max-w-6xl mx-auto flex items-center justify-between gap-4 text-xs text-slate-500 ${
-                phoneMode ? "flex-col text-center" : "flex-col sm:flex-row"
+              className={`max-w-6xl mx-auto flex items-center justify-between text-[10px] leading-tight text-slate-500 ${
+                phoneMode ? "flex-col text-center gap-1" : "flex-col sm:flex-row gap-1.5"
               }`}
             >
               <div
-                className={`flex items-center gap-2 text-center ${
-                  phoneMode ? "flex-col" : "flex-col sm:flex-row sm:gap-3 sm:text-start"
+                className={`flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-center ${
+                  phoneMode ? "" : "sm:justify-start sm:text-start"
                 }`}
               >
                 <span>
                   © {new Date().getFullYear()} {t(language, "rights")}
                 </span>
-                {!phoneMode && (
-                  <span className="hidden sm:inline text-slate-700" aria-hidden="true">·</span>
-                )}
+                <span className="text-slate-700" aria-hidden="true">·</span>
                 <a
-                  href="https://t.me/detective1196"
+                  href={platformConfig.telegramUrl || "https://t.me/detective1196"}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 text-slate-300 hover:text-red-400 font-medium transition-colors underline decoration-white/20 hover:decoration-red-400 underline-offset-4"
+                  className="inline-flex items-center gap-1 text-slate-300 hover:text-red-400 font-medium transition-colors underline decoration-white/20 hover:decoration-red-400 underline-offset-2"
                 >
                   <img
                     src="/assets/aistudio/image_71736792.png"
                     alt="Mothari"
                     referrerPolicy="no-referrer"
-                    className="w-5 h-5 rounded object-cover border border-white/15 shrink-0"
+                    className="w-3 h-3 rounded-sm object-cover border border-white/15 shrink-0"
                   />
                   <span>{t(language, "developedBy")}</span>
                 </a>
               </div>
               <div
                 className={`flex flex-wrap items-center justify-center ${
-                  phoneMode ? "gap-4" : "gap-6"
+                  phoneMode ? "gap-x-2 gap-y-0.5" : "gap-x-2.5 gap-y-0.5"
                 }`}
               >
                 <button
@@ -920,24 +1123,23 @@ export default function App() {
                 <button
                   type="button"
                   onClick={openModeratorRoom}
-                  className="inline-flex items-center gap-1.5 text-slate-400 hover:text-red-400 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-0.5 text-slate-400 hover:text-red-400 transition-colors cursor-pointer"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <ShieldCheck className="w-2.5 h-2.5" />
                   <span>{t(language, "moderatorRoom")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={openAdminRoom}
-                  className="inline-flex items-center gap-1.5 text-slate-500 hover:text-slate-200 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-0.5 text-slate-500 hover:text-slate-200 transition-colors cursor-pointer"
                 >
-                  <Shield className="w-3.5 h-3.5" />
+                  <Shield className="w-2.5 h-2.5" />
                   <span>{t(language, "adminRoom")}</span>
                 </button>
               </div>
             </div>
-          </motion.footer>
-        )}
-      </AnimatePresence>
+        </footer>
+      )}
 
       {/* Google Member Account Modal (Full-bleed Bottom Sheet on Mobile) */}
       {showMemberModal && memberUser && (
@@ -1273,13 +1475,13 @@ export default function App() {
         dir={language === "ar" ? "rtl" : "ltr"}
       />
 
-      {/* Phone Mode Fixed Bottom Thumb-Zone Navigation Bar */}
+      {/* Phone Mode Floating Frosted App Dock */}
       {phoneMode && !activeRoomMode && (
         <nav
           aria-label={language === "ar" ? "شريط التنقل السفلي" : "Mobile Bottom Navigation"}
-          className="fixed bottom-0 inset-x-0 md:mx-auto md:max-w-[440px] z-[95] glass-surface border-t border-white/15 pb-safe shadow-[0_-8px_30px_rgba(0,0,0,0.65)]"
+          className="phone-app-chrome phone-dock-sized fixed inset-x-0 mx-auto z-[95] rounded-2xl bg-[#0C111E]/92 backdrop-blur-xl border border-white/15 shadow-[0_14px_38px_rgba(0,0,0,0.78),inset_0_1px_0_rgba(255,255,255,0.12)]"
         >
-          <div className="grid grid-cols-5 min-h-[68px] py-1.5 items-center px-1.5">
+          <div className="grid grid-cols-5 h-[62px] items-center px-1.5 gap-0.5">
             {(
               [
                 { key: "all", label: t(language, "navHome"), icon: Home },
@@ -1295,18 +1497,23 @@ export default function App() {
                   key={item.key}
                   type="button"
                   data-sfx="tab"
+                  aria-current={isActive ? "page" : undefined}
                   onClick={() => handleSelectTab(item.key)}
-                  className={`relative min-h-[46px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all cursor-pointer ${
+                  className={`relative isolate h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors duration-200 active:scale-90 cursor-pointer ${
                     isActive
-                      ? "text-red-400 font-semibold bg-red-500/10"
-                      : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+                      ? "text-red-400 font-bold"
+                      : "text-slate-400 hover:text-white"
                   }`}
                 >
                   {isActive && (
-                    <span className="absolute top-0.5 w-7 h-0.5 rounded-full bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.9)]" />
+                    <motion.span
+                      layoutId="phoneBottomNavIndicator"
+                      transition={{ type: "spring", stiffness: 460, damping: 34 }}
+                      className="absolute inset-0 rounded-xl bg-red-500/14 border border-red-500/25 -z-10"
+                    />
                   )}
-                  <Icon className="w-[19px] h-[19px]" />
-                  <span className="text-[12px] font-medium leading-none truncate max-w-[76px]">
+                  <Icon className={`w-[20px] h-[20px] transition-transform ${isActive ? "scale-105" : ""}`} />
+                  <span className="text-[11px] font-semibold leading-none truncate max-w-[70px]">
                     {item.label}
                   </span>
                 </button>
@@ -1318,23 +1525,27 @@ export default function App() {
               data-sfx="tab"
               onClick={() => setMobileMoreOpen(true)}
               aria-expanded={mobileMoreOpen}
-              className={`relative min-h-[46px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all cursor-pointer ${
+              className={`relative isolate h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors duration-200 active:scale-90 cursor-pointer ${
                 mobileMoreOpen ||
                 activeTab === "specials" ||
                 activeTab === "news" ||
                 activeTab === "stats"
-                  ? "text-red-400 font-semibold bg-red-500/10"
-                  : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+                  ? "text-red-400 font-bold"
+                  : "text-slate-400 hover:text-white"
               }`}
             >
               {(mobileMoreOpen ||
                 activeTab === "specials" ||
                 activeTab === "news" ||
                 activeTab === "stats") && (
-                <span className="absolute top-0.5 w-7 h-0.5 rounded-full bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.9)]" />
+                <motion.span
+                  layoutId="phoneBottomNavIndicator"
+                  transition={{ type: "spring", stiffness: 460, damping: 34 }}
+                  className="absolute inset-0 rounded-xl bg-red-500/14 border border-red-500/25 -z-10"
+                />
               )}
-              <Menu className="w-[19px] h-[19px]" />
-              <span className="text-[12px] font-medium leading-none truncate max-w-[76px]">
+              <Menu className="w-[20px] h-[20px]" />
+              <span className="text-[11px] font-semibold leading-none truncate max-w-[70px]">
                 {t(language, "alertsMoreLabel")}
               </span>
             </button>
@@ -1349,11 +1560,12 @@ export default function App() {
           onClick={() => setMobileMoreOpen(false)}
         >
           <div
-            className="w-full md:max-w-[440px] rounded-t-3xl glass-surface border-t md:border-x border-white/15 p-4 pb-6 pb-safe max-h-[86vh] overflow-y-auto shadow-2xl mobile-sheet-up"
+            className="w-full rounded-t-3xl glass-surface border-t md:border-x border-white/15 p-4 pb-6 pb-safe max-h-[86vh] overflow-y-auto shadow-2xl mobile-sheet-up"
+            style={{ maxWidth: "min(100%, var(--phone-max-width, 430px))" }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-3.5" aria-hidden="true" />
-            <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex items-center justify-between gap-3 mb-3.5">
               <div>
                 <h2 className="text-sm font-bold text-white">{t(language, "mobileMenuTitle")}</h2>
                 <p className="text-xs text-slate-400 mt-0.5">{t(language, "mobileMenuSubtitle")}</p>
@@ -1362,11 +1574,100 @@ export default function App() {
                 type="button"
                 onClick={() => setMobileMoreOpen(false)}
                 aria-label={t(language, "close")}
-                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-slate-400 hover:text-white rounded-xl hover:bg-white/10 cursor-pointer"
+                className="w-10 h-10 rounded-full bg-white/[0.06] inline-flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 active:scale-90 transition-all cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
+
+            {/* Native App Profile Summary Card */}
+            <div className="mb-3 p-3 rounded-2xl bg-[#07090E]/90 border border-white/10 flex items-center justify-between gap-3">
+              {memberUser ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    setShowMemberModal(true);
+                  }}
+                  className="flex items-center gap-3 min-w-0 flex-1 text-start cursor-pointer"
+                >
+                  {memberUser.photoURL ? (
+                    <img
+                      src={memberUser.photoURL}
+                      alt={memberUser.displayName || "Member"}
+                      referrerPolicy="no-referrer"
+                      className="w-10 h-10 rounded-full object-cover border border-white/15 shrink-0"
+                    />
+                  ) : (
+                    <span className="w-10 h-10 rounded-full bg-red-600/20 text-red-400 flex items-center justify-center shrink-0">
+                      <UserIcon className="w-4 h-4" />
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div dir="auto" className="text-xs font-bold text-white truncate">
+                      {memberUser.displayName || memberUser.email}
+                    </div>
+                    <div className="text-[11px] text-emerald-400">{t(language, "memberStatus")}</div>
+                  </div>
+                </button>
+              ) : (
+                <div className="flex items-center justify-between gap-2.5 w-full">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-9 h-9 rounded-full bg-white/[0.06] border border-white/10 flex items-center justify-center text-slate-300 shrink-0">
+                      <UserIcon className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate">
+                        {language === "ar" ? "وضع الضيف" : "Guest Mode"}
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        {language === "ar" ? "سجّل لمزامنة تقدمك" : "Sign in to sync"}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isMemberSigningIn}
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      void signInMemberWithGoogle();
+                    }}
+                    className="px-3 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+                  >
+                    <GoogleGlyph />
+                    <span>{language === "ar" ? "دخول" : "Sign in"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Featured Events Arcade Card (9 Games) */}
+            <button
+              type="button"
+              data-sfx="deduction"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                window.dispatchEvent(new Event("open-quiz"));
+              }}
+              className="w-full mb-3 p-3.5 rounded-2xl bg-gradient-to-r from-red-600/20 via-amber-500/12 to-red-600/10 border border-red-500/35 flex items-center justify-between gap-3 active:scale-[0.98] transition-transform cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-red-600/25 border border-red-400/40 text-red-300 flex items-center justify-center shrink-0">
+                  <Gamepad2 className="w-5 h-5" />
+                </div>
+                <div className="text-start min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    {language === "ar" ? "صالة الفعاليات والألعاب" : "Events & Games Arcade"}
+                  </div>
+                  <div className="text-[11px] text-amber-200/90 truncate">
+                    {language === "ar" ? "9 ألعاب وتحديات · اجمع نقاط XP" : "9 mini-games · Earn XP"}
+                  </div>
+                </div>
+              </div>
+              <span className="px-2 py-0.5 rounded-lg bg-red-600 text-white text-[11px] font-mono font-bold shrink-0">
+                9
+              </span>
+            </button>
 
             {/* Quick Layout Mode Switcher (Phone / Auto / Desktop) */}
             <div className="mb-3 p-1 bg-[#07090E]/90 border border-white/10 rounded-xl grid grid-cols-3 gap-1">
@@ -1414,6 +1715,34 @@ export default function App() {
                 );
               })}
             </div>
+
+            {/* Screen Size & Dimensions Customizer Button */}
+            <button
+              type="button"
+              data-sfx="click"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setScreenSettingsOpen(true);
+              }}
+              className="w-full mb-3 p-3 rounded-2xl bg-[#07090E]/90 hover:bg-white/[0.05] border border-white/12 flex items-center justify-between gap-3 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-300 flex items-center justify-center shrink-0">
+                  <Maximize2 className="w-4 h-4" />
+                </span>
+                <div className="text-start min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    {language === "ar" ? "تخصيص حجم وأبعاد الشاشة" : "Customize Screen Size"}
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate">
+                    {language === "ar" ? "العرض، المقياس، الهوامش والنوتش" : "Width, scale, margins & notch"}
+                  </div>
+                </div>
+              </div>
+              <span className="px-2 py-1 rounded-lg bg-amber-500/12 border border-amber-400/25 text-amber-200 text-[10px] font-mono font-bold shrink-0">
+                {getScreenPrefsSummary(screenPrefs, language)}
+              </span>
+            </button>
 
             <div className="grid grid-cols-2 gap-2.5 mb-3">
               <button
@@ -1486,18 +1815,19 @@ export default function App() {
 
               <button
                 type="button"
-                data-sfx="deduction"
+                data-sfx="click"
                 onClick={() => {
                   setMobileMoreOpen(false);
-                  window.dispatchEvent(new Event("open-quiz"));
+                  window.dispatchEvent(new Event("open-palette"));
                 }}
                 className="glass-btn min-h-[48px] flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-200 cursor-pointer"
               >
-                <Brain className="w-4 h-4 text-red-400 shrink-0" />
-                <span className="truncate">{t(language, "detectiveQuiz")}</span>
+                <SearchIcon className="w-4 h-4 text-sky-400 shrink-0" />
+                <span className="truncate">{t(language, "quickSearch")}</span>
               </button>
             </div>
 
+            {platformConfig.showAgasaButton !== false && (
             <button
               type="button"
               data-sfx="chime"
@@ -1515,6 +1845,7 @@ export default function App() {
               />
               <span>{t(language, "askAgasa")}</span>
             </button>
+            )}
 
             <div className="grid grid-cols-2 gap-2 mb-3">
               <button
@@ -1600,7 +1931,7 @@ export default function App() {
       )}
 
       {/* Floating Professor Agasa AI Launcher (Desktop only; Phone Mode accesses Agasa via Hero & More drawer) */}
-      {!phoneMode && !activeRoomMode && !showOnboarding && (
+      {platformConfig.showAgasaButton !== false && !phoneMode && !activeRoomMode && !showOnboarding && (
         <button
           type="button"
           data-sfx="chime"
@@ -1716,6 +2047,35 @@ export default function App() {
             onSignInGoogle={signInMemberWithGoogle}
           />
         </Suspense>
+      )}
+
+      {screenSettingsOpen && (
+        <Suspense fallback={null}>
+          <ScreenSizeModal
+            open={screenSettingsOpen}
+            onClose={() => setScreenSettingsOpen(false)}
+            language={language}
+            phoneMode={phoneMode}
+            onSwitchMode={(mode) => {
+              setLayoutPreference(mode);
+              void recordVisitPing({
+                layoutMode: mode,
+                accountType: memberUser ? "google" : "guest",
+                countVisit: false,
+              });
+            }}
+            prefs={screenPrefs}
+            onUpdate={updateScreenPrefs}
+            onReset={resetScreenPrefs}
+          />
+        </Suspense>
+      )}
+
+      {screenPrefs.eyeComfort && (
+        <div className="screen-eye-comfort-overlay" aria-hidden="true" />
+      )}
+      {screenPrefs.screenDimmer < 100 && (
+        <div className="screen-dimmer-overlay" aria-hidden="true" />
       )}
     </div>
     </MotionConfig>
