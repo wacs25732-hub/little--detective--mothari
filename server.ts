@@ -3621,11 +3621,16 @@ async function loadShowsAndNewsFromDb() {
       episodes: parsedEpisodes
         .filter((ep) => ep.showId === show.id)
         .sort((a, b) => {
-          if (a.orderIndex !== undefined && b.orderIndex !== undefined && a.orderIndex !== b.orderIndex) {
-            return a.orderIndex - b.orderIndex;
-          }
+          const oa = a.orderIndex ?? 0;
+          const ob = b.orderIndex ?? 0;
+          const aIsTs = oa >= 1_000_000_000_000;
+          const bIsTs = ob >= 1_000_000_000_000;
+          if (aIsTs && !bIsTs) return -1;
+          if (!aIsTs && bIsTs) return 1;
+          if (aIsTs && bIsTs && oa !== ob) return ob - oa;
+          if (oa !== ob) return oa - ob;
           if (a.seasonNumber !== b.seasonNumber) return a.seasonNumber - b.seasonNumber;
-          return a.episodeNumber - b.episodeNumber;
+          return b.episodeNumber - a.episodeNumber;
         }),
     };
   });

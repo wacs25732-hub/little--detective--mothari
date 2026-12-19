@@ -520,9 +520,14 @@ export default function ConanDashboard({
       sorted.sort((a, b) => b.episodeNumber - a.episodeNumber);
     } else {
       sorted.sort((a, b) => {
-        if (a.orderIndex !== undefined && b.orderIndex !== undefined && a.orderIndex !== b.orderIndex) {
-          return a.orderIndex - b.orderIndex;
-        }
+        const oa = a.orderIndex ?? 0;
+        const ob = b.orderIndex ?? 0;
+        const aIsTs = oa >= 1_000_000_000_000;
+        const bIsTs = ob >= 1_000_000_000_000;
+        if (aIsTs && !bIsTs) return -1;
+        if (!aIsTs && bIsTs) return 1;
+        if (aIsTs && bIsTs && oa !== ob) return ob - oa;
+        if (oa !== ob) return oa - ob;
         return b.episodeNumber - a.episodeNumber;
       });
     }
@@ -574,7 +579,16 @@ export default function ConanDashboard({
         return b.episodeNumber - a.episodeNumber;
       });
     }
-    return [...list].sort((a, b) => b.episodeNumber - a.episodeNumber);
+    return [...list].sort((a, b) => {
+      const oa = a.orderIndex ?? 0;
+      const ob = b.orderIndex ?? 0;
+      const aIsTs = oa >= 1_000_000_000_000;
+      const bIsTs = ob >= 1_000_000_000_000;
+      if (aIsTs && !bIsTs) return -1;
+      if (!aIsTs && bIsTs) return 1;
+      if (aIsTs && bIsTs && oa !== ob) return ob - oa;
+      return b.episodeNumber - a.episodeNumber;
+    });
   }, [
     visibleMovies,
     canonFilter,

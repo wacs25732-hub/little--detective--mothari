@@ -417,8 +417,45 @@ export default function AdminMoqtadaTab({
     setIsUploading(true);
     setUploadLabel("جاري استيراد الرابط...");
     try {
-      const linkedEpId = await ensureTargetEpisodeId(customTitle.trim() || "حلقة moqtada");
+      let linkedEpId = await ensureTargetEpisodeId(customTitle.trim() || "حلقة moqtada");
       if (linkedEpId === null) return;
+
+      const guessSource = customTitle.trim() || raw.split("?")[0].split("/").pop() || "";
+      if (!linkedEpId && targetMode === "existing" && deviceAutoMatch && guessSource) {
+        const detectedNum = extractFileEpNum(guessSource);
+        if (detectedNum) {
+          const hit = allEpisodes.find(
+            (ep) => ep.episodeNumber === detectedNum && ep.showId !== "conan-movies"
+          );
+          if (hit) {
+            linkedEpId = hit.id;
+          } else if (deviceAutoCreate) {
+            try {
+              const created = await onAddEpisode("conan-episodes", {
+                showId: "conan-episodes",
+                seasonNumber: 1,
+                episodeNumber: detectedNum,
+                title: customTitle.trim() || `الحلقة ${detectedNum}`,
+                link: "",
+                watchLinks: [],
+                downloadLinks: [],
+                description: "",
+                arc: "",
+                coverImage: "",
+                duration: "",
+                releaseDate: new Date().toISOString().slice(0, 10),
+                status: "published",
+                adminNotes: "أضيفت تلقائياً عند استيراد رابط في مشغّل moqtada",
+                staff: "",
+                type: "episode",
+              });
+              if (created && created.id) linkedEpId = created.id;
+            } catch {
+              /* proceed unlinked if creation fails */
+            }
+          }
+        }
+      }
 
       const finalTitle =
         customTitle.trim() ||

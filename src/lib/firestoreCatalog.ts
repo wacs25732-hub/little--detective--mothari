@@ -97,9 +97,14 @@ function sortEpisodesStable(episodes: Episode[]): Episode[] {
   return [...episodes].sort((a, b) => {
     const oa = a.orderIndex ?? 0;
     const ob = b.orderIndex ?? 0;
+    const aIsTs = oa >= 1_000_000_000_000;
+    const bIsTs = ob >= 1_000_000_000_000;
+    if (aIsTs && !bIsTs) return -1;
+    if (!aIsTs && bIsTs) return 1;
+    if (aIsTs && bIsTs && oa !== ob) return ob - oa;
     if (oa !== ob) return oa - ob;
     if (a.seasonNumber !== b.seasonNumber) return a.seasonNumber - b.seasonNumber;
-    return a.episodeNumber - b.episodeNumber;
+    return b.episodeNumber - a.episodeNumber;
   });
 }
 
@@ -642,7 +647,7 @@ export async function deleteEpisodeFromFirestore(
 export async function seedInitialCatalogToFirestore(
   shows: Show[],
   deletedIds: string[]
-): Promise<void> {
+): Promise<boolean> {
   const status = await checkCatalogStaffStatus();
   if (!status.isStaff || !status.uid) {
     throw new Error("CLOUD_STAFF_AUTH_REQUIRED");
@@ -654,7 +659,7 @@ export async function seedInitialCatalogToFirestore(
   const metaRef = doc(db, "catalogMeta", "catalog_v1");
   const metaSnap = await getDoc(metaRef);
   if (metaSnap.exists() && metaSnap.data()?.seeded === true) {
-    return;
+    return false;
   }
 
   type BatchOp = () => {
@@ -729,6 +734,7 @@ export async function seedInitialCatalogToFirestore(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, "catalogMeta/catalog_v1");
   }
+  return true;
 }
 
 export async function listCatalogStaffMembers(): Promise<CatalogStaffRecord[]> {

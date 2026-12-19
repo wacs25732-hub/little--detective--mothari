@@ -304,6 +304,48 @@ function applyTombstonesAndPendingOps(
   return Array.from(showMap.values());
 }
 
+function mergeShowsFromServerAndCloud(
+  cloudShows: Show[],
+  serverShows: Show[],
+  deletedIds: Set<string>,
+  pending: PendingCatalogOps
+): Show[] {
+  const combinedDeletes = new Set<string>(deletedIds);
+  for (const d of pending.deletes) combinedDeletes.add(d);
+
+  const mergedBase = applyTombstonesAndPendingOps(cloudShows, deletedIds, pending);
+  if (!serverShows || serverShows.length === 0) return mergedBase;
+
+  const showMap = new Map<string, Show>();
+  for (const s of mergedBase) {
+    showMap.set(s.id, { ...s, episodes: [...s.episodes] });
+  }
+
+  for (const srvShow of serverShows) {
+    if (!isConanShow(srvShow)) continue;
+    const cleanedSrvShow = sanitizeShowImages(srvShow);
+    let targetShow = showMap.get(cleanedSrvShow.id);
+    if (!targetShow) {
+      const filteredEps = cleanedSrvShow.episodes.filter((ep) => ep?.id && !combinedDeletes.has(ep.id));
+      showMap.set(cleanedSrvShow.id, { ...cleanedSrvShow, episodes: filteredEps });
+      continue;
+    }
+
+    const existingIds = new Set(targetShow.episodes.map((e) => e.id));
+    const missingFromCloud = cleanedSrvShow.episodes.filter(
+      (ep) => ep?.id && !combinedDeletes.has(ep.id) && !existingIds.has(ep.id)
+    );
+    if (missingFromCloud.length > 0) {
+      showMap.set(targetShow.id, {
+        ...targetShow,
+        episodes: [...missingFromCloud, ...targetShow.episodes],
+      });
+    }
+  }
+
+  return Array.from(showMap.values());
+}
+
 function getLocalStoredShows(): Show[] {
   const deletedSet = new Set(readDeletedIds());
   const pending = readPendingCatalogOps();
@@ -421,6 +463,7 @@ export function useStore() {
 
   const deletedIdsRef = useRef<Set<string>>(new Set(readDeletedIds()));
   const firestoreSeededRef = useRef<boolean>(false);
+  const serverShowsRef = useRef<Show[]>([]);
 
   const [catalogCloudStatus, setCatalogCloudStatus] = useState<CatalogCloudStatus>(() => ({
     firestoreSeeded: false,
@@ -586,7 +629,12 @@ export function useStore() {
 
         if (cloud.seeded && cloud.shows.length > 0) {
           firestoreSeededRef.current = true;
-          const mergedShows = applyTombstonesAndPendingOps(cloud.shows, mergedDeleted, pending);
+          const mergedShows = mergeShowsFromServerAndCloud(
+            cloud.shows,
+            serverShowsRef.current,
+            mergedDeleted,
+            pending
+          );
           commitShows(mergedShows);
           setCatalogCloudStatus((prev) => ({
             ...prev,
@@ -931,10 +979,10 @@ export function useStore() {
         const serverConanShows = resolvedShows
           .filter(isConanShow)
           .map(sanitizeShowImages);
+        serverShowsRef.current = serverConanShows;
 
-        // Firestore is the permanent source of truth once seeded — never overwrite with stale SQLite defaults
+        const pending = readPendingCatalogOps();
         if (!firestoreSeededRef.current) {
-          const pending = readPendingCatalogOps();
           if (serverConanShows.length > 0) {
             const merged = applyTombstonesAndPendingOps(
               serverConanShows,
@@ -946,6 +994,14 @@ export function useStore() {
             const current = getLocalStoredShows();
             commitShows(current);
           }
+        } else if (serverConanShows.length > 0) {
+          const merged = mergeShowsFromServerAndCloud(
+            showsRef.current,
+            serverConanShows,
+            deletedIdsRef.current,
+            pending
+          );
+          commitShows(merged);
         }
 
         if (Array.isArray(resolvedNews)) {
@@ -1602,6 +1658,7 @@ export function useStore() {
     }
 
     const cleanShows = commitShows(newShows);
+    serverShowsRef.current = cleanShows;
 
     // 1. Targeted server SQLite persistence
     if (authToken && (role === "admin" || role === "moderator")) {
@@ -1628,10 +1685,11 @@ export function useStore() {
       const staff = await checkCatalogStaffStatus(auth.currentUser);
       setCatalogCloudStatus((prev) => ({ ...prev, staffStatus: staff }));
       if (staff.isStaff && targetShow) {
-        if (!firestoreSeededRef.current) {
-          await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current));
-          firestoreSeededRef.current = true;
-        } else {
+        const freshlySeeded = !firestoreSeededRef.current
+          ? await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current))
+          : false;
+        firestoreSeededRef.current = true;
+        if (!freshlySeeded) {
           await upsertEpisodeInFirestore(targetShow, newEpisode);
         }
         syncedToFirestore = true;
@@ -1683,6 +1741,7 @@ export function useStore() {
     });
 
     const cleanShows = commitShows(newShows);
+    serverShowsRef.current = cleanShows;
     if (!updatedEpisode || !parentShow) return;
 
     if (authToken && (role === "admin" || role === "moderator")) {
@@ -1708,10 +1767,11 @@ export function useStore() {
       const staff = await checkCatalogStaffStatus(auth.currentUser);
       setCatalogCloudStatus((prev) => ({ ...prev, staffStatus: staff }));
       if (staff.isStaff) {
-        if (!firestoreSeededRef.current) {
-          await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current));
-          firestoreSeededRef.current = true;
-        } else {
+        const freshlySeeded = !firestoreSeededRef.current
+          ? await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current))
+          : false;
+        firestoreSeededRef.current = true;
+        if (!freshlySeeded) {
           await upsertEpisodeInFirestore(parentShow, updatedEpisode);
         }
         syncedToFirestore = true;
@@ -1749,6 +1809,7 @@ export function useStore() {
       episodes: show.episodes.filter((e) => e.id !== episodeId),
     }));
     const cleanShows = commitShows(newShows);
+    serverShowsRef.current = cleanShows;
 
     // Prune deleted episode from recently-viewed cache if present
     const recent = safeStorageGetJson<Array<{ id?: string }>>("conan_recently_viewed", []);
@@ -1778,10 +1839,11 @@ export function useStore() {
       const staff = await checkCatalogStaffStatus(auth.currentUser);
       setCatalogCloudStatus((prev) => ({ ...prev, staffStatus: staff }));
       if (staff.isStaff) {
-        if (!firestoreSeededRef.current) {
-          await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current));
-          firestoreSeededRef.current = true;
-        } else {
+        const freshlySeeded = !firestoreSeededRef.current
+          ? await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current))
+          : false;
+        firestoreSeededRef.current = true;
+        if (!freshlySeeded) {
           await deleteEpisodeFromFirestore(targetShowId, episodeId);
         }
         syncedToFirestore = true;
@@ -1834,6 +1896,7 @@ export function useStore() {
     });
 
     const cleanShows = commitShows(newShows);
+    serverShowsRef.current = cleanShows;
     if (!toggledEp || !parentShow) return;
     const epSnapshot: Episode = toggledEp;
 
@@ -1856,10 +1919,11 @@ export function useStore() {
     try {
       const staff = await checkCatalogStaffStatus(auth.currentUser);
       if (staff.isStaff) {
-        if (!firestoreSeededRef.current) {
-          await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current));
-          firestoreSeededRef.current = true;
-        } else {
+        const freshlySeeded = !firestoreSeededRef.current
+          ? await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current))
+          : false;
+        firestoreSeededRef.current = true;
+        if (!freshlySeeded) {
           await toggleEpisodeStatusInFirestore(
             parentShow,
             epSnapshot,
@@ -1909,6 +1973,7 @@ export function useStore() {
     });
 
     const cleanShows = commitShows(newShows);
+    serverShowsRef.current = cleanShows;
     if (!reorderedShow) return;
     const targetShowSnapshot: Show = reorderedShow;
 
@@ -1931,10 +1996,11 @@ export function useStore() {
     try {
       const staff = await checkCatalogStaffStatus(auth.currentUser);
       if (staff.isStaff) {
-        if (!firestoreSeededRef.current) {
-          await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current));
-          firestoreSeededRef.current = true;
-        } else {
+        const freshlySeeded = !firestoreSeededRef.current
+          ? await seedInitialCatalogToFirestore(cleanShows, Array.from(deletedIdsRef.current))
+          : false;
+        firestoreSeededRef.current = true;
+        if (!freshlySeeded) {
           await reorderShowEpisodesInFirestore(
             targetShowSnapshot,
             targetShowSnapshot.episodes
