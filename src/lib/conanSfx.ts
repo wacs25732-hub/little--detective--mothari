@@ -323,3 +323,112 @@ export function playWrongTone(): void {
   });
 }
 
+/**
+ * Punchy kick thump + pressurized whoosh for Agasa's Power-Kick Shoes & Soccer Ball.
+ */
+export function playSoccerKick(powerRatio = 0.8): void {
+  if (!sfxEnabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const boost = Math.max(0.4, Math.min(1, powerRatio));
+  scheduleTone(ctx, {
+    freq: 165 * (0.9 + boost * 0.25),
+    endFreq: 48,
+    type: "triangle",
+    startOffset: 0,
+    attack: 0.003,
+    duration: 0.16,
+    gain: 0.18 * boost,
+    filterFreq: 700,
+  });
+  scheduleTone(ctx, {
+    freq: 420,
+    endFreq: 1180,
+    type: "sine",
+    startOffset: 0.02,
+    attack: 0.006,
+    duration: 0.14,
+    gain: 0.06 * boost,
+  });
+}
+
+/**
+ * Crisp glass-latch snap + pneumatic dart hiss for the Stun-Gun Wristwatch.
+ */
+export function playTranquilizerDart(): void {
+  if (!sfxEnabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  scheduleTone(ctx, {
+    freq: 1850,
+    endFreq: 720,
+    type: "triangle",
+    startOffset: 0,
+    attack: 0.002,
+    duration: 0.055,
+    gain: 0.09,
+  });
+
+  try {
+    const bufferSize = Math.floor(ctx.sampleRate * 0.09);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "highpass";
+    filter.frequency.value = 2600;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0.11;
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(ctx.currentTime + 0.018);
+  } catch {
+    /* ignore audio noise errors */
+  }
+}
+
+/**
+ * Harmonic frequency lock chime for Agasa's Voice-Changing Bowtie.
+ */
+export function playBowtieLock(): void {
+  if (!sfxEnabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  scheduleTone(ctx, {
+    freq: 523.25,
+    type: "sine",
+    startOffset: 0,
+    attack: 0.005,
+    duration: 0.12,
+    gain: 0.085,
+  });
+  scheduleTone(ctx, {
+    freq: 659.25,
+    type: "sine",
+    startOffset: 0.06,
+    attack: 0.005,
+    duration: 0.14,
+    gain: 0.09,
+  });
+  scheduleTone(ctx, {
+    freq: 1046.5,
+    type: "triangle",
+    startOffset: 0.12,
+    attack: 0.006,
+    duration: 0.28,
+    gain: 0.11,
+  });
+}
+
+

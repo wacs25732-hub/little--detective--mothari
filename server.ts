@@ -9,7 +9,7 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { INITIAL_TRIVIA_QUESTIONS } from "./src/lib/initialTrivia";
 import { CONAN_CHARACTERS } from "./src/lib/charactersData";
-import { INITIAL_SHOWS } from "./src/lib/initialData";
+import { INITIAL_SHOWS, PURGED_DEMO_EPISODE_IDS } from "./src/lib/initialData";
 import type {
   CharacterAffiliation,
   CharacterNotableEpisode,
@@ -222,8 +222,33 @@ db.exec(`
     lastSeen INTEGER NOT NULL,
     visitCount INTEGER NOT NULL DEFAULT 1,
     layoutMode TEXT DEFAULT 'desktop',
-    accountType TEXT DEFAULT 'guest'
+    accountType TEXT DEFAULT 'guest',
+    accountUid TEXT DEFAULT '',
+    accountName TEXT DEFAULT '',
+    accountEmail TEXT DEFAULT '',
+    accountPhoto TEXT DEFAULT '',
+    totalActions INTEGER NOT NULL DEFAULT 0
   );
+
+  CREATE TABLE IF NOT EXISTS site_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    visitorId TEXT NOT NULL,
+    accountType TEXT NOT NULL DEFAULT 'guest',
+    accountUid TEXT DEFAULT '',
+    accountName TEXT DEFAULT '',
+    accountEmail TEXT DEFAULT '',
+    accountPhoto TEXT DEFAULT '',
+    layoutMode TEXT NOT NULL DEFAULT 'desktop',
+    eventType TEXT NOT NULL,
+    targetId TEXT DEFAULT '',
+    targetLabel TEXT DEFAULT '',
+    detail TEXT DEFAULT '',
+    createdAt INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_site_events_created ON site_events(createdAt DESC);
+  CREATE INDEX IF NOT EXISTS idx_site_events_type ON site_events(eventType);
+  CREATE INDEX IF NOT EXISTS idx_site_events_visitor ON site_events(visitorId);
 
   CREATE TABLE IF NOT EXISTS platform_config (
     id TEXT PRIMARY KEY,
@@ -248,6 +273,14 @@ db.exec(`
     showAgasaButton INTEGER NOT NULL DEFAULT 1,
     showQuizButton INTEGER NOT NULL DEFAULT 1,
     showFooterToggle INTEGER NOT NULL DEFAULT 1,
+    showConanWorksHub INTEGER NOT NULL DEFAULT 1,
+    conanWorkTitleAr TEXT NOT NULL DEFAULT '',
+    conanWorkTitleEn TEXT NOT NULL DEFAULT '',
+    conanWorkDescAr TEXT NOT NULL DEFAULT '',
+    conanWorkDescEn TEXT NOT NULL DEFAULT '',
+    conanWorkPoster TEXT DEFAULT '',
+    conanWorkYearsAr TEXT NOT NULL DEFAULT '',
+    conanWorkYearsEn TEXT NOT NULL DEFAULT '',
     staffNoteAr TEXT NOT NULL DEFAULT '',
     defaultRoomTab TEXT NOT NULL DEFAULT 'list',
     maintenanceMode INTEGER NOT NULL DEFAULT 0,
@@ -545,6 +578,39 @@ function seedInitialShowsIfNeeded() {
   }
 }
 seedInitialShowsIfNeeded();
+
+function purgeSeededDemoEpisodesIfNeeded() {
+  const doneFlag = db
+    .prepare("SELECT id FROM security_settings WHERE id = 'purge_demo_episodes_v1'")
+    .get();
+  if (doneFlag) return;
+
+  const now = Date.now();
+  const deleteStmt = db.prepare("DELETE FROM episodes WHERE id = ?");
+  const tombStmt = db.prepare(
+    "INSERT OR IGNORE INTO deleted_episodes (id, deletedAt) VALUES (?, ?)"
+  );
+  const extraLegacyRows = db
+    .prepare(
+      "SELECT id FROM episodes WHERE showId = 'conan-episodes' AND id LIKE 'conan-ep-%' AND episodeNumber NOT IN (1223, 1224)"
+    )
+    .all() as Array<{ id: string }>;
+
+  db.transaction(() => {
+    for (const epId of PURGED_DEMO_EPISODE_IDS) {
+      deleteStmt.run(epId);
+      tombStmt.run(epId, now);
+    }
+    for (const row of extraLegacyRows) {
+      deleteStmt.run(row.id);
+      tombStmt.run(row.id, now);
+    }
+    db.prepare(
+      "INSERT OR REPLACE INTO security_settings (id, lastRotatedAt) VALUES ('purge_demo_episodes_v1', ?)"
+    ).run(now);
+  })();
+}
+purgeSeededDemoEpisodesIfNeeded();
 
 // ============================================================================
 // Security, Session Signing & Periodic Code Rotation Helpers
@@ -1934,7 +2000,68 @@ app.put("/api/ratings/:episodeId", ratingsLimiter, (req, res) => {
 // ============================================================================
 // Site Community Statistics & Visitor Tracking Routes
 // ============================================================================
+const SITE_VISITS_EXTRA_COLUMNS: Array<[string, string]> = [
+  ["accountUid", "TEXT DEFAULT ''"],
+  ["accountName", "TEXT DEFAULT ''"],
+  ["accountEmail", "TEXT DEFAULT ''"],
+  ["accountPhoto", "TEXT DEFAULT ''"],
+  ["totalActions", "INTEGER NOT NULL DEFAULT 0"],
+];
+
+for (const [col, def] of SITE_VISITS_EXTRA_COLUMNS) {
+  try {
+    db.exec(`ALTER TABLE site_visits ADD COLUMN ${col} ${def}`);
+  } catch {
+    // Column already exists
+  }
+}
+
+const VALID_SITE_EVENT_TYPES = new Set([
+  "visit",
+  "login",
+  "tab_view",
+  "play_episode",
+  "play_movie",
+  "comment_post",
+  "comment_delete",
+  "rate",
+  "search",
+  "favorite_toggle",
+  "watchlist_toggle",
+  "character_open",
+  "news_open",
+  "quiz_open",
+  "agasa_open",
+  "download",
+  "share",
+]);
+
+function sanitizeAnalyticsText(val: unknown, maxLen: number): string {
+  if (typeof val !== "string") return "";
+  return val.trim().slice(0, maxLen);
+}
+
+function sanitizeAnalyticsPhoto(val: unknown): string {
+  if (typeof val !== "string") return "";
+  const trimmed = val.trim();
+  if (!trimmed || trimmed.length > 500) return "";
+  return /^https?:\/\//i.test(trimmed) ? trimmed : "";
+}
+
+function trimOldSiteEvents() {
+  try {
+    db.prepare(
+      `DELETE FROM site_events WHERE id NOT IN (
+        SELECT id FROM site_events ORDER BY id DESC LIMIT 10000
+      )`
+    ).run();
+  } catch {
+    /* ignore trim errors */
+  }
+}
+
 const statsVisitLimiter = rateLimit(45, 60 * 1000);
+const statsEventLimiter = rateLimit(120, 60 * 1000);
 
 app.post("/api/stats/visit", statsVisitLimiter, (req, res) => {
   const rawVisitorId = typeof req.body?.visitorId === "string" ? req.body.visitorId.trim() : "";
@@ -1944,20 +2071,143 @@ app.post("/api/stats/visit", statsVisitLimiter, (req, res) => {
 
   const layoutMode = req.body?.layoutMode === "phone" ? "phone" : "desktop";
   const accountType = req.body?.accountType === "google" ? "google" : "guest";
+  const accountUid = sanitizeAnalyticsText(req.body?.accountUid, 128);
+  const accountName = sanitizeAnalyticsText(req.body?.accountName, 80);
+  const accountEmail = sanitizeAnalyticsText(req.body?.accountEmail, 180);
+  const accountPhoto = sanitizeAnalyticsPhoto(req.body?.accountPhoto);
   const countVisit = req.body?.countVisit !== false;
   const now = Date.now();
 
   try {
     db.prepare(
-      `INSERT INTO site_visits (visitorId, firstSeen, lastSeen, visitCount, layoutMode, accountType)
-       VALUES (?, ?, ?, 1, ?, ?)
+      `INSERT INTO site_visits (
+         visitorId, firstSeen, lastSeen, visitCount, layoutMode, accountType,
+         accountUid, accountName, accountEmail, accountPhoto, totalActions
+       )
+       VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(visitorId) DO UPDATE SET
          lastSeen = excluded.lastSeen,
          visitCount = CASE WHEN ? = 1 THEN site_visits.visitCount + 1 ELSE site_visits.visitCount END,
          layoutMode = excluded.layoutMode,
-         accountType = CASE WHEN excluded.accountType = 'google' THEN 'google' ELSE site_visits.accountType END`
-    ).run(rawVisitorId, now, now, layoutMode, accountType, countVisit ? 1 : 0);
+         accountType = CASE WHEN excluded.accountType = 'google' THEN 'google' ELSE site_visits.accountType END,
+         accountUid = CASE WHEN excluded.accountUid != '' THEN excluded.accountUid ELSE site_visits.accountUid END,
+         accountName = CASE WHEN excluded.accountName != '' THEN excluded.accountName ELSE site_visits.accountName END,
+         accountEmail = CASE WHEN excluded.accountEmail != '' THEN excluded.accountEmail ELSE site_visits.accountEmail END,
+         accountPhoto = CASE WHEN excluded.accountPhoto != '' THEN excluded.accountPhoto ELSE site_visits.accountPhoto END,
+         totalActions = site_visits.totalActions + CASE WHEN ? = 1 THEN 1 ELSE 0 END`
+    ).run(
+      rawVisitorId,
+      now,
+      now,
+      layoutMode,
+      accountType,
+      accountUid,
+      accountName,
+      accountEmail,
+      accountPhoto,
+      countVisit ? 1 : 0,
+      countVisit ? 1 : 0,
+      countVisit ? 1 : 0
+    );
 
+    if (countVisit) {
+      db.prepare(
+        `INSERT INTO site_events (
+           visitorId, accountType, accountUid, accountName, accountEmail, accountPhoto,
+           layoutMode, eventType, targetId, targetLabel, detail, createdAt
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, 'visit', 'site', ?, ?, ?)`
+      ).run(
+        rawVisitorId,
+        accountType,
+        accountUid,
+        accountName,
+        accountEmail,
+        accountPhoto,
+        layoutMode,
+        layoutMode === "phone" ? "دخول بوضع الهاتف" : "دخول بوضع الحاسوب",
+        accountType === "google" ? "حساب Google" : "زائر كضيف",
+        now
+      );
+      if (Math.random() < 0.05) trimOldSiteEvents();
+    }
+
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/stats/event", statsEventLimiter, (req, res) => {
+  const rawVisitorId = typeof req.body?.visitorId === "string" ? req.body.visitorId.trim() : "";
+  if (!/^[a-zA-Z0-9_-]{8,64}$/.test(rawVisitorId)) {
+    return res.status(400).json({ error: "Invalid visitorId" });
+  }
+
+  const rawEventType = typeof req.body?.eventType === "string" ? req.body.eventType.trim() : "";
+  if (!VALID_SITE_EVENT_TYPES.has(rawEventType)) {
+    return res.status(400).json({ error: "Invalid eventType" });
+  }
+
+  const layoutMode = req.body?.layoutMode === "phone" ? "phone" : "desktop";
+  const accountType = req.body?.accountType === "google" ? "google" : "guest";
+  const accountUid = sanitizeAnalyticsText(req.body?.accountUid, 128);
+  const accountName = sanitizeAnalyticsText(req.body?.accountName, 80);
+  const accountEmail = sanitizeAnalyticsText(req.body?.accountEmail, 180);
+  const accountPhoto = sanitizeAnalyticsPhoto(req.body?.accountPhoto);
+  const targetId = sanitizeAnalyticsText(req.body?.targetId, 140);
+  const targetLabel = sanitizeAnalyticsText(req.body?.targetLabel, 180);
+  const detail = sanitizeAnalyticsText(req.body?.detail, 260);
+  const now = Date.now();
+
+  try {
+    db.prepare(
+      `INSERT INTO site_visits (
+         visitorId, firstSeen, lastSeen, visitCount, layoutMode, accountType,
+         accountUid, accountName, accountEmail, accountPhoto, totalActions
+       )
+       VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, 1)
+       ON CONFLICT(visitorId) DO UPDATE SET
+         lastSeen = excluded.lastSeen,
+         layoutMode = excluded.layoutMode,
+         accountType = CASE WHEN excluded.accountType = 'google' THEN 'google' ELSE site_visits.accountType END,
+         accountUid = CASE WHEN excluded.accountUid != '' THEN excluded.accountUid ELSE site_visits.accountUid END,
+         accountName = CASE WHEN excluded.accountName != '' THEN excluded.accountName ELSE site_visits.accountName END,
+         accountEmail = CASE WHEN excluded.accountEmail != '' THEN excluded.accountEmail ELSE site_visits.accountEmail END,
+         accountPhoto = CASE WHEN excluded.accountPhoto != '' THEN excluded.accountPhoto ELSE site_visits.accountPhoto END,
+         totalActions = site_visits.totalActions + 1`
+    ).run(
+      rawVisitorId,
+      now,
+      now,
+      layoutMode,
+      accountType,
+      accountUid,
+      accountName,
+      accountEmail,
+      accountPhoto
+    );
+
+    db.prepare(
+      `INSERT INTO site_events (
+         visitorId, accountType, accountUid, accountName, accountEmail, accountPhoto,
+         layoutMode, eventType, targetId, targetLabel, detail, createdAt
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      rawVisitorId,
+      accountType,
+      accountUid,
+      accountName,
+      accountEmail,
+      accountPhoto,
+      layoutMode,
+      rawEventType,
+      targetId,
+      targetLabel,
+      detail,
+      now
+    );
+
+    if (Math.random() < 0.04) trimOldSiteEvents();
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1966,7 +2216,10 @@ app.post("/api/stats/visit", statsVisitLimiter, (req, res) => {
 
 app.get("/api/stats/summary", requireRole(["admin", "moderator"]), (_req, res) => {
   try {
-    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const dayAgo = now - 24 * 60 * 60 * 1000;
+    const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+
     const visitAgg = db
       .prepare(
         `SELECT
@@ -2007,6 +2260,137 @@ app.get("/api/stats/summary", requireRole(["admin", "moderator"]), (_req, res) =
       | { cnt: number }
       | undefined;
 
+    const eventBreakdownRows = db
+      .prepare(
+        "SELECT eventType AS type, COUNT(*) AS count FROM site_events GROUP BY eventType ORDER BY count DESC"
+      )
+      .all() as Array<{ type: string; count: number }>;
+
+    const breakdownMap = new Map<string, number>();
+    let totalEvents = 0;
+    for (const row of eventBreakdownRows) {
+      const cnt = Number(row.count) || 0;
+      breakdownMap.set(String(row.type), cnt);
+      totalEvents += cnt;
+    }
+
+    const eventsTodayRow = db
+      .prepare("SELECT COUNT(*) AS cnt FROM site_events WHERE createdAt >= ?")
+      .get(dayAgo) as { cnt: number } | undefined;
+
+    const topWatchedRows = db
+      .prepare(
+        `SELECT
+           targetId,
+           MAX(targetLabel) AS targetLabel,
+           eventType,
+           COUNT(*) AS playCount,
+           MAX(createdAt) AS lastPlayedAt
+         FROM site_events
+         WHERE eventType IN ('play_episode', 'play_movie') AND targetId != ''
+         GROUP BY targetId, eventType
+         ORDER BY playCount DESC, lastPlayedAt DESC
+         LIMIT 10`
+      )
+      .all() as Array<{
+        targetId: string;
+        targetLabel: string;
+        eventType: string;
+        playCount: number;
+        lastPlayedAt: number;
+      }>;
+
+    // 7-day trend buckets (UTC YYYY-MM-DD)
+    const rawTrendRows = db
+      .prepare(
+        `SELECT
+           strftime('%Y-%m-%d', createdAt / 1000, 'unixepoch') AS dateKey,
+           COUNT(*) AS events,
+           COUNT(DISTINCT visitorId) AS uniqueVisitors,
+           SUM(CASE WHEN eventType IN ('play_episode', 'play_movie') THEN 1 ELSE 0 END) AS plays
+         FROM site_events
+         WHERE createdAt >= ?
+         GROUP BY dateKey
+         ORDER BY dateKey ASC`
+      )
+      .all(sevenDaysAgo) as Array<{
+        dateKey: string;
+        events: number;
+        uniqueVisitors: number;
+        plays: number;
+      }>;
+
+    const trendMap = new Map<string, { events: number; uniqueVisitors: number; plays: number }>();
+    for (const r of rawTrendRows) {
+      trendMap.set(String(r.dateKey), {
+        events: Number(r.events) || 0,
+        uniqueVisitors: Number(r.uniqueVisitors) || 0,
+        plays: Number(r.plays) || 0,
+      });
+    }
+    const dailyTrend: Array<{
+      dateKey: string;
+      events: number;
+      uniqueVisitors: number;
+      plays: number;
+    }> = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now - i * 24 * 60 * 60 * 1000);
+      const dateKey = d.toISOString().slice(0, 10);
+      const bucket = trendMap.get(dateKey);
+      dailyTrend.push({
+        dateKey,
+        events: bucket?.events ?? 0,
+        uniqueVisitors: bucket?.uniqueVisitors ?? 0,
+        plays: bucket?.plays ?? 0,
+      });
+    }
+
+    const recentAccounts = db
+      .prepare(
+        `SELECT
+           v.visitorId,
+           v.accountType,
+           COALESCE(v.accountUid, '') AS accountUid,
+           COALESCE(v.accountName, '') AS accountName,
+           COALESCE(v.accountEmail, '') AS accountEmail,
+           COALESCE(v.accountPhoto, '') AS accountPhoto,
+           COALESCE(v.layoutMode, 'desktop') AS layoutMode,
+           v.firstSeen,
+           v.lastSeen,
+           v.visitCount,
+           COALESCE(v.totalActions, 0) AS totalActions,
+           COALESCE(SUM(CASE WHEN e.eventType IN ('play_episode', 'play_movie') THEN 1 ELSE 0 END), 0) AS playCount,
+           COALESCE(SUM(CASE WHEN e.eventType = 'comment_post' THEN 1 ELSE 0 END), 0) AS commentCount,
+           COALESCE(SUM(CASE WHEN e.eventType = 'rate' THEN 1 ELSE 0 END), 0) AS rateCount,
+           COALESCE(SUM(CASE WHEN e.eventType = 'search' THEN 1 ELSE 0 END), 0) AS searchCount
+         FROM site_visits v
+         LEFT JOIN site_events e ON e.visitorId = v.visitorId
+         GROUP BY v.visitorId
+         ORDER BY v.lastSeen DESC
+         LIMIT 60`
+      )
+      .all() as Array<Record<string, any>>;
+
+    const recentEvents = db
+      .prepare(
+        `SELECT
+           id, visitorId, accountType,
+           COALESCE(accountUid, '') AS accountUid,
+           COALESCE(accountName, '') AS accountName,
+           COALESCE(accountEmail, '') AS accountEmail,
+           COALESCE(accountPhoto, '') AS accountPhoto,
+           layoutMode, eventType,
+           COALESCE(targetId, '') AS targetId,
+           COALESCE(targetLabel, '') AS targetLabel,
+           COALESCE(detail, '') AS detail,
+           createdAt
+         FROM site_events
+         ORDER BY createdAt DESC
+         LIMIT 100`
+      )
+      .all() as Array<Record<string, any>>;
+
     res.json({
       totalVisitors: Number(visitAgg?.totalVisitors) || 0,
       totalSessions: Number(visitAgg?.totalSessions) || 0,
@@ -2020,6 +2404,62 @@ app.get("/api/stats/summary", requireRole(["admin", "moderator"]), (_req, res) =
       totalCharacters: Number(charCountRow?.cnt) || 0,
       totalTriviaQuestions: Number(triviaCountRow?.cnt) || 0,
       totalNews: Number(newsCountRow?.cnt) || 0,
+      totalEvents,
+      eventsToday: Number(eventsTodayRow?.cnt) || 0,
+      totalPlays: (breakdownMap.get("play_episode") || 0) + (breakdownMap.get("play_movie") || 0),
+      totalCommentsPosted: breakdownMap.get("comment_post") || 0,
+      totalSearches: breakdownMap.get("search") || 0,
+      totalLogins: breakdownMap.get("login") || 0,
+      totalQuizOpens: breakdownMap.get("quiz_open") || 0,
+      totalAgasaOpens: breakdownMap.get("agasa_open") || 0,
+      totalDownloads: breakdownMap.get("download") || 0,
+      totalFavorites: breakdownMap.get("favorite_toggle") || 0,
+      totalWatchlist: breakdownMap.get("watchlist_toggle") || 0,
+      totalTabViews: breakdownMap.get("tab_view") || 0,
+      eventBreakdown: eventBreakdownRows.map((r) => ({
+        type: String(r.type),
+        count: Number(r.count) || 0,
+      })),
+      dailyTrend,
+      topWatched: topWatchedRows.map((r) => ({
+        targetId: String(r.targetId || ""),
+        targetLabel: String(r.targetLabel || r.targetId || ""),
+        eventType: r.eventType === "play_movie" ? "play_movie" : "play_episode",
+        playCount: Number(r.playCount) || 0,
+        lastPlayedAt: Number(r.lastPlayedAt) || 0,
+      })),
+      recentAccounts: recentAccounts.map((a) => ({
+        visitorId: String(a.visitorId || ""),
+        accountType: a.accountType === "google" ? "google" : "guest",
+        accountUid: String(a.accountUid || ""),
+        accountName: String(a.accountName || ""),
+        accountEmail: String(a.accountEmail || ""),
+        accountPhoto: String(a.accountPhoto || ""),
+        layoutMode: a.layoutMode === "phone" ? "phone" : "desktop",
+        firstSeen: Number(a.firstSeen) || 0,
+        lastSeen: Number(a.lastSeen) || 0,
+        visitCount: Number(a.visitCount) || 0,
+        totalActions: Number(a.totalActions) || 0,
+        playCount: Number(a.playCount) || 0,
+        commentCount: Number(a.commentCount) || 0,
+        rateCount: Number(a.rateCount) || 0,
+        searchCount: Number(a.searchCount) || 0,
+      })),
+      recentEvents: recentEvents.map((e) => ({
+        id: Number(e.id) || 0,
+        visitorId: String(e.visitorId || ""),
+        accountType: e.accountType === "google" ? "google" : "guest",
+        accountUid: String(e.accountUid || ""),
+        accountName: String(e.accountName || ""),
+        accountEmail: String(e.accountEmail || ""),
+        accountPhoto: String(e.accountPhoto || ""),
+        layoutMode: e.layoutMode === "phone" ? "phone" : "desktop",
+        eventType: String(e.eventType || "visit"),
+        targetId: String(e.targetId || ""),
+        targetLabel: String(e.targetLabel || ""),
+        detail: String(e.detail || ""),
+        createdAt: Number(e.createdAt) || 0,
+      })),
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -2363,6 +2803,14 @@ const PLATFORM_CONFIG_EXTRA_COLUMNS: Array<[string, string]> = [
   ["showAgasaButton", "INTEGER NOT NULL DEFAULT 1"],
   ["showQuizButton", "INTEGER NOT NULL DEFAULT 1"],
   ["showFooterToggle", "INTEGER NOT NULL DEFAULT 1"],
+  ["showConanWorksHub", "INTEGER NOT NULL DEFAULT 1"],
+  ["conanWorkTitleAr", "TEXT NOT NULL DEFAULT ''"],
+  ["conanWorkTitleEn", "TEXT NOT NULL DEFAULT ''"],
+  ["conanWorkDescAr", "TEXT NOT NULL DEFAULT ''"],
+  ["conanWorkDescEn", "TEXT NOT NULL DEFAULT ''"],
+  ["conanWorkPoster", "TEXT DEFAULT ''"],
+  ["conanWorkYearsAr", "TEXT NOT NULL DEFAULT ''"],
+  ["conanWorkYearsEn", "TEXT NOT NULL DEFAULT ''"],
   ["staffNoteAr", "TEXT NOT NULL DEFAULT ''"],
   ["defaultRoomTab", "TEXT NOT NULL DEFAULT 'list'"],
   ["maintenanceMode", "INTEGER NOT NULL DEFAULT 0"],
@@ -2387,6 +2835,7 @@ const VALID_ROOM_TABS = new Set([
   "news",
   "trivia",
   "users_stats",
+  "comments",
   "images",
   "moqtada",
   "customize",
@@ -2426,6 +2875,17 @@ function mapPlatformConfigRow(row: Record<string, any>) {
     showAgasaButton: row.showAgasaButton === undefined ? true : Boolean(row.showAgasaButton),
     showQuizButton: row.showQuizButton === undefined ? true : Boolean(row.showQuizButton),
     showFooterToggle: row.showFooterToggle === undefined ? true : Boolean(row.showFooterToggle),
+    showConanWorksHub:
+      row.showConanWorksHub === undefined || row.showConanWorksHub === null
+        ? true
+        : Boolean(row.showConanWorksHub),
+    conanWorkTitleAr: String(row.conanWorkTitleAr || ""),
+    conanWorkTitleEn: String(row.conanWorkTitleEn || ""),
+    conanWorkDescAr: String(row.conanWorkDescAr || ""),
+    conanWorkDescEn: String(row.conanWorkDescEn || ""),
+    conanWorkPoster: sanitizeUrlInput(String(row.conanWorkPoster || "")),
+    conanWorkYearsAr: String(row.conanWorkYearsAr || ""),
+    conanWorkYearsEn: String(row.conanWorkYearsEn || ""),
     staffNoteAr: String(row.staffNoteAr || ""),
     defaultRoomTab: safeTab,
     maintenanceMode: Boolean(row.maintenanceMode),
@@ -2506,6 +2966,17 @@ app.put("/api/platform-config", requireRole(["admin", "moderator"]), (req: Authe
     showAgasaButton: boolField("showAgasaButton", existing?.showAgasaButton ?? true),
     showQuizButton: boolField("showQuizButton", existing?.showQuizButton ?? true),
     showFooterToggle: boolField("showFooterToggle", existing?.showFooterToggle ?? true),
+    showConanWorksHub: boolField("showConanWorksHub", existing?.showConanWorksHub ?? true),
+    conanWorkTitleAr: strField("conanWorkTitleAr", 160, existing?.conanWorkTitleAr || ""),
+    conanWorkTitleEn: strField("conanWorkTitleEn", 160, existing?.conanWorkTitleEn || ""),
+    conanWorkDescAr: strField("conanWorkDescAr", 1200, existing?.conanWorkDescAr || ""),
+    conanWorkDescEn: strField("conanWorkDescEn", 1200, existing?.conanWorkDescEn || ""),
+    conanWorkPoster:
+      typeof body.conanWorkPoster === "string"
+        ? sanitizeUrlInput(body.conanWorkPoster)
+        : existing?.conanWorkPoster || "",
+    conanWorkYearsAr: strField("conanWorkYearsAr", 80, existing?.conanWorkYearsAr || ""),
+    conanWorkYearsEn: strField("conanWorkYearsEn", 80, existing?.conanWorkYearsEn || ""),
     staffNoteAr: isAdminCaller
       ? strField("staffNoteAr", 500, existing?.staffNoteAr || "")
       : existing?.staffNoteAr || "",
@@ -2532,6 +3003,9 @@ app.put("/api/platform-config", requireRole(["admin", "moderator"]), (req: Authe
       announcementEnabled, announcementTextAr, announcementTextEn, announcementTone, announcementLink,
       showHeroSection, showMetricsStrip, showCharactersShowcase, showNewsStrip,
       showAgasaButton, showQuizButton, showFooterToggle,
+      showConanWorksHub, conanWorkTitleAr, conanWorkTitleEn,
+      conanWorkDescAr, conanWorkDescEn, conanWorkPoster,
+      conanWorkYearsAr, conanWorkYearsEn,
       staffNoteAr, defaultRoomTab,
       maintenanceMode, maintenanceMessageAr, maintenanceMessageEn,
       updatedAt
@@ -2541,6 +3015,9 @@ app.put("/api/platform-config", requireRole(["admin", "moderator"]), (req: Authe
       ?, ?, ?, ?, ?,
       ?, ?, ?, ?,
       ?, ?, ?,
+      ?, ?, ?,
+      ?, ?, ?,
+      ?, ?,
       ?, ?,
       ?, ?, ?,
       ?
@@ -2567,6 +3044,14 @@ app.put("/api/platform-config", requireRole(["admin", "moderator"]), (req: Authe
     config.showAgasaButton ? 1 : 0,
     config.showQuizButton ? 1 : 0,
     config.showFooterToggle ? 1 : 0,
+    config.showConanWorksHub ? 1 : 0,
+    config.conanWorkTitleAr,
+    config.conanWorkTitleEn,
+    config.conanWorkDescAr,
+    config.conanWorkDescEn,
+    config.conanWorkPoster,
+    config.conanWorkYearsAr,
+    config.conanWorkYearsEn,
     config.staffNoteAr,
     config.defaultRoomTab,
     config.maintenanceMode ? 1 : 0,

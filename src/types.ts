@@ -55,6 +55,7 @@ export type RoomTabKey =
   | 'news'
   | 'trivia'
   | 'users_stats'
+  | 'comments'
   | 'images'
   | 'moqtada'
   | 'customize'
@@ -85,6 +86,15 @@ export interface PlatformConfig {
   showAgasaButton: boolean;
   showQuizButton: boolean;
   showFooterToggle: boolean;
+  // Conan Works Hub ("الأعمال الكونانية") inside Episodes Tab
+  showConanWorksHub: boolean;
+  conanWorkTitleAr: string;
+  conanWorkTitleEn: string;
+  conanWorkDescAr: string;
+  conanWorkDescEn: string;
+  conanWorkPoster: string;
+  conanWorkYearsAr: string;
+  conanWorkYearsEn: string;
   // Staff Room Customization
   staffNoteAr: string;
   defaultRoomTab: RoomTabKey;
@@ -203,6 +213,74 @@ export interface ConanCharacter {
   notableEpisodes: CharacterNotableEpisode[];
 }
 
+export type SiteEventType =
+  | 'visit'
+  | 'login'
+  | 'tab_view'
+  | 'play_episode'
+  | 'play_movie'
+  | 'comment_post'
+  | 'comment_delete'
+  | 'rate'
+  | 'search'
+  | 'favorite_toggle'
+  | 'watchlist_toggle'
+  | 'character_open'
+  | 'news_open'
+  | 'quiz_open'
+  | 'agasa_open'
+  | 'download'
+  | 'share';
+
+export interface TrackedVisitorAccount {
+  visitorId: string;
+  accountType: 'google' | 'guest';
+  accountUid: string;
+  accountName: string;
+  accountEmail: string;
+  accountPhoto: string;
+  layoutMode: 'desktop' | 'phone';
+  firstSeen: number;
+  lastSeen: number;
+  visitCount: number;
+  totalActions: number;
+  playCount: number;
+  commentCount: number;
+  rateCount: number;
+  searchCount: number;
+}
+
+export interface SiteActivityEvent {
+  id: number;
+  visitorId: string;
+  accountType: 'google' | 'guest';
+  accountUid: string;
+  accountName: string;
+  accountEmail: string;
+  accountPhoto: string;
+  layoutMode: 'desktop' | 'phone';
+  eventType: SiteEventType;
+  targetId: string;
+  targetLabel: string;
+  detail: string;
+  createdAt: number;
+}
+
+export interface TopWatchedItem {
+  targetId: string;
+  targetLabel: string;
+  eventType: 'play_episode' | 'play_movie';
+  playCount: number;
+  lastPlayedAt: number;
+}
+
+export interface DailyActivityPoint {
+  dateKey: string;
+  events: number;
+  uniqueVisitors: number;
+  plays: number;
+}
+
 export interface CommunityStatsSummary {
   totalVisitors: number;
   totalSessions?: number;
@@ -216,4 +294,21 @@ export interface CommunityStatsSummary {
   totalCharacters: number;
   totalTriviaQuestions: number;
   totalNews: number;
+  totalEvents?: number;
+  eventsToday?: number;
+  totalPlays?: number;
+  totalCommentsPosted?: number;
+  totalSearches?: number;
+  totalLogins?: number;
+  totalQuizOpens?: number;
+  totalAgasaOpens?: number;
+  totalDownloads?: number;
+  totalFavorites?: number;
+  totalWatchlist?: number;
+  totalTabViews?: number;
+  eventBreakdown?: Array<{ type: string; count: number }>;
+  dailyTrend?: DailyActivityPoint[];
+  topWatched?: TopWatchedItem[];
+  recentAccounts?: TrackedVisitorAccount[];
+  recentEvents?: SiteActivityEvent[];
 }

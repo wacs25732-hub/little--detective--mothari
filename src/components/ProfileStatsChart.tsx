@@ -13,9 +13,12 @@ import {
 } from "recharts";
 import { Show } from "../types";
 import { Language } from "../lib/i18n";
-import { EpisodeProgressMap, WatchLogMap, getLocalDateKey } from "../lib/useLibrary";
-import { getEpisodeWatchState } from "../lib/watchProgress";
-import { Clock, CheckCircle2, Heart, BarChart3, TrendingUp } from "lucide-react";
+import { EpisodeProgressMap, WatchLogMap } from "../lib/useLibrary";
+import {
+  computeViewingAnalytics,
+  formatAnalyticsDuration,
+} from "../lib/viewingAnalytics";
+import { Clock, CheckCircle2, Heart, BarChart3, TrendingUp, Timer } from "lucide-react";
 
 interface ProfileStatsChartProps {
   shows: Show[];
@@ -26,18 +29,6 @@ interface ProfileStatsChartProps {
   language: Language;
 }
 
-function formatWatchDuration(totalMinutes: number, language: Language): string {
-  const mins = Math.max(0, Math.round(totalMinutes));
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  if (language === "ar") {
-    if (h === 0) return `${m} د`;
-    return m > 0 ? `${h} س ${m} د` : `${h} س`;
-  }
-  if (h === 0) return `${m}m`;
-  return m > 0 ? `${h}h ${m}m` : `${h}h`;
-}
-
 export default function ProfileStatsChart({
   shows,
   watched,
@@ -46,105 +37,49 @@ export default function ProfileStatsChart({
   progressMap = {},
   language,
 }: ProfileStatsChartProps) {
-  const [chartTab, setChartTab] = useState<"time" | "progress">("time");
+  const [chartTab, setChartTab] = useState<"time" | "types" | "duration">("time");
 
-  const {
-    totalItems,
-    watchedItemsCount,
-    completionPct,
-    totalWatchMinutes,
-    dailyChartData,
-    categoryChartData,
-  } = useMemo(() => {
-    const episodesShow = shows.find((s) => s.id === "conan-episodes") || shows[0];
-    const moviesShow = shows.find((s) => s.id === "conan-movies");
+  const analytics = useMemo(
+    () =>
+      computeViewingAnalytics({
+        shows,
+        watched,
+        progressMap,
+        watchLog,
+        language,
+        scope: "all",
+        rangeDays: 7,
+      }),
+    [shows, watched, watchLog, progressMap, language]
+  );
 
-    const allEpisodes = (episodesShow?.episodes || []).filter((e) => e.status !== "draft");
-    const allMovies = (moviesShow?.episodes || []).filter((m) => m.status !== "draft");
-    const allItems = [...allEpisodes, ...allMovies];
+  const categoryChartData = useMemo(
+    () =>
+      analytics.typeBreakdown.map((row) => ({
+        name: row.label,
+        done: row.completedCount,
+        total: row.totalCount,
+        pct: row.completionPct,
+        watchedMinutes: row.watchedMinutes,
+        color: row.color,
+      })),
+    [analytics.typeBreakdown]
+  );
 
-    const watchedSet = new Set(watched);
-    const states = allItems.map((item) => ({
-      item,
-      state: getEpisodeWatchState(item, watchedSet, progressMap),
-    }));
-
-    const watchedList = states.filter((s) => s.state.completed);
-    const computedMinutes = states.reduce((sum, s) => sum + s.state.watchedMinutes, 0);
-
-    const logTotal = Object.values(watchLog).reduce((sum, val) => sum + (Number(val) || 0), 0);
-    const effectiveTotalMinutes = Math.max(computedMinutes, logTotal);
-
-    // Build 7-day watch time series using real local watchLog + any pre-existing watched duration anchored to today
-    const unloggedMinutes = Math.max(0, computedMinutes - logTotal);
-    const todayKey = getLocalDateKey();
-    const days: Array<{ dateKey: string; label: string; minutes: number }> = [];
-
-    for (let offset = 6; offset >= 0; offset--) {
-      const d = new Date();
-      d.setDate(d.getDate() - offset);
-      const key = getLocalDateKey(d);
-      const dayLabel =
-        offset === 0
-          ? language === "ar"
-            ? "اليوم"
-            : "Today"
-          : d.toLocaleDateString(language === "ar" ? "ar-EG" : "en-US", {
-              weekday: "short",
-            });
-      const baseMins = Number(watchLog[key] || 0);
-      const mins = key === todayKey ? baseMins + unloggedMinutes : baseMins;
-      days.push({
-        dateKey: key,
-        label: dayLabel,
-        minutes: mins,
-      });
-    }
-
-    const mangaList = allEpisodes.filter((e) => e.type === "manga");
-    const specialsList = allEpisodes.filter((e) => e.type === "special");
-
-    const makeCat = (name: string, list: typeof allItems, color: string) => {
-      let done = 0;
-      let weighted = 0;
-      for (const e of list) {
-        const st = getEpisodeWatchState(e, watchedSet, progressMap);
-        if (st.completed) {
-          done += 1;
-          weighted += 1;
-        } else {
-          weighted += st.progressPct / 100;
-        }
-      }
-      const total = list.length;
-      const pct = total > 0 ? Math.min(100, Math.round((weighted / total) * 100)) : 0;
-      return { name, done, total, pct, color };
-    };
-
-    const categories = [
-      makeCat(language === "ar" ? "الحلقات" : "Episodes", allEpisodes, "#ef4444"),
-      makeCat(language === "ar" ? "الأفلام" : "Movies", allMovies, "#dc2626"),
-      makeCat(language === "ar" ? "المانجا" : "Manga", mangaList, "#f87171"),
-      makeCat(language === "ar" ? "الخاصة" : "Specials", specialsList, "#b91c1c"),
-    ];
-
-    const total = allItems.length;
-    const doneTotal = watchedList.length;
-    const totalWeighted = states.reduce(
-      (sum, s) => sum + (s.state.completed ? 1 : s.state.progressPct / 100),
-      0
-    );
-    const pct = total > 0 ? Math.min(100, Math.round((totalWeighted / total) * 100)) : 0;
-
-    return {
-      totalItems: total,
-      watchedItemsCount: doneTotal,
-      completionPct: pct,
-      totalWatchMinutes: effectiveTotalMinutes,
-      dailyChartData: days,
-      categoryChartData: categories,
-    };
-  }, [shows, watched, watchLog, progressMap, language]);
+  const durationChartData = useMemo(
+    () =>
+      analytics.durationBreakdown.map((row) => ({
+        name: row.shortLabel,
+        fullName: row.label,
+        done: row.completedCount,
+        total: row.totalCount,
+        pct: row.completionPct,
+        watchedMinutes: row.watchedMinutes,
+        totalMinutes: row.totalMinutes,
+        color: row.color,
+      })),
+    [analytics.durationBreakdown]
+  );
 
   return (
     <div className="space-y-4 mb-5">
@@ -156,7 +91,7 @@ export default function ProfileStatsChart({
             <span className="truncate">{language === "ar" ? "وقت المشاهدة" : "Watch Time"}</span>
           </div>
           <p className="text-sm sm:text-base font-bold text-white font-mono tabular-nums mt-1">
-            {formatWatchDuration(totalWatchMinutes, language)}
+            {formatAnalyticsDuration(analytics.totalWatchedMinutes, language)}
           </p>
         </div>
 
@@ -166,9 +101,9 @@ export default function ProfileStatsChart({
             <span className="truncate">{language === "ar" ? "التقدم" : "Progress"}</span>
           </div>
           <p className="text-sm sm:text-base font-bold text-white font-mono tabular-nums mt-1">
-            {watchedItemsCount}
-            <span className="text-[11px] text-slate-500">/{totalItems}</span>
-            <span className="text-[11px] text-red-400 ms-1">({completionPct}%)</span>
+            {analytics.completedCount}
+            <span className="text-[11px] text-slate-500">/{analytics.totalCount}</span>
+            <span className="text-[11px] text-red-400 ms-1">({analytics.completionPct}%)</span>
           </p>
         </div>
 
@@ -185,7 +120,7 @@ export default function ProfileStatsChart({
 
       {/* Recharts Visual Statistics Panel */}
       <div className="bg-[#07090E] border border-white/10 rounded-xl p-3.5">
-        <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <span className="text-xs font-semibold text-white">
             {language === "ar" ? "إحصائيات المشاهدة" : "Viewing Statistics"}
           </span>
@@ -194,7 +129,7 @@ export default function ProfileStatsChart({
             <button
               type="button"
               onClick={() => setChartTab("time")}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 chartTab === "time"
                   ? "bg-red-600 text-white"
                   : "text-slate-400 hover:text-white"
@@ -205,23 +140,38 @@ export default function ProfileStatsChart({
             </button>
             <button
               type="button"
-              onClick={() => setChartTab("progress")}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
-                chartTab === "progress"
+              onClick={() => setChartTab("types")}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                chartTab === "types"
                   ? "bg-red-600 text-white"
                   : "text-slate-400 hover:text-white"
               }`}
             >
               <BarChart3 className="w-3 h-3" />
-              <span>{language === "ar" ? "التقدم" : "Progress"}</span>
+              <span>{language === "ar" ? "الأنواع" : "Types"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartTab("duration")}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                chartTab === "duration"
+                  ? "bg-red-600 text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Timer className="w-3 h-3" />
+              <span>{language === "ar" ? "المدة" : "Duration"}</span>
             </button>
           </div>
         </div>
 
         <div className="w-full h-44" dir="ltr">
           {chartTab === "time" ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={dailyChartData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <AreaChart
+                data={analytics.dailyActivity}
+                margin={{ top: 8, right: 8, left: -20, bottom: 0 }}
+              >
                 <defs>
                   <linearGradient id="watchTimeFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#ef4444" stopOpacity={0.5} />
@@ -265,8 +215,8 @@ export default function ProfileStatsChart({
                 />
               </AreaChart>
             </ResponsiveContainer>
-          ) : (
-            <ResponsiveContainer width="100%" height="100%">
+          ) : chartTab === "types" ? (
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <BarChart data={categoryChartData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
                 <XAxis
@@ -291,18 +241,75 @@ export default function ProfileStatsChart({
                     fontSize: "12px",
                     color: "#f8fafc",
                   }}
-                  formatter={(_value: number, _name: string, props: { payload?: { done: number; total: number; pct: number } }) => {
+                  formatter={(
+                    _value: number,
+                    _name: string,
+                    props: { payload?: (typeof categoryChartData)[number] }
+                  ) => {
                     const p = props?.payload;
                     if (!p) return ["0%", ""];
                     return [
-                      `${p.done} / ${p.total} (${p.pct}%)`,
-                      language === "ar" ? "المكتمل" : "Completed",
+                      `${p.done}/${p.total} (${p.pct}%) · ${formatAnalyticsDuration(
+                        p.watchedMinutes,
+                        language
+                      )}`,
+                      language === "ar" ? "الإنجاز" : "Completed",
                     ];
                   }}
                 />
                 <Bar dataKey="pct" radius={[6, 6, 0, 0]} maxBarSize={38}>
                   {categoryChartData.map((entry, idx) => (
-                    <Cell key={`cell-${idx}`} fill={entry.color} />
+                    <Cell key={`cell-type-${idx}`} fill={entry.color} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <BarChart data={durationChartData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
+                <XAxis
+                  dataKey="name"
+                  tick={{ fill: "#94a3b8", fontSize: 10 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  domain={[0, 100]}
+                  tick={{ fill: "#64748b", fontSize: 10 }}
+                  axisLine={false}
+                  tickLine={false}
+                  unit="%"
+                />
+                <Tooltip
+                  cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                  contentStyle={{
+                    backgroundColor: "#0D111A",
+                    borderColor: "rgba(255,255,255,0.15)",
+                    borderRadius: "8px",
+                    fontSize: "12px",
+                    color: "#f8fafc",
+                  }}
+                  labelFormatter={(_label, payload) => payload?.[0]?.payload?.fullName || ""}
+                  formatter={(
+                    _value: number,
+                    _name: string,
+                    props: { payload?: (typeof durationChartData)[number] }
+                  ) => {
+                    const p = props?.payload;
+                    if (!p) return ["0%", ""];
+                    return [
+                      `${p.done}/${p.total} (${p.pct}%) · ${formatAnalyticsDuration(
+                        p.watchedMinutes,
+                        language
+                      )}`,
+                      language === "ar" ? "الإنجاز" : "Completed",
+                    ];
+                  }}
+                />
+                <Bar dataKey="pct" radius={[6, 6, 0, 0]} maxBarSize={38}>
+                  {durationChartData.map((entry, idx) => (
+                    <Cell key={`cell-dur-${idx}`} fill={entry.color} />
                   ))}
                 </Bar>
               </BarChart>

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
+import { User } from "firebase/auth";
 import { Episode, EpisodeRatingSummary, ImageLibraryItem } from "../types";
 import {
   extractDriveFileId,
@@ -32,6 +33,7 @@ import {
 import { getEpisodeWatchState } from "../lib/watchProgress";
 import { getVerifiedCloudUid, updateUserPreferencesInCloud } from "../lib/firestoreVault";
 import PersonalWatchNotesPanel from "./PersonalWatchNotesPanel";
+import PlayerCommentsPanel from "./PlayerCommentsPanel";
 import MoqtadaPlayerPanel from "./MoqtadaPlayerPanel";
 import { listServerMoqtadaItems, MoqtadaVideoItem } from "../lib/moqtadaStorage";
 import {
@@ -75,6 +77,8 @@ import {
   RotateCcw,
   RotateCw,
   Film,
+  SkipForward,
+  FastForward,
 } from "lucide-react";
 
 interface GoogleDrivePlayerProps {
@@ -92,6 +96,10 @@ interface GoogleDrivePlayerProps {
   onNext?: () => void;
   hasPrev?: boolean;
   hasNext?: boolean;
+  memberUser?: User | null;
+  isMemberSigningIn?: boolean;
+  onSignInGoogle?: () => Promise<boolean | void> | void;
+  canModerate?: boolean;
 }
 
 interface CapturedScreenshot {
@@ -123,6 +131,15 @@ const readStoredResolution = (): string => {
   }
 };
 
+const AUTO_NEXT_STORAGE_KEY = "conan_auto_next";
+const readStoredAutoNext = (): boolean => {
+  try {
+    return localStorage.getItem(AUTO_NEXT_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+};
+
 export default function GoogleDrivePlayer({
   item,
   collectionTitle,
@@ -138,6 +155,10 @@ export default function GoogleDrivePlayer({
   onNext,
   hasPrev = false,
   hasNext = false,
+  memberUser = null,
+  isMemberSigningIn = false,
+  onSignInGoogle,
+  canModerate = false,
 }: GoogleDrivePlayerProps) {
   const { language, phoneMode, togglePhoneMode } = useAppContext();
   const prefersReduced = useReducedMotion();
@@ -392,9 +413,66 @@ export default function GoogleDrivePlayer({
   const [seekFeedback, setSeekFeedback] = useState<{ delta: number; targetSeconds: number } | null>(
     null
   );
+  const [autoNextEnabled, setAutoNextEnabled] = useState<boolean>(readStoredAutoNext);
+  const [upNextCountdown, setUpNextCountdown] = useState<number | null>(null);
+  const [resumePromptSeconds, setResumePromptSeconds] = useState<number | null>(() =>
+    initialSeconds >= 10 && !itemWatchState.completed ? Math.round(initialSeconds) : null
+  );
+  const [moqtadaSeekRequest, setMoqtadaSeekRequest] = useState<{
+    seconds: number;
+    nonce: number;
+  } | null>(null);
+  const nativeVideoRef = useRef<HTMLVideoElement | null>(null);
   const seekDebounceRef = useRef<number | null>(null);
   const seekFeedbackTimerRef = useRef<number | null>(null);
   const moqtadaLastSyncRef = useRef(0);
+
+  const nextPlaylistItem = useMemo(() => {
+    if (!hasNext || playlist.length === 0) return null;
+    const idx = playlist.findIndex((p) => p.id === item.id);
+    if (idx >= 0 && idx + 1 < playlist.length) return playlist[idx + 1];
+    return null;
+  }, [hasNext, playlist, item.id]);
+
+  const toggleAutoNext = useCallback(() => {
+    setAutoNextEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(AUTO_NEXT_STORAGE_KEY, String(next));
+      } catch {
+        /* ignore storage errors */
+      }
+      toast.success(
+        next
+          ? language === "ar"
+            ? "تم تفعيل التشغيل التلقائي للحلقة التالية"
+            : "Auto-Play Next Episode enabled"
+          : language === "ar"
+          ? "تم إيقاف التشغيل التلقائي للحلقة التالية"
+          : "Auto-Play Next Episode paused"
+      );
+      return next;
+    });
+  }, [language]);
+
+  const handleVideoEnded = useCallback(() => {
+    if (autoNextEnabled && hasNext && onNext) {
+      setUpNextCountdown(5);
+    }
+  }, [autoNextEnabled, hasNext, onNext]);
+
+  useEffect(() => {
+    if (upNextCountdown === null) return;
+    if (upNextCountdown <= 0) {
+      setUpNextCountdown(null);
+      onNext?.();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setUpNextCountdown((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [upNextCountdown, onNext]);
 
   const handleMoqtadaProgress = useCallback(
     (currentSecs: number, durationSecs: number) => {
@@ -471,6 +549,11 @@ export default function GoogleDrivePlayer({
     setTrackedSeconds(startSecs);
     setAppliedSeekSeconds(null);
     setSeekFeedback(null);
+    setUpNextCountdown(null);
+    setMoqtadaSeekRequest(null);
+    setResumePromptSeconds(
+      startSecs >= 10 && !itemWatchState.completed ? Math.round(startSecs) : null
+    );
     if (seekDebounceRef.current) {
       window.clearTimeout(seekDebounceRef.current);
       seekDebounceRef.current = null;
@@ -480,6 +563,12 @@ export default function GoogleDrivePlayer({
       seekFeedbackTimerRef.current = null;
     }
   }, [item.id, playerEngine]);
+
+  useEffect(() => {
+    if (resumePromptSeconds === null) return;
+    const tId = window.setTimeout(() => setResumePromptSeconds(null), 15000);
+    return () => window.clearTimeout(tId);
+  }, [resumePromptSeconds]);
 
   useEffect(() => {
     return () => {
@@ -549,7 +638,15 @@ export default function GoogleDrivePlayer({
         playerEngine === "moqtada" ? "manual" : playerEngine
       );
 
-      if (playerEngine === "moqtada") return;
+      if (playerEngine === "moqtada") {
+        setMoqtadaSeekRequest({ seconds: clamped, nonce: Date.now() });
+        return;
+      }
+
+      if (useNativeVideo && nativeVideoRef.current) {
+        nativeVideoRef.current.currentTime = clamped;
+        return;
+      }
 
       if (isDrive && embedSrc && !useNativeVideo) {
         toast(
@@ -574,6 +671,14 @@ export default function GoogleDrivePlayer({
     },
     [seekToSeconds]
   );
+
+  const handleSkipIntro = useCallback(() => {
+    setResumePromptSeconds(null);
+    seekToSeconds(trackedSecondsRef.current + 85, 85);
+    toast.success(
+      language === "ar" ? "تم تخطي شارة البداية (+85 ثانية)" : "Skipped intro (+85s)"
+    );
+  }, [seekToSeconds, language]);
 
   const numberLabel = isMovie
     ? `${t(language, "movieLabel")} ${item.episodeNumber.toString().padStart(2, "0")}`
@@ -1699,7 +1804,10 @@ export default function GoogleDrivePlayer({
                   language={language}
                   playbackSpeed={playbackSpeed}
                   initialSeconds={itemWatchState.currentSeconds || 0}
+                  autoSeekOnLoad={false}
+                  externalSeekRequest={moqtadaSeekRequest}
                   onProgressTick={handleMoqtadaProgress}
+                  onEnded={handleVideoEnded}
                   phoneMode={phoneMode}
                 />
               ) : !hasAnySource || !(useNativeVideo ? nativeVideoSrc : resolvedEmbedSrc) ? (
@@ -1831,14 +1939,23 @@ export default function GoogleDrivePlayer({
                       </div>
                     ) : (
                       <video
+                        ref={nativeVideoRef}
                         key={`${nativeVideoSrc}-${frameNonce}`}
                         src={nativeVideoSrc}
                         controls
                         playsInline
                         autoPlay
                         preload="metadata"
+                        onLoadedMetadata={(e) => {
+                          e.currentTarget.playbackRate = playbackSpeed;
+                        }}
                         onLoadedData={() => setIsLoadingFrame(false)}
                         onCanPlay={() => setIsLoadingFrame(false)}
+                        onTimeUpdate={(e) => {
+                          const v = e.currentTarget;
+                          if (v.duration > 0) handleMoqtadaProgress(v.currentTime, v.duration);
+                        }}
+                        onEnded={handleVideoEnded}
                         onError={() => {
                           setIsLoadingFrame(false);
                           setDirectVideoError(true);
@@ -1928,7 +2045,111 @@ export default function GoogleDrivePlayer({
                   )}
                 </div>
               )}
+
+              {/* Up-Next Auto-Play Countdown Overlay */}
+              {upNextCountdown !== null && hasNext && onNext && (
+                <div className="absolute inset-x-3 bottom-3 sm:inset-auto sm:end-4 sm:bottom-4 z-30 sm:w-80 rounded-2xl bg-[#090D16]/94 backdrop-blur-xl border border-red-500/45 p-3.5 shadow-2xl space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-mono font-bold text-red-400 uppercase tracking-wider block">
+                        {language === "ar"
+                          ? `التالي تلقائياً خلال ${upNextCountdown}ث`
+                          : `Up Next in ${upNextCountdown}s`}
+                      </span>
+                      <p className="text-xs sm:text-sm font-bold text-white truncate mt-0.5">
+                        {nextPlaylistItem?.title || t(language, "nextItem")}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setUpNextCountdown(null)}
+                      aria-label={t(language, "close")}
+                      className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-red-500 transition-all duration-1000 ease-linear"
+                      style={{ width: `${Math.max(0, Math.min(100, (upNextCountdown / 5) * 100))}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      onClick={() => {
+                        setUpNextCountdown(null);
+                        onNext();
+                      }}
+                      className="flex-1 py-2 px-3 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>{language === "ar" ? "تشغيل الآن" : "Play Now"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUpNextCountdown(null)}
+                      className="py-2 px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 text-slate-200 text-xs font-semibold cursor-pointer"
+                    >
+                      {language === "ar" ? "إلغاء" : "Cancel"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
+
+            {/* Smart Resume Prompt Banner */}
+            {resumePromptSeconds !== null && resumePromptSeconds >= 10 && (
+              <div className={`${phoneMode ? "mx-3" : ""} mt-2.5 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500/15 via-[#0F1524] to-[#0B0F18] border border-amber-400/40 flex flex-wrap items-center justify-between gap-2.5 shadow-lg`}>
+                <div className="flex items-center gap-2 min-w-0">
+                  <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="text-xs font-bold text-white">
+                    {language === "ar"
+                      ? `هل تريد استئناف المشاهدة من ${formatTimestamp(resumePromptSeconds)}؟`
+                      : `Resume playback from ${formatTimestamp(resumePromptSeconds)}?`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    data-sfx="tab"
+                    onClick={() => {
+                      const target = resumePromptSeconds;
+                      setResumePromptSeconds(null);
+                      seekToSeconds(target, 0);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    <span>
+                      {language === "ar"
+                        ? `استئناف (${formatTimestamp(resumePromptSeconds)})`
+                        : `Resume (${formatTimestamp(resumePromptSeconds)})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResumePromptSeconds(null);
+                      seekToSeconds(0, 0);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 border border-white/10 text-slate-200 text-xs font-semibold cursor-pointer"
+                  >
+                    {language === "ar" ? "من البداية" : "Start Over"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setResumePromptSeconds(null)}
+                    aria-label={t(language, "close")}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Compact Drive Playback Mode & Rescue Strip (Desktop & Phone Mode) */}
             {hasAnySource && playerEngine !== "moqtada" && (
@@ -2160,6 +2381,35 @@ export default function GoogleDrivePlayer({
                       <span>{language === "ar" ? "+10 ث" : "+10s"}</span>
                       <RotateCw className="w-4 h-4 text-red-400 shrink-0" />
                     </motion.button>
+                  </div>
+
+                  {/* Quick Phone Actions: Skip Intro (+85s) & Auto-Next Toggle */}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      onClick={handleSkipIntro}
+                      className="flex-1 min-h-[36px] px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <FastForward className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>{language === "ar" ? "تخطي الشارة (+85ث)" : "Skip Intro (+85s)"}</span>
+                    </button>
+                    {onNext && (
+                      <button
+                        type="button"
+                        data-sfx="tab"
+                        aria-pressed={autoNextEnabled}
+                        onClick={toggleAutoNext}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                          autoNextEnabled
+                            ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
+                            : "bg-[#07090E] border-white/10 text-slate-400"
+                        }`}
+                      >
+                        <SkipForward className="w-3.5 h-3.5 shrink-0" />
+                        <span>{language === "ar" ? "التالي التلقائي" : "Auto Next"}</span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Server Switcher (Drive / MEGA / moqtada) + Prev/Next Episode Stepper */}
@@ -2471,7 +2721,7 @@ export default function GoogleDrivePlayer({
                       )}
                     </div>
                     <span className="truncate max-w-full">
-                      {language === "ar" ? "الملاحظات" : "Notes"}
+                      {language === "ar" ? "التعليقات" : "Comments"}
                     </span>
                   </button>
 
@@ -2826,6 +3076,33 @@ export default function GoogleDrivePlayer({
                         </span>
                       </a>
                     ))}
+
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      onClick={handleSkipIntro}
+                      className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-bold text-amber-200 hover:text-white bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FastForward className="w-3.5 h-3.5 text-amber-400" />
+                      <span>{language === "ar" ? "تخطي الشارة (+85ث)" : "Skip Intro (+85s)"}</span>
+                    </button>
+
+                    {onNext && (
+                      <button
+                        type="button"
+                        data-sfx="tab"
+                        aria-pressed={autoNextEnabled}
+                        onClick={toggleAutoNext}
+                        className={`inline-flex items-center gap-1.5 h-9 px-3 text-xs font-bold border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          autoNextEnabled
+                            ? "text-emerald-300 bg-emerald-500/15 border-emerald-400/40"
+                            : "text-slate-300 bg-[#07090E] border-white/10 hover:text-white"
+                        }`}
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                        <span>{language === "ar" ? "تشغيل تلقائي للتالي" : "Auto-Play Next"}</span>
+                      </button>
+                    )}
                   </div>
 
                   {(onPrev || onNext) && (
@@ -3013,6 +3290,20 @@ export default function GoogleDrivePlayer({
                     }`
                   );
                 }}
+              />
+            </div>
+            )}
+
+            {/* Episode / Movie Community Comments Panel */}
+            {(!phoneMode || activePhoneTab === "notes") && (
+            <div className={`mt-4 ${phoneMode ? "mx-3" : "mt-5"} bg-[#0B0F18] border border-white/10 rounded-xl p-4`}>
+              <PlayerCommentsPanel
+                episode={item}
+                language={language}
+                memberUser={memberUser}
+                isMemberSigningIn={isMemberSigningIn}
+                onSignInGoogle={onSignInGoogle}
+                canModerate={canModerate}
               />
             </div>
             )}

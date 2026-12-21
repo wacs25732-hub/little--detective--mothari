@@ -1,4 +1,5 @@
-import { useState, useMemo, useEffect, lazy, Suspense } from "react";
+import { useState, useMemo, useEffect, Suspense } from "react";
+import { lazyWithRetry } from "../lib/lazyWithRetry";
 import {
   CharacterAffiliation,
   CharacterNotableEpisode,
@@ -25,7 +26,7 @@ import {
   LayoutGrid,
 } from "lucide-react";
 
-const CharacterNetworkGraph = lazy(() => import("./CharacterNetworkGraph"));
+const CharacterNetworkGraph = lazyWithRetry(() => import("./CharacterNetworkGraph"));
 
 interface CharacterDirectoryProps {
   characters?: ConanCharacter[];

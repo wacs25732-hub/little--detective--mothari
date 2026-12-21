@@ -63,6 +63,10 @@ export default class ErrorBoundary extends React.Component<
     }
   }
 
+  handleReset = () => {
+    this.setState({ hasError: false, message: '', reloading: false });
+  };
+
   render() {
     if (this.state.hasError) {
       let friendlyMsg = 'حدث خطأ غير متوقع أثناء تشغيل المنصة أو مزامنة التخزين.';
@@ -96,14 +100,25 @@ export default class ErrorBoundary extends React.Component<
               {this.state.reloading ? 'جارٍ مزامنة التحديث...' : 'تنبيه في النظام أو المزامنة'}
             </h1>
             <p className="text-xs text-slate-300 leading-relaxed break-words">{friendlyMsg}</p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>إعادة تحميل الصفحة</span>
-            </button>
+            <div className="flex items-center justify-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>إعادة تحميل الصفحة</span>
+              </button>
+              {!this.state.reloading && (
+                <button
+                  type="button"
+                  onClick={this.handleReset}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer"
+                >
+                  <span>محاولة المتابعة</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       );

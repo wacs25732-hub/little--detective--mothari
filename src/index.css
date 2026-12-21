@@ -251,6 +251,78 @@
   box-shadow: 0 8px 24px -8px rgba(5, 150, 105, 0.65) !important;
 }
 
+/* ---- Little Detective Header Neon Brand Effects ---- */
+:root {
+  --brand-neon-primary: #ef4444;
+  --brand-neon-secondary: #38bdf8;
+  --brand-neon-glow-soft: rgba(239, 68, 68, 0.5);
+  --brand-neon-glow-outer: rgba(220, 38, 38, 0.28);
+  --brand-neon-cyan-soft: rgba(56, 189, 248, 0.45);
+}
+[data-accent="cobalt"] {
+  --brand-neon-primary: #60a5fa;
+  --brand-neon-secondary: #38bdf8;
+  --brand-neon-glow-soft: rgba(96, 165, 250, 0.55);
+  --brand-neon-glow-outer: rgba(37, 99, 235, 0.3);
+}
+[data-accent="amber"] {
+  --brand-neon-primary: #fbbf24;
+  --brand-neon-secondary: #f97316;
+  --brand-neon-glow-soft: rgba(251, 191, 36, 0.5);
+  --brand-neon-glow-outer: rgba(217, 119, 6, 0.3);
+}
+[data-accent="emerald"] {
+  --brand-neon-primary: #34d399;
+  --brand-neon-secondary: #22d3ee;
+  --brand-neon-glow-soft: rgba(52, 211, 153, 0.5);
+  --brand-neon-glow-outer: rgba(5, 150, 105, 0.3);
+}
+
+.brand-neon-emblem {
+  position: relative;
+  background: radial-gradient(circle at 30% 25%, rgba(56, 189, 248, 0.16), rgba(9, 13, 22, 0.96) 65%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 0 12px -1px var(--brand-neon-glow-soft),
+    0 0 24px -6px var(--brand-neon-glow-outer),
+    inset 0 0 10px -2px var(--brand-neon-cyan-soft);
+  transition: box-shadow 0.25s ease, transform 0.25s ease, border-color 0.25s ease;
+}
+
+.group:hover .brand-neon-emblem {
+  border-color: var(--brand-neon-primary);
+  box-shadow:
+    0 0 16px 0 var(--brand-neon-glow-soft),
+    0 0 32px -4px var(--brand-neon-glow-outer),
+    0 0 18px -6px var(--brand-neon-cyan-soft),
+    inset 0 0 14px -2px var(--brand-neon-cyan-soft);
+  transform: scale(1.04);
+}
+
+.brand-neon-title {
+  color: #ffffff;
+  text-shadow:
+    0 0 8px var(--brand-neon-glow-soft),
+    0 0 18px var(--brand-neon-glow-outer),
+    0 2px 10px rgba(0, 0, 0, 0.65);
+  transition: text-shadow 0.25s ease, color 0.25s ease;
+}
+
+.group:hover .brand-neon-title {
+  color: #fff5f5;
+  text-shadow:
+    0 0 10px var(--brand-neon-glow-soft),
+    0 0 24px var(--brand-neon-glow-soft),
+    0 0 38px var(--brand-neon-glow-outer);
+}
+
+.brand-neon-sub {
+  color: rgba(186, 230, 253, 0.9);
+  text-shadow:
+    0 0 8px var(--brand-neon-cyan-soft),
+    0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
 /* ---- Interaction polish & Glassmorphism ---- */
 html {
   scroll-behavior: smooth;

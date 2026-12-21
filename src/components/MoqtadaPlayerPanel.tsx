@@ -44,7 +44,10 @@ interface MoqtadaPlayerPanelProps {
   language: Language;
   playbackSpeed: number;
   initialSeconds?: number;
+  autoSeekOnLoad?: boolean;
+  externalSeekRequest?: { seconds: number; nonce: number } | null;
   onProgressTick?: (currentSeconds: number, durationSeconds: number) => void;
+  onEnded?: () => void;
   phoneMode: boolean;
 }
 
@@ -54,7 +57,10 @@ export default function MoqtadaPlayerPanel({
   language,
   playbackSpeed,
   initialSeconds = 0,
+  autoSeekOnLoad = true,
+  externalSeekRequest = null,
   onProgressTick,
+  onEnded,
   phoneMode,
 }: MoqtadaPlayerPanelProps) {
   const isAr = language === "ar";
@@ -194,6 +200,14 @@ export default function MoqtadaPlayerPanel({
       videoRef.current.playbackRate = playbackSpeed;
     }
   }, [playbackSpeed, playableSrc]);
+
+  // Apply explicit external seek commands (Resume / Start Over / Skip Intro / Bookmark jump)
+  useEffect(() => {
+    if (!externalSeekRequest || !videoRef.current) return;
+    const v = videoRef.current;
+    const maxSecs = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 99999;
+    v.currentTime = Math.max(0, Math.min(maxSecs, externalSeekRequest.seconds));
+  }, [externalSeekRequest]);
 
   const handleFilesSelected = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -554,6 +568,14 @@ export default function MoqtadaPlayerPanel({
               </button>
               <button
                 type="button"
+                onClick={() => seekBy(85)}
+                title={isAr ? "تخطي الشارة (+85 ث)" : "Skip Intro (+85s)"}
+                className="h-8 px-2 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 text-[10px] font-mono font-bold inline-flex items-center justify-center cursor-pointer"
+              >
+                {isAr ? "تخطي الشارة" : "+85s"}
+              </button>
+              <button
+                type="button"
                 onClick={() => subInputRef.current?.click()}
                 title={isAr ? "استيراد ترجمة SRT/VTT" : "Import SRT/VTT subtitle"}
                 className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer ${
@@ -612,7 +634,7 @@ export default function MoqtadaPlayerPanel({
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
                 v.playbackRate = playbackSpeed;
-                if (initialSeconds > 5 && initialSeconds < v.duration - 10) {
+                if (autoSeekOnLoad && initialSeconds > 5 && initialSeconds < v.duration - 10) {
                   v.currentTime = initialSeconds;
                 }
               }}
@@ -621,6 +643,9 @@ export default function MoqtadaPlayerPanel({
                 if (onProgressTick && v.duration > 0) {
                   onProgressTick(v.currentTime, v.duration);
                 }
+              }}
+              onEnded={() => {
+                onEnded?.();
               }}
               className="w-full h-full object-contain bg-black"
             >

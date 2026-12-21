@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
+import { lazyWithRetry } from "../lib/lazyWithRetry";
 import { createPortal } from "react-dom";
 import { ConanCharacter, Episode, ImageLibraryItem, TriviaDifficulty, TriviaQuestion } from "../types";
 import { Language, t } from "../lib/i18n";
@@ -8,16 +9,24 @@ import {
   playSuccessBell,
   playWrongTone,
 } from "../lib/conanSfx";
-import { getVerifiedCloudUid, updateUserPreferencesInCloud } from "../lib/firestoreVault";
+import {
+  CloudDetectiveLeaderboardEntry,
+  fetchDetectiveLeaderboard,
+  getVerifiedCloudUid,
+  syncDetectiveLeaderboardToCloud,
+  updateUserPreferencesInCloud,
+} from "../lib/firestoreVault";
 import {
   awardEventXp,
   EventsHubStats,
   getDetectiveHubRank,
+  mergeCloudEventsStats,
   readEventsHubStats,
 } from "./events/eventStats";
 import {
   ArrowLeft,
   ArrowRight,
+  AudioLines,
   Award,
   Brain,
   CheckCircle2,
@@ -26,9 +35,13 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Cloud,
   Crosshair,
+  Crown,
+  FileSearch,
   Flame,
   Gamepad2,
+  Glasses,
   Grid3X3,
   Heart,
   HelpCircle,
@@ -36,6 +49,7 @@ import {
   Lightbulb,
   ListOrdered,
   Play,
+  Radio,
   RefreshCw,
   Search,
   Shield,
@@ -44,20 +58,28 @@ import {
   Timer,
   Trophy,
   Type,
+  User as UserIcon,
   Users,
+  Watch,
+  Wrench,
   X,
   XCircle,
   Zap,
 } from "lucide-react";
 
-const CipherGame = lazy(() => import("./events/CipherGame"));
-const TrueFalseGame = lazy(() => import("./events/TrueFalseGame"));
-const WhoAmIGame = lazy(() => import("./events/WhoAmIGame"));
-const MemoryMatchGame = lazy(() => import("./events/MemoryMatchGame"));
-const WordGuessGame = lazy(() => import("./events/WordGuessGame"));
-const BlackOrgRadarGame = lazy(() => import("./events/BlackOrgRadarGame"));
-const TimelineOrderGame = lazy(() => import("./events/TimelineOrderGame"));
-const SequenceMemoryGame = lazy(() => import("./events/SequenceMemoryGame"));
+const CipherGame = lazyWithRetry(() => import("./events/CipherGame"));
+const TrueFalseGame = lazyWithRetry(() => import("./events/TrueFalseGame"));
+const WhoAmIGame = lazyWithRetry(() => import("./events/WhoAmIGame"));
+const MemoryMatchGame = lazyWithRetry(() => import("./events/MemoryMatchGame"));
+const WordGuessGame = lazyWithRetry(() => import("./events/WordGuessGame"));
+const BlackOrgRadarGame = lazyWithRetry(() => import("./events/BlackOrgRadarGame"));
+const TimelineOrderGame = lazyWithRetry(() => import("./events/TimelineOrderGame"));
+const SequenceMemoryGame = lazyWithRetry(() => import("./events/SequenceMemoryGame"));
+const CrimeCaseGame = lazyWithRetry(() => import("./events/CrimeCaseGame"));
+const AgasaSoccerGame = lazyWithRetry(() => import("./events/AgasaSoccerGame"));
+const StunWatchGame = lazyWithRetry(() => import("./events/StunWatchGame"));
+const VoiceBowtieGame = lazyWithRetry(() => import("./events/VoiceBowtieGame"));
+const AgasaGadgets3DViewport = lazyWithRetry(() => import("./events/AgasaGadgets3DViewport"));
 
 interface DetectiveQuizModalProps {
   open: boolean;
@@ -68,6 +90,7 @@ interface DetectiveQuizModalProps {
   imageLibrary?: ImageLibraryItem[];
   language: Language;
   phoneMode?: boolean;
+  initialSection?: "games" | "gadgets" | "leaderboard";
 }
 
 type EventGameId =
@@ -80,9 +103,13 @@ type EventGameId =
   | "word"
   | "radar"
   | "timeline"
-  | "sequence";
+  | "sequence"
+  | "case"
+  | "soccer"
+  | "watch"
+  | "bowtie";
 
-type HubCategory = "all" | "logic" | "characters" | "speed";
+type HubCategory = "all" | "gadgets" | "logic" | "characters" | "speed";
 
 type QuizStage = "setup" | "playing" | "finished";
 type QuizMode = "standard" | "blitz" | "survival";
@@ -274,6 +301,54 @@ const GAME_CATALOG: Array<{
   accent: string;
 }> = [
   {
+    id: "soccer",
+    category: "gadgets",
+    titleAr: "كرة أغاسا وحذاء القوة",
+    titleEn: "Agasa Power-Kick Soccer",
+    descAr: "صوّب بالكرة المطاطية وحذاء تعزيز القوة لإيقاف المجرمين بالارتداد الذكي",
+    descEn: "Aim & charge Power-Kick Shoes to stop culprits with ricochet shots",
+    badgeAr: "أداة أغاسا",
+    badgeEn: "Gadget",
+    icon: Zap,
+    accent: "from-red-600/30 to-amber-950/40 border-red-500/45 text-amber-300",
+  },
+  {
+    id: "watch",
+    category: "gadgets",
+    titleAr: "ساعة التخدير المخدرة",
+    titleEn: "Stun-Gun Wristwatch",
+    descAr: "افتح عدسة الساعة وتتبّع الهدف وأطلق إبرة التخدير بدقة عالية",
+    descEn: "Open the watch sight, track targets & fire tranquilizer darts",
+    badgeAr: "أداة أغاسا",
+    badgeEn: "Gadget",
+    icon: Watch,
+    accent: "from-sky-600/30 to-blue-950/40 border-sky-400/45 text-sky-300",
+  },
+  {
+    id: "bowtie",
+    category: "gadgets",
+    titleAr: "ربطة العنق المغيّرة للأصوات",
+    titleEn: "Voice-Changing Bowtie",
+    descAr: "اضبط التردد والنبرة الصوتية لمطابقة صوت الشخصية قبل كشف الجاني",
+    descEn: "Match vocal frequency waves to mimic iconic Conan characters",
+    badgeAr: "أداة أغاسا",
+    badgeEn: "Gadget",
+    icon: AudioLines,
+    accent: "from-rose-600/30 to-rose-950/40 border-rose-400/45 text-rose-300",
+  },
+  {
+    id: "case",
+    category: "logic",
+    titleAr: "قضية",
+    titleEn: "Crime Case",
+    descAr: "غرفة جريمة مغلقة فيها جثة ودلائل تفاعلية — حل القضية خلال 10 دقائق",
+    descEn: "Interactive locked-room crime scene with corpse, clues & 10-min timer",
+    badgeAr: "10 دقائق",
+    badgeEn: "10 Min",
+    icon: FileSearch,
+    accent: "from-rose-600/30 to-red-950/40 border-rose-500/45 text-rose-300",
+  },
+  {
     id: "quiz",
     category: "logic",
     titleAr: "اختبار المحقق",
@@ -392,12 +467,16 @@ export default function DetectiveQuizModal({
   imageLibrary = [],
   language,
   phoneMode = false,
+  initialSection = "games",
 }: DetectiveQuizModalProps) {
   const isAr = language === "ar";
   const [activeGame, setActiveGame] = useState<EventGameId>(episode ? "quiz" : "hub");
+  const [hubSection, setHubSection] = useState<"games" | "gadgets" | "leaderboard">(initialSection);
   const [hubCategory, setHubCategory] = useState<HubCategory>("all");
   const [hubStats, setHubStats] = useState<EventsHubStats>(() => readEventsHubStats());
   const [xpToast, setXpToast] = useState<string>("");
+  const [leaderboard, setLeaderboard] = useState<CloudDetectiveLeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
 
   // Quiz States
   const [stage, setStage] = useState<QuizStage>("setup");
@@ -427,6 +506,37 @@ export default function DetectiveQuizModal({
     }
   }, []);
 
+  const syncStatsAndRefreshLeaderboard = useCallback(
+    async (explicitStats?: EventsHubStats, explicitQuizBestPct?: number) => {
+      const currentStats = explicitStats ?? readEventsHubStats();
+      const quizBest = explicitQuizBestPct ?? readQuizStats().bestPct;
+      const uid = getVerifiedCloudUid();
+      setLeaderboardLoading(true);
+      try {
+        if (uid) {
+          const synced = await syncDetectiveLeaderboardToCloud({
+            totalXp: currentStats.totalXp,
+            gamesPlayed: currentStats.gamesPlayed,
+            bestStreak: currentStats.bestStreak,
+            casesSolved: currentStats.casesSolved,
+            quizBestPct: quizBest,
+          });
+          if (synced) {
+            const merged = mergeCloudEventsStats(synced);
+            setHubStats(merged);
+          }
+        }
+        const rows = await fetchDetectiveLeaderboard(25);
+        setLeaderboard(rows);
+      } catch {
+        /* non-blocking offline/auth fallback */
+      } finally {
+        setLeaderboardLoading(false);
+      }
+    },
+    []
+  );
+
   const handleReward = useCallback(
     (gameId: Exclude<EventGameId, "hub">, xp: number, gameScore: number, bestStreak = 0) => {
       const updated = awardEventXp(gameId, xp, gameScore, bestStreak);
@@ -436,8 +546,10 @@ export default function DetectiveQuizModal({
         if (xpToastRef.current !== null) window.clearTimeout(xpToastRef.current);
         xpToastRef.current = window.setTimeout(() => setXpToast(""), 2400);
       }
+      const quizBest = Math.max(readQuizStats().bestPct, gameId === "quiz" ? Math.round(gameScore) : 0);
+      void syncStatsAndRefreshLeaderboard(updated, quizBest);
     },
-    []
+    [syncStatsAndRefreshLeaderboard]
   );
 
   // Notify shell to hide site rights footer + lock background scroll while open
@@ -456,12 +568,15 @@ export default function DetectiveQuizModal({
 
   useEffect(() => {
     if (!open) return;
-    setHubStats(readEventsHubStats());
+    const latestStats = readEventsHubStats();
+    setHubStats(latestStats);
+    setHubSection(initialSection);
     setActiveGame(episode ? "quiz" : "hub");
     setStage("setup");
     setShowReview(false);
     clearAutoAdvance();
-  }, [open, episode?.id, clearAutoAdvance]);
+    void syncStatsAndRefreshLeaderboard(latestStats, readQuizStats().bestPct);
+  }, [open, episode?.id, initialSection, clearAutoAdvance, syncStatsAndRefreshLeaderboard]);
 
   const updatePref = useCallback(
     <K extends keyof QuizPreferences>(key: K, value: QuizPreferences[K]) => {
@@ -822,7 +937,7 @@ export default function DetectiveQuizModal({
         className={`w-full bg-[#0B0F18] border border-white/15 shadow-2xl overflow-hidden flex flex-col relative ${
           phoneMode
             ? "md:max-w-[440px] max-h-[94dvh] rounded-t-3xl rounded-b-none pb-safe mobile-sheet-up"
-            : activeGame === "hub"
+            : activeGame === "hub" || activeGame === "case"
             ? "sm:max-w-4xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl pb-safe modal-pop"
             : "sm:max-w-2xl max-h-[94dvh] sm:max-h-[90vh] rounded-t-3xl sm:rounded-2xl pb-safe modal-pop"
         }`}
@@ -876,9 +991,13 @@ export default function DetectiveQuizModal({
               </div>
               <h2 className="text-base sm:text-lg font-bold text-white truncate mt-0.5">
                 {activeGame === "hub"
-                  ? isAr
-                    ? "9 ألعاب وتحديات ممتعة في عالم كونان"
-                    : "9 Fun Detective Conan Mini-Games"
+                  ? hubSection === "gadgets"
+                    ? isAr
+                      ? "مختبر أدوات التحري · اختراعات الدكتور أغاسا"
+                      : "Detective Gadgets · Dr. Agasa's Lab"
+                    : isAr
+                    ? `${GAME_CATALOG.length} لعبة وتحدي ممتع في عالم كونان`
+                    : `${GAME_CATALOG.length} Detective Conan Mini-Games`
                   : isAr
                   ? currentGameMeta?.titleAr || t(language, "detectiveQuiz")
                   : currentGameMeta?.titleEn || t(language, "detectiveQuiz")}
@@ -913,8 +1032,10 @@ export default function DetectiveQuizModal({
           </div>
         </div>
 
-        {/* ============= HUB LOBBY (ALL 9 GAMES) ============= */}
-        {activeGame === "hub" && (
+        {/* ============= HUB LOBBY (10 GAMES + GLOBAL LEADERBOARD) ============= */}
+        {activeGame === "hub" && (() => {
+          const verifiedUid = getVerifiedCloudUid();
+          return (
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
             {/* Player XP & Rank Card */}
             <div className="rounded-2xl bg-gradient-to-br from-[#0F1627] to-[#080B12] border border-white/12 p-4 space-y-3">
@@ -924,10 +1045,30 @@ export default function DetectiveQuizModal({
                     <Trophy className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[11px] text-slate-400">
-                      {isAr ? "رتبة المتحري الحالية" : "Detective Rank"}
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-slate-400">
+                        {isAr ? "رتبة المتحري الحالية" : "Detective Rank"}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold ${
+                          verifiedUid
+                            ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
+                            : "bg-white/5 border-white/10 text-slate-400"
+                        }`}
+                      >
+                        <Cloud className="w-3 h-3 shrink-0" />
+                        <span>
+                          {verifiedUid
+                            ? isAr
+                              ? "متزامن سحابياً"
+                              : "Cloud Synced"
+                            : isAr
+                            ? "حفظ محلي"
+                            : "Local Only"}
+                        </span>
+                      </span>
                     </div>
-                    <div className="text-sm sm:text-base font-bold text-white truncate">
+                    <div className="text-sm sm:text-base font-bold text-white truncate mt-0.5">
                       {rankInfo.title}
                     </div>
                   </div>
@@ -937,6 +1078,10 @@ export default function DetectiveQuizModal({
                   <div className="text-center">
                     <div className="text-amber-300 font-extrabold text-sm">{hubStats.totalXp}</div>
                     <div className="text-[10px] text-slate-400">XP</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-rose-300 font-bold text-sm">{hubStats.casesSolved}</div>
+                    <div className="text-[10px] text-slate-400">{isAr ? "قضية" : "Cases"}</div>
                   </div>
                   <div className="text-center">
                     <div className="text-white font-bold text-sm">{hubStats.gamesPlayed}</div>
@@ -965,88 +1110,444 @@ export default function DetectiveQuizModal({
               </div>
             </div>
 
-            {/* Category Filter Pills */}
-            <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar pb-0.5">
-              {(
-                [
-                  { key: "all", label: isAr ? `الكل (${GAME_CATALOG.length})` : `All (${GAME_CATALOG.length})` },
-                  { key: "logic", label: isAr ? "ذكاء وألغاز" : "Logic & Puzzles" },
-                  { key: "characters", label: isAr ? "شخصيات وذاكرة" : "Cast & Memory" },
-                  { key: "speed", label: isAr ? "سرعة ورد فعل" : "Speed & Reflex" },
-                ] as const
-              ).map((cat) => (
-                <button
-                  key={cat.key}
-                  type="button"
-                  onClick={() => setHubCategory(cat.key)}
-                  className={`px-3.5 min-h-[38px] rounded-xl text-xs font-bold border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    hubCategory === cat.key
-                      ? "bg-red-600 border-red-400/60 text-white"
-                      : "bg-[#07090E] border-white/10 text-slate-300 hover:bg-white/[0.06]"
+            {/* Hub Section Switcher: Games vs Detective Gadgets vs Global Leaderboard */}
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#07090E] border border-white/10">
+              <button
+                type="button"
+                data-sfx="tab"
+                onClick={() => setHubSection("games")}
+                className={`min-h-[40px] px-2.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  hubSection === "games"
+                    ? "bg-red-600 text-white shadow"
+                    : "text-slate-300 hover:text-white hover:bg-white/[0.04]"
+                }`}
+              >
+                <Gamepad2 className="w-4 h-4 shrink-0" />
+                <span className="truncate">{isAr ? `الفعاليات (${GAME_CATALOG.length})` : `Events (${GAME_CATALOG.length})`}</span>
+              </button>
+              <button
+                type="button"
+                data-sfx="tab"
+                onClick={() => setHubSection("gadgets")}
+                className={`min-h-[40px] px-2.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  hubSection === "gadgets"
+                    ? "bg-sky-600 text-white shadow"
+                    : "text-slate-300 hover:text-white hover:bg-white/[0.04]"
+                }`}
+              >
+                <Wrench className="w-4 h-4 shrink-0" />
+                <span className="truncate">{isAr ? "أدوات التحري" : "Gadgets Lab"}</span>
+              </button>
+              <button
+                type="button"
+                data-sfx="tab"
+                onClick={() => {
+                  setHubSection("leaderboard");
+                  void syncStatsAndRefreshLeaderboard();
+                }}
+                className={`min-h-[40px] px-2.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  hubSection === "leaderboard"
+                    ? "bg-amber-600 text-white shadow"
+                    : "text-slate-300 hover:text-white hover:bg-white/[0.04]"
+                }`}
+              >
+                <Crown className="w-4 h-4 shrink-0" />
+                <span className="truncate">{isAr ? "المتصدرون" : "Leaderboard"}</span>
+              </button>
+            </div>
+
+            {hubSection === "gadgets" ? (
+              <div className="space-y-4">
+                {/* Interactive 3D Watch & Bowtie Workbench */}
+                <Suspense
+                  fallback={
+                    <div className="h-[330px] sm:h-[390px] rounded-2xl bg-[#050811] border border-sky-400/25 flex items-center justify-center">
+                      <div className="w-8 h-8 border-2 border-sky-400 border-t-transparent rounded-full animate-spin" />
+                    </div>
+                  }
+                >
+                  <AgasaGadgets3DViewport
+                    language={language}
+                    initialFocus="both"
+                    onSelectGame={(gameId) => openGame(gameId)}
+                  />
+                </Suspense>
+
+                <div className="rounded-2xl bg-gradient-to-br from-sky-950/35 via-[#090E18] to-[#07090E] border border-sky-400/25 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <h3 className="text-sm sm:text-base font-bold text-white">
+                      {isAr ? "حقيبة أدوات الدكتور هيروشي أغاسا" : "Dr. Hiroshi Agasa's Gadget Arsenal"}
+                    </h3>
+                    <p className="text-xs text-slate-300">
+                      {isAr
+                        ? "جرّب أشهر اختراعات كونان التفاعلية واجمع نقاط XP لترقية رتبتك في لوحة المتصدرين."
+                        : "Play interactive mini-games powered by Conan's signature inventions and earn XP."}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Playable Core Gadgets */}
+                <div className={`grid gap-3 ${phoneMode ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-3"}`}>
+                  {(
+                    [
+                      {
+                        id: "soccer",
+                        titleAr: "حزام الكرة الخارقة + حذاء القوة",
+                        titleEn: "Power-Kick Shoes & Soccer Belt",
+                        specAr: "ارتداد الجدران ×2 · شحن قوة الركلة",
+                        specEn: "Bank-shot x2 · Variable Kick Power",
+                        descAr: "أوقف المجرمين الهاربين بركلات كهربائية ارتدادية دون إصابة الحلفاء.",
+                        descEn: "Launch super-charged soccer shots off alley walls to stop culprits.",
+                        icon: Zap,
+                        accent: "from-red-600/25 to-amber-950/35 border-red-400/45 text-amber-300",
+                        btnClass: "bg-red-600 hover:bg-red-500",
+                      },
+                      {
+                        id: "watch",
+                        titleAr: "ساعة اليد المخدرة",
+                        titleEn: "Stun-Gun Wristwatch",
+                        specAr: "عدسة ليزر · إبر تخدير صامتة",
+                        specEn: "Laser Sight · Tranquilizer Darts",
+                        descAr: "افتح غطاء الساعة وصوّب على نقطة التخدير الذهبية لتنويم الهدف.",
+                        descEn: "Flip open the watch glass and land precision sleep shots.",
+                        icon: Watch,
+                        accent: "from-sky-600/25 to-blue-950/35 border-sky-400/45 text-sky-300",
+                        btnClass: "bg-sky-600 hover:bg-sky-500",
+                      },
+                      {
+                        id: "bowtie",
+                        titleAr: "ربطة العنق المغيّرة للأصوات",
+                        titleEn: "Voice-Changing Bowtie",
+                        specAr: "موجة صوتية حية · 5 أصوات أيقونية",
+                        specEn: "Live Oscilloscope · 5 Character Voices",
+                        descAr: "اضبط التردد والنبرة لتقليد صوت كوغورو أو سينشي أو أغاسا بنسبة تطابق عالية.",
+                        descEn: "Tune Hz dial & resonance band to match Kogoro or Shinichi's wave.",
+                        icon: AudioLines,
+                        accent: "from-rose-600/25 to-rose-950/35 border-rose-400/45 text-rose-300",
+                        btnClass: "bg-rose-600 hover:bg-rose-500",
+                      },
+                    ] as const
+                  ).map((tool) => {
+                    const Icon = tool.icon;
+                    const best = hubStats.gameBest[tool.id];
+                    return (
+                      <div
+                        key={tool.id}
+                        className="rounded-2xl bg-[#07090E] border border-white/12 p-4 flex flex-col justify-between gap-3.5"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div
+                              className={`w-11 h-11 rounded-xl bg-gradient-to-br border flex items-center justify-center shrink-0 ${tool.accent}`}
+                            >
+                              <Icon className="w-5 h-5" />
+                            </div>
+                            <span className="text-[11px] font-mono text-amber-300 tabular-nums">
+                              {typeof best === "number" && best > 0
+                                ? `${isAr ? "أفضل:" : "Best:"} ${best}`
+                                : isAr
+                                ? "جاهزة للتجربة"
+                                : "Ready"}
+                            </span>
+                          </div>
+                          <div>
+                            <h4 className="text-sm font-bold text-white">
+                              {isAr ? tool.titleAr : tool.titleEn}
+                            </h4>
+                            <div className="text-[11px] text-slate-400 mt-0.5">
+                              {isAr ? tool.specAr : tool.specEn}
+                            </div>
+                            <p className="text-xs text-slate-300 mt-2 leading-relaxed">
+                              {isAr ? tool.descAr : tool.descEn}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-sfx="deduction"
+                          onClick={() => openGame(tool.id)}
+                          className={`w-full min-h-[42px] px-4 rounded-xl ${tool.btnClass} text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          <span>{isAr ? "العب بهذه الأداة" : "Play with Gadget"}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Complementary Field Gadgets linked to Arcade Training */}
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-slate-300">
+                    {isAr ? "أدوات ميدانية مساندة وتدريبات مرتبطة" : "Field Gadgets & Linked Drills"}
+                  </div>
+                  <div className={`grid gap-2.5 ${phoneMode ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-3"}`}>
+                    {(
+                      [
+                        {
+                          targetGame: "radar" as const,
+                          titleAr: "نظارة التتبع الجنائية",
+                          titleEn: "Criminal Tracking Glasses",
+                          subAr: "تتبّع إشارات المنظمة السوداء على الرادار",
+                          subEn: "Track Black Org signals on the live radar",
+                          icon: Glasses,
+                        },
+                        {
+                          targetGame: "sequence" as const,
+                          titleAr: "شارة المتحرين الصغار",
+                          titleEn: "Detective Boys Badge",
+                          subAr: "تدريب إشارات الشفرة الضوئية اللاسلكية",
+                          subEn: "Wireless signal light sequence training",
+                          icon: Radio,
+                        },
+                        {
+                          targetGame: "case" as const,
+                          titleAr: "ساعة الكشاف ومسرح الجريمة",
+                          titleEn: "Flashlight & Crime Scene Kit",
+                          subAr: "افحص غرفة الجريمة واجمع الدلائل في 10 دقائق",
+                          subEn: "Inspect locked crime scene in 10 minutes",
+                          icon: FileSearch,
+                        },
+                      ] as const
+                    ).map((extra) => {
+                      const Icon = extra.icon;
+                      return (
+                        <button
+                          key={extra.titleEn}
+                          type="button"
+                          onClick={() => openGame(extra.targetGame)}
+                          className="text-start rounded-xl bg-[#07090E] hover:bg-white/[0.04] border border-white/10 hover:border-sky-400/40 p-3 flex items-center gap-3 transition-colors cursor-pointer"
+                        >
+                          <div className="w-9 h-9 rounded-lg bg-white/5 border border-white/10 text-sky-300 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-bold text-white truncate">
+                              {isAr ? extra.titleAr : extra.titleEn}
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                              {isAr ? extra.subAr : extra.subEn}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            ) : hubSection === "games" ? (
+              <>
+                {/* Category Filter Tabs */}
+                <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar pb-0.5">
+                  {(
+                    [
+                      { key: "all", label: isAr ? `الكل (${GAME_CATALOG.length})` : `All (${GAME_CATALOG.length})` },
+                      { key: "gadgets", label: isAr ? "أدوات أغاسا" : "Agasa Gadgets" },
+                      { key: "logic", label: isAr ? "ذكاء وألغاز" : "Logic & Puzzles" },
+                      { key: "characters", label: isAr ? "شخصيات وذاكرة" : "Cast & Memory" },
+                      { key: "speed", label: isAr ? "سرعة ورد فعل" : "Speed & Reflex" },
+                    ] as const
+                  ).map((cat) => (
+                    <button
+                      key={cat.key}
+                      type="button"
+                      onClick={() => setHubCategory(cat.key)}
+                      className={`px-3.5 min-h-[38px] rounded-xl text-xs font-bold border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        hubCategory === cat.key
+                          ? "bg-red-600 border-red-400/60 text-white"
+                          : "bg-[#07090E] border-white/10 text-slate-300 hover:bg-white/[0.06]"
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Games Grid */}
+                <div
+                  className={`grid gap-3 ${
+                    phoneMode ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
                   }`}
                 >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
+                  {filteredCatalog.map((game) => {
+                    const Icon = game.icon;
+                    const best = hubStats.gameBest[game.id];
+                    return (
+                      <button
+                        key={game.id}
+                        type="button"
+                        onClick={() => openGame(game.id)}
+                        className="group text-start rounded-2xl bg-[#07090E] hover:bg-white/[0.04] border border-white/10 hover:border-red-500/45 p-4 flex flex-col justify-between gap-3 transition-all cursor-pointer active:scale-[0.99]"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div
+                              className={`w-11 h-11 rounded-xl bg-gradient-to-br border flex items-center justify-center shrink-0 ${game.accent}`}
+                            >
+                              <Icon className="w-5 h-5" />
+                            </div>
+                            <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-[10px] font-bold text-slate-300">
+                              {isAr ? game.badgeAr : game.badgeEn}
+                            </span>
+                          </div>
 
-            {/* Games Grid */}
-            <div
-              className={`grid gap-3 ${
-                phoneMode ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
-              }`}
-            >
-              {filteredCatalog.map((game) => {
-                const Icon = game.icon;
-                const best = hubStats.gameBest[game.id];
-                return (
-                  <button
-                    key={game.id}
-                    type="button"
-                    onClick={() => openGame(game.id)}
-                    className="group text-start rounded-2xl bg-[#07090E] hover:bg-white/[0.04] border border-white/10 hover:border-red-500/45 p-4 flex flex-col justify-between gap-3 transition-all cursor-pointer active:scale-[0.99]"
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div
-                          className={`w-11 h-11 rounded-xl bg-gradient-to-br border flex items-center justify-center shrink-0 ${game.accent}`}
-                        >
-                          <Icon className="w-5 h-5" />
+                          <div>
+                            <h3 className="text-sm font-bold text-white group-hover:text-red-300 transition-colors">
+                              {isAr ? game.titleAr : game.titleEn}
+                            </h3>
+                            <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                              {isAr ? game.descAr : game.descEn}
+                            </p>
+                          </div>
                         </div>
-                        <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-[10px] font-bold text-slate-300">
-                          {isAr ? game.badgeAr : game.badgeEn}
-                        </span>
-                      </div>
 
-                      <div>
-                        <h3 className="text-sm font-bold text-white group-hover:text-red-300 transition-colors">
-                          {isAr ? game.titleAr : game.titleEn}
-                        </h3>
-                        <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                          {isAr ? game.descAr : game.descEn}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="pt-2.5 border-t border-white/[0.07] flex items-center justify-between text-[11px]">
-                      <span className="font-mono text-amber-300 tabular-nums">
-                        {typeof best === "number" && best > 0
-                          ? `${isAr ? "أفضل:" : "Best:"} ${best}${game.id === "quiz" ? "%" : ""}`
-                          : isAr
-                          ? "جديدة · العب الآن"
-                          : "New · Play"}
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-bold text-red-400 group-hover:text-red-300">
-                        <span>{isAr ? "ابدأ" : "Play"}</span>
-                        {isAr ? <ChevronLeft className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                      </span>
-                    </div>
+                        <div className="pt-2.5 border-t border-white/[0.07] flex items-center justify-between text-[11px]">
+                          <span className="font-mono text-amber-300 tabular-nums">
+                            {typeof best === "number" && best > 0
+                              ? `${isAr ? "أفضل:" : "Best:"} ${best}${game.id === "quiz" ? "%" : ""}`
+                              : isAr
+                              ? "جديدة · العب الآن"
+                              : "New · Play"}
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-bold text-red-400 group-hover:text-red-300">
+                            <span>{isAr ? "ابدأ" : "Play"}</span>
+                            {isAr ? <ChevronLeft className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">
+                      {isAr ? "أفضل المحققين على مستوى المنصة" : "Top Detectives Across the Platform"}
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {verifiedUid
+                        ? isAr
+                          ? "تتم مزامنة نقاط XP والقضايا المحلولة تلقائياً مع حسابك."
+                          : "Your XP and solved cases sync automatically to your account."
+                        : isAr
+                        ? "سجّل دخولك بحساب Google من الأعلى لمزامنة نقاطك والظهور في الترتيب العالمي."
+                        : "Sign in with Google from the header to sync your XP and join the global board."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={leaderboardLoading}
+                    onClick={() => void syncStatsAndRefreshLeaderboard()}
+                    className="min-h-[36px] px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${leaderboardLoading ? "animate-spin" : ""}`} />
+                    <span>{isAr ? "تحديث" : "Refresh"}</span>
                   </button>
-                );
-              })}
-            </div>
+                </div>
+
+                {leaderboardLoading && leaderboard.length === 0 ? (
+                  <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs">
+                    <div className="w-7 h-7 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
+                    <span>{isAr ? "جاري تحميل لوحة المتصدرين..." : "Loading global leaderboard..."}</span>
+                  </div>
+                ) : leaderboard.length === 0 ? (
+                  <div className="rounded-2xl bg-[#07090E] border border-white/10 p-8 text-center space-y-2">
+                    <Crown className="w-8 h-8 text-amber-400/70 mx-auto" />
+                    <p className="text-sm font-bold text-white">
+                      {isAr ? "لوحة المتصدرين بانتظار أول محقق!" : "Be the first detective on the board!"}
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      {isAr
+                        ? "حل قضية أو أكمل فعالية بحساب Google المسجل ليظهر اسمك في الصدارة."
+                        : "Solve a crime case or finish an event while signed in to claim Rank #1."}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {leaderboard.map((entry, idx) => {
+                      const rankNum = idx + 1;
+                      const isMe = Boolean(verifiedUid && entry.uid === verifiedUid);
+                      const entryRank = getDetectiveHubRank(entry.totalXp, isAr);
+                      const medalClass =
+                        rankNum === 1
+                          ? "bg-amber-500/20 border-amber-400/60 text-amber-300"
+                          : rankNum === 2
+                          ? "bg-slate-300/20 border-slate-300/50 text-slate-200"
+                          : rankNum === 3
+                          ? "bg-orange-500/20 border-orange-400/50 text-orange-300"
+                          : "bg-white/5 border-white/10 text-slate-400";
+
+                      return (
+                        <div
+                          key={entry.uid}
+                          className={`rounded-xl border p-3 flex items-center justify-between gap-3 ${
+                            isMe
+                              ? "bg-red-600/12 border-red-500/45 shadow-sm"
+                              : "bg-[#07090E] border-white/10"
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div
+                              className={`w-8 h-8 rounded-lg border font-mono text-xs font-extrabold flex items-center justify-center shrink-0 ${medalClass}`}
+                            >
+                              {rankNum <= 3 ? <Crown className="w-4 h-4" /> : `#${rankNum}`}
+                            </div>
+                            {entry.photoURL ? (
+                              <img
+                                src={entry.photoURL}
+                                alt={entry.displayName}
+                                referrerPolicy="no-referrer"
+                                className="w-9 h-9 rounded-full object-cover border border-white/15 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-slate-300 shrink-0">
+                                <UserIcon className="w-4 h-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span dir="auto" className="text-xs sm:text-sm font-bold text-white truncate">
+                                  {entry.displayName}
+                                </span>
+                                {isMe && (
+                                  <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-bold shrink-0">
+                                    {isAr ? "أنت" : "YOU"}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                                {entryRank.title}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3 sm:gap-4 text-xs font-mono tabular-nums shrink-0">
+                            <div className="text-center hidden sm:block">
+                              <div className="text-rose-300 font-bold">{entry.casesSolved}</div>
+                              <div className="text-[9px] text-slate-500">{isAr ? "قضية" : "Cases"}</div>
+                            </div>
+                            <div className="text-center hidden sm:block">
+                              <div className="text-emerald-300 font-bold">{entry.bestStreak}</div>
+                              <div className="text-[9px] text-slate-500">{isAr ? "سلسلة" : "Streak"}</div>
+                            </div>
+                            <div className="text-end">
+                              <div className="text-amber-300 font-extrabold text-sm">{entry.totalXp}</div>
+                              <div className="text-[9px] text-slate-500">XP</div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-        )}
+          );
+        })()}
 
         {/* ============= LAZY MINI-GAMES ============= */}
         {activeGame !== "hub" && activeGame !== "quiz" && (
@@ -1110,6 +1611,33 @@ export default function DetectiveQuizModal({
                 <SequenceMemoryGame
                   language={language}
                   onComplete={(xp, sc, st) => handleReward("sequence", xp, sc, st)}
+                />
+              )}
+              {activeGame === "case" && (
+                <CrimeCaseGame
+                  language={language}
+                  phoneMode={phoneMode}
+                  onComplete={(xp, sc, st) => handleReward("case", xp, sc, st)}
+                />
+              )}
+              {activeGame === "soccer" && (
+                <AgasaSoccerGame
+                  language={language}
+                  phoneMode={phoneMode}
+                  onComplete={(xp, sc, st) => handleReward("soccer", xp, sc, st)}
+                />
+              )}
+              {activeGame === "watch" && (
+                <StunWatchGame
+                  language={language}
+                  phoneMode={phoneMode}
+                  onComplete={(xp, sc, st) => handleReward("watch", xp, sc, st)}
+                />
+              )}
+              {activeGame === "bowtie" && (
+                <VoiceBowtieGame
+                  language={language}
+                  onComplete={(xp, sc, st) => handleReward("bowtie", xp, sc, st)}
                 />
               )}
             </Suspense>

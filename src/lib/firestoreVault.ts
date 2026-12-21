@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -151,6 +152,16 @@ function sanitizeLocalProfilePrefs(): {
   return { phoneMode, language, preferredPlayer, quizBestPct, quizzesCompleted };
 }
 
+const ensuredParentUids = new Set<string>();
+
+async function ensureParentUserIfNeeded(uid: string): Promise<boolean> {
+  if (ensuredParentUids.has(uid)) return true;
+  const user = auth.currentUser;
+  if (!user || user.uid !== uid || !user.emailVerified) return false;
+  const profile = await ensureUserProfileDoc(user);
+  return Boolean(profile);
+}
+
 export async function ensureUserProfileDoc(user: User): Promise<CloudUserProfile | null> {
   if (!user || !user.emailVerified || !isValidBlueprintId(user.uid)) {
     return null;
@@ -192,6 +203,7 @@ export async function ensureUserProfileDoc(user: User): Promise<CloudUserProfile
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, userPath);
     }
+    ensuredParentUids.add(user.uid);
     return newProfile;
   }
 
@@ -242,6 +254,7 @@ export async function ensureUserProfileDoc(user: User): Promise<CloudUserProfile
     }
   }
 
+  ensuredParentUids.add(user.uid);
   return profile;
 }
 
@@ -363,6 +376,8 @@ export async function syncEpisodeStateToCloud(
   }
 ): Promise<void> {
   if (!isValidBlueprintId(uid) || !isValidBlueprintId(episodeId)) return;
+  const hasParent = await ensureParentUserIfNeeded(uid);
+  if (!hasParent) return;
   const docPath = `users/${uid}/episodeStates/${episodeId}`;
   const ref = doc(db, 'users', uid, 'episodeStates', episodeId);
 
@@ -376,20 +391,30 @@ export async function syncEpisodeStateToCloud(
     updatedAt: serverTimestamp(),
   };
 
+  let existingSnap;
   try {
-    const existingSnap = await getDoc(ref);
-    if (existingSnap.exists()) {
+    existingSnap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+
+  if (existingSnap.exists()) {
+    try {
       await updateDoc(ref, payload);
-    } else {
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+  } else {
+    try {
       await setDoc(ref, {
         ownerId: uid,
         episodeId,
         ...payload,
         createdAt: serverTimestamp(),
       });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, docPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, docPath);
   }
 }
 
@@ -400,21 +425,33 @@ export async function syncBookmarkToCloud(
   if (!isValidBlueprintId(uid) || !isValidBlueprintId(bookmark.id) || !isValidBlueprintId(bookmark.episodeId)) {
     return;
   }
+  const hasParent = await ensureParentUserIfNeeded(uid);
+  if (!hasParent) return;
   const cleanLabel = bookmark.label.trim().slice(0, BLUEPRINT_MAX_LABEL);
   if (!cleanLabel) return;
 
   const docPath = `users/${uid}/bookmarks/${bookmark.id}`;
   const ref = doc(db, 'users', uid, 'bookmarks', bookmark.id);
 
+  let existingSnap;
   try {
-    const existingSnap = await getDoc(ref);
-    if (existingSnap.exists()) {
+    existingSnap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+
+  if (existingSnap.exists()) {
+    try {
       await updateDoc(ref, {
         seconds: clampInt(bookmark.seconds, 0, BLUEPRINT_MAX_SECONDS),
         label: cleanLabel,
         updatedAt: serverTimestamp(),
       });
-    } else {
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+  } else {
+    try {
       await setDoc(ref, {
         ownerId: uid,
         bookmarkId: bookmark.id,
@@ -424,9 +461,9 @@ export async function syncBookmarkToCloud(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, docPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, docPath);
   }
 }
 
@@ -466,12 +503,20 @@ export async function syncWatchNoteToCloud(
       ? clampInt(note.timestampSeconds, 0, BLUEPRINT_MAX_SECONDS)
       : -1;
 
+  const hasParent = await ensureParentUserIfNeeded(uid);
+  if (!hasParent) return;
   const docPath = `users/${uid}/watchNotes/${note.id}`;
   const ref = doc(db, 'users', uid, 'watchNotes', note.id);
 
+  let existingSnap;
   try {
-    const existingSnap = await getDoc(ref);
-    if (existingSnap.exists()) {
+    existingSnap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+
+  if (existingSnap.exists()) {
+    try {
       await updateDoc(ref, {
         category: cleanCategory,
         title: cleanTitle,
@@ -479,7 +524,11 @@ export async function syncWatchNoteToCloud(
         timestampSeconds: cleanTs,
         updatedAt: serverTimestamp(),
       });
-    } else {
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+  } else {
+    try {
       await setDoc(ref, {
         ownerId: uid,
         noteId: note.id,
@@ -491,9 +540,9 @@ export async function syncWatchNoteToCloud(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, docPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, docPath);
   }
 }
 
@@ -513,18 +562,30 @@ export async function syncWatchDayToCloud(
   minutes: number
 ): Promise<void> {
   if (!isValidBlueprintId(uid) || !isValidBlueprintDateKey(dateKey)) return;
+  const hasParent = await ensureParentUserIfNeeded(uid);
+  if (!hasParent) return;
   const cleanMinutes = clampInt(minutes, 0, BLUEPRINT_MAX_MINUTES);
   const docPath = `users/${uid}/watchDays/${dateKey}`;
   const ref = doc(db, 'users', uid, 'watchDays', dateKey);
 
+  let existingSnap;
   try {
-    const existingSnap = await getDoc(ref);
-    if (existingSnap.exists()) {
+    existingSnap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+
+  if (existingSnap.exists()) {
+    try {
       await updateDoc(ref, {
         minutes: cleanMinutes,
         updatedAt: serverTimestamp(),
       });
-    } else {
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+  } else {
+    try {
       await setDoc(ref, {
         ownerId: uid,
         dateKey,
@@ -532,9 +593,9 @@ export async function syncWatchDayToCloud(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, docPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, docPath);
   }
 }
 
@@ -614,3 +675,140 @@ export async function updateUserPreferencesInCloud(
     handleFirestoreError(error, OperationType.UPDATE, userPath);
   }
 }
+
+export interface CloudDetectiveLeaderboardEntry {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  totalXp: number;
+  gamesPlayed: number;
+  bestStreak: number;
+  casesSolved: number;
+  quizBestPct: number;
+  updatedAtMs: number;
+}
+
+export async function syncDetectiveLeaderboardToCloud(stats: {
+  totalXp: number;
+  gamesPlayed: number;
+  bestStreak: number;
+  casesSolved: number;
+  quizBestPct: number;
+}): Promise<CloudDetectiveLeaderboardEntry | null> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified || !isValidBlueprintId(user.uid)) {
+    return null;
+  }
+
+  // Parent /users/{uid} must exist per hasParentUser(userId) in firestore.rules
+  await ensureUserProfileDoc(user);
+
+  const uid = user.uid;
+  const docPath = `detectiveLeaderboard/${uid}`;
+  const ref = doc(db, 'detectiveLeaderboard', uid);
+
+  const rawName = (user.displayName || user.email?.split('@')[0] || 'Detective').trim();
+  const displayName = (rawName || 'Detective').slice(0, 60);
+  const photoURL = (user.photoURL || '').trim().slice(0, BLUEPRINT_MAX_PHOTO_URL);
+
+  const localXp = clampInt(stats.totalXp, 0, 10_000_000);
+  const localGames = clampInt(stats.gamesPlayed, 0, 1_000_000);
+  const localStreak = clampInt(stats.bestStreak, 0, 10_000);
+  const localCases = clampInt(stats.casesSolved, 0, 100_000);
+  const localQuiz = clampInt(stats.quizBestPct, 0, 100);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+
+  if (!existingSnap.exists()) {
+    const initialEntry = {
+      uid,
+      displayName,
+      photoURL,
+      totalXp: localXp,
+      gamesPlayed: localGames,
+      bestStreak: localStreak,
+      casesSolved: localCases,
+      quizBestPct: localQuiz,
+    };
+    try {
+      await setDoc(ref, {
+        ...initialEntry,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, docPath);
+    }
+    return { ...initialEntry, updatedAtMs: Date.now() };
+  }
+
+  const prev = existingSnap.data();
+  const merged = {
+    displayName,
+    photoURL,
+    totalXp: clampInt(Math.max(Number(prev.totalXp || 0), localXp), 0, 10_000_000),
+    gamesPlayed: clampInt(Math.max(Number(prev.gamesPlayed || 0), localGames), 0, 1_000_000),
+    bestStreak: clampInt(Math.max(Number(prev.bestStreak || 0), localStreak), 0, 10_000),
+    casesSolved: clampInt(Math.max(Number(prev.casesSolved || 0), localCases), 0, 100_000),
+    quizBestPct: clampInt(Math.max(Number(prev.quizBestPct || 0), localQuiz), 0, 100),
+  };
+
+  try {
+    await updateDoc(ref, {
+      ...merged,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
+  }
+
+  return {
+    uid,
+    ...merged,
+    updatedAtMs: Date.now(),
+  };
+}
+
+export async function fetchDetectiveLeaderboard(
+  maxEntries = 25
+): Promise<CloudDetectiveLeaderboardEntry[]> {
+  const safeLimit = clampInt(maxEntries, 1, 50);
+  const pathForList = 'detectiveLeaderboard';
+  try {
+    const q = query(
+      collection(db, pathForList),
+      orderBy('totalXp', 'desc'),
+      limit(safeLimit)
+    );
+    const snap = await getDocs(q);
+    const entries: CloudDetectiveLeaderboardEntry[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (!isValidBlueprintId(docSnap.id)) return;
+      const displayName =
+        typeof d.displayName === 'string' && d.displayName.trim()
+          ? d.displayName.trim().slice(0, 60)
+          : 'Detective';
+      entries.push({
+        uid: docSnap.id,
+        displayName,
+        photoURL: typeof d.photoURL === 'string' ? d.photoURL.slice(0, BLUEPRINT_MAX_PHOTO_URL) : '',
+        totalXp: clampInt(Number(d.totalXp || 0), 0, 10_000_000),
+        gamesPlayed: clampInt(Number(d.gamesPlayed || 0), 0, 1_000_000),
+        bestStreak: clampInt(Number(d.bestStreak || 0), 0, 10_000),
+        casesSolved: clampInt(Number(d.casesSolved || 0), 0, 100_000),
+        quizBestPct: clampInt(Number(d.quizBestPct || 0), 0, 100),
+        updatedAtMs: d.updatedAt instanceof Timestamp ? d.updatedAt.toMillis() : 0,
+      });
+    });
+    return entries;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, pathForList);
+  }
+}
+

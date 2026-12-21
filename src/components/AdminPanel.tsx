@@ -29,6 +29,8 @@ import {
 } from "../utils";
 import { EXPLICIT_IMAGES } from "../lib/initialData";
 import AdminMoqtadaTab from "./AdminMoqtadaTab";
+import AdminCommentsTab from "./AdminCommentsTab";
+import AdminStatsCenter from "./AdminStatsCenter";
 import {
   formatBytes,
   hasMoqtadaServerWriteAccess,
@@ -84,6 +86,7 @@ import {
   RotateCcw,
   ShieldAlert,
   Info,
+  MessageSquare,
 } from "lucide-react";
 import { User } from "firebase/auth";
 import { CatalogCloudStatus } from "../store";
@@ -332,6 +335,7 @@ export default function AdminPanel({
     return configured;
   })();
   const [activeTab, setActiveTab] = useState<RoomTabKey>(initialRoomTab);
+  const [commentsCount, setCommentsCount] = useState<number | null>(null);
   const [moqtadaTargetEpisodeId, setMoqtadaTargetEpisodeId] = useState<string>("");
   const moqtadaDeviceInputRef = useRef<HTMLInputElement | null>(null);
   const [moqtadaDeviceFile, setMoqtadaDeviceFile] = useState<File | null>(null);
@@ -417,6 +421,32 @@ export default function AdminPanel({
   const [showAgasaButton, setShowAgasaButton] = useState(platformConfig.showAgasaButton !== false);
   const [showQuizButton, setShowQuizButton] = useState(platformConfig.showQuizButton !== false);
   const [showFooterToggle, setShowFooterToggle] = useState(platformConfig.showFooterToggle !== false);
+  const [showConanWorksHub, setShowConanWorksHub] = useState(
+    platformConfig.showConanWorksHub !== false
+  );
+  const [conanWorkTitleAr, setConanWorkTitleAr] = useState(
+    platformConfig.conanWorkTitleAr || "أنمي كونان"
+  );
+  const [conanWorkTitleEn, setConanWorkTitleEn] = useState(
+    platformConfig.conanWorkTitleEn || "Detective Conan Anime"
+  );
+  const [conanWorkDescAr, setConanWorkDescAr] = useState(
+    platformConfig.conanWorkDescAr ||
+      "السلسلة الأساسية الكاملة للمحقق كونان — رحلة شينتشي كودو في حل أخطر القضايا ومواجهة المنظمة السوداء. ادخل الآن لتصفح جميع الحلقات، المواسم، والأركات المختارة."
+  );
+  const [conanWorkDescEn, setConanWorkDescEn] = useState(
+    platformConfig.conanWorkDescEn ||
+      "The complete flagship Detective Conan anime series following Shinichi Kudo as he solves intricate mysteries and confronts the Black Organization."
+  );
+  const [conanWorkPoster, setConanWorkPoster] = useState(
+    platformConfig.conanWorkPoster || "/assets/aistudio/image_4d22f24a.png"
+  );
+  const [conanWorkYearsAr, setConanWorkYearsAr] = useState(
+    platformConfig.conanWorkYearsAr || "1996 – مستمر"
+  );
+  const [conanWorkYearsEn, setConanWorkYearsEn] = useState(
+    platformConfig.conanWorkYearsEn || "1996 – Ongoing"
+  );
   const [staffNoteAr, setStaffNoteAr] = useState(platformConfig.staffNoteAr || "");
   const [defaultRoomTab, setDefaultRoomTab] = useState<RoomTabKey>(platformConfig.defaultRoomTab || "list");
   const [maintenanceMode, setMaintenanceMode] = useState(Boolean(platformConfig.maintenanceMode));
@@ -1280,6 +1310,14 @@ export default function AdminPanel({
       showAgasaButton,
       showQuizButton,
       showFooterToggle,
+      showConanWorksHub,
+      conanWorkTitleAr: conanWorkTitleAr.trim() || "أنمي كونان",
+      conanWorkTitleEn: conanWorkTitleEn.trim() || "Detective Conan Anime",
+      conanWorkDescAr: conanWorkDescAr.trim(),
+      conanWorkDescEn: conanWorkDescEn.trim(),
+      conanWorkPoster: conanWorkPoster.trim() || "/assets/aistudio/image_4d22f24a.png",
+      conanWorkYearsAr: conanWorkYearsAr.trim() || "1996 – مستمر",
+      conanWorkYearsEn: conanWorkYearsEn.trim() || "1996 – Ongoing",
       defaultRoomTab,
       ...(isAdmin
         ? {
@@ -1337,6 +1375,14 @@ export default function AdminPanel({
         showAgasaButton,
         showQuizButton,
         showFooterToggle,
+        showConanWorksHub,
+        conanWorkTitleAr,
+        conanWorkTitleEn,
+        conanWorkDescAr,
+        conanWorkDescEn,
+        conanWorkPoster,
+        conanWorkYearsAr,
+        conanWorkYearsEn,
         staffNoteAr,
         defaultRoomTab,
         maintenanceMode,
@@ -1371,6 +1417,18 @@ export default function AdminPanel({
     setShowAgasaButton(true);
     setShowQuizButton(true);
     setShowFooterToggle(true);
+    setShowConanWorksHub(true);
+    setConanWorkTitleAr("أنمي كونان");
+    setConanWorkTitleEn("Detective Conan Anime");
+    setConanWorkDescAr(
+      "السلسلة الأساسية الكاملة للمحقق كونان — رحلة شينتشي كودو في حل أخطر القضايا ومواجهة المنظمة السوداء. ادخل الآن لتصفح جميع الحلقات، المواسم، والأركات المختارة."
+    );
+    setConanWorkDescEn(
+      "The complete flagship Detective Conan anime series following Shinichi Kudo as he solves intricate mysteries and confronts the Black Organization."
+    );
+    setConanWorkPoster("/assets/aistudio/image_4d22f24a.png");
+    setConanWorkYearsAr("1996 – مستمر");
+    setConanWorkYearsEn("1996 – Ongoing");
     setDefaultRoomTab("list");
     showToast("تمت استعادة القيم الافتراضية في النموذج — اضغط حفظ لتطبيقها.");
   };
@@ -1735,6 +1793,21 @@ export default function AdminPanel({
         >
           <BarChart3 className="w-4 h-4" />
           <span>إحصائيات المستخدمين</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("comments")}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === "comments"
+              ? "bg-red-600 text-white"
+              : "bg-white/5 text-slate-300 hover:text-white"
+          }`}
+        >
+          <MessageSquare className="w-4 h-4" />
+          <span>
+            إدارة التعليقات{commentsCount !== null ? ` (${commentsCount})` : ""}
+          </span>
         </button>
 
         <button
@@ -4640,234 +4713,45 @@ export default function AdminPanel({
         )}
 
         {activeTab === "users_stats" && (
-          <div className="space-y-6">
-            {/* Header & Live Refresh */}
-            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <BarChart3 className="w-5 h-5 text-red-500" />
-                  <span>مركز إحصائيات المستخدمين والزوار</span>
-                </h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  بيانات زوار الموقع، الحسابات المسجلة بـ Google، تفضيل العرض (هاتف / حاسوب)، وتقييمات المجتمع — متاحة داخل غرفة المشرفين والإدارة فقط.
-                </p>
-              </div>
+          <AdminStatsCenter
+            communityStats={communityStats}
+            isRefreshing={isRefreshingUsersStats}
+            onRefresh={() => {
+              setIsRefreshingUsersStats(true);
+              void onRefreshCommunityStats()
+                .then((res) => {
+                  if (res) showToast("تم تحديث إحصائيات المستخدمين بنجاح.");
+                })
+                .finally(() => setIsRefreshingUsersStats(false));
+            }}
+            publishedEpisodes={stats.publishedEpisodes}
+            publishedMovies={stats.publishedMovies}
+            drafts={stats.drafts}
+            charactersCount={characters.length}
+            triviaCount={triviaQuestions.length}
+            newsCount={news.length}
+            topCommunityRatedWorks={topCommunityRatedWorks.map((entry) => ({
+              id: entry.id,
+              title: entry.title,
+              label: entry.isMovie
+                ? `فيلم ${entry.episodeNumber}`
+                : `حلقة ${entry.episodeNumber}`,
+              average: entry.average,
+              count: entry.count,
+            }))}
+            showToast={showToast}
+          />
+        )}
 
-              <button
-                type="button"
-                disabled={isRefreshingUsersStats}
-                onClick={() => {
-                  setIsRefreshingUsersStats(true);
-                  void onRefreshCommunityStats()
-                    .then((res) => {
-                      if (res) showToast("تم تحديث إحصائيات المستخدمين بنجاح.");
-                    })
-                    .finally(() => setIsRefreshingUsersStats(false));
-                }}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`w-4 h-4 ${isRefreshingUsersStats ? "animate-spin" : ""}`} />
-                <span>تحديث الإحصائيات</span>
-              </button>
-            </div>
-
-            {/* Primary Visitor & Engagement KPIs */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4 sm:p-5">
-                <span className="text-xs text-slate-400 block">إجمالي الزوار الفريدين</span>
-                <p className="text-2xl sm:text-3xl font-bold font-mono text-white mt-1.5 tabular-nums">
-                  {communityStats?.totalVisitors ?? "—"}
-                </p>
-                <span className="text-[11px] font-mono text-slate-500 mt-1 block tabular-nums">
-                  إجمالي الزيارات: {communityStats?.totalSessions ?? "—"}
-                </span>
-              </div>
-
-              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4 sm:p-5">
-                <span className="text-xs text-slate-400 block">الزوار النشطون خلال 24 ساعة</span>
-                <p className="text-2xl sm:text-3xl font-bold font-mono text-emerald-400 mt-1.5 tabular-nums">
-                  {communityStats?.activeToday ?? "—"}
-                </p>
-                <span className="text-[11px] text-slate-500 mt-1 block">آخر 24 ساعة</span>
-              </div>
-
-              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4 sm:p-5">
-                <span className="text-xs text-slate-400 block">إجمالي تقييمات المستخدمين</span>
-                <p className="text-2xl sm:text-3xl font-bold font-mono text-white mt-1.5 tabular-nums">
-                  {communityStats?.totalRatings ?? 0}
-                </p>
-                <span className="text-[11px] text-slate-500 mt-1 block">تصويت مسجل</span>
-              </div>
-
-              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4 sm:p-5">
-                <span className="text-xs text-slate-400 block">المتوسط العام لتقييم المجتمع</span>
-                <div className="flex items-center gap-2 mt-1.5">
-                  <Star className="w-5 h-5 text-amber-400 fill-current shrink-0" />
-                  <p className="text-2xl sm:text-3xl font-bold font-mono text-amber-300 tabular-nums">
-                    {communityStats && communityStats.totalRatings > 0
-                      ? communityStats.globalAverage.toFixed(1)
-                      : "—"}
-                  </p>
-                </div>
-                <span className="text-[11px] text-slate-500 mt-1 block">من 5 نجوم</span>
-              </div>
-            </div>
-
-            {/* Accounts & Device Mode Breakdown */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4">
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>حسابات Google</span>
-                  <Users className="w-4 h-4 text-red-400" />
-                </div>
-                <p className="text-xl font-bold font-mono text-white mt-1.5 tabular-nums">
-                  {communityStats?.googleVisitors ?? 0}
-                </p>
-              </div>
-
-              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4">
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>الزوار كضيف</span>
-                  <Users className="w-4 h-4 text-slate-400" />
-                </div>
-                <p className="text-xl font-bold font-mono text-white mt-1.5 tabular-nums">
-                  {communityStats?.guestVisitors ?? 0}
-                </p>
-              </div>
-
-              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4">
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>مستخدمو وضع الهاتف</span>
-                  <Smartphone className="w-4 h-4 text-red-400" />
-                </div>
-                <p className="text-xl font-bold font-mono text-white mt-1.5 tabular-nums">
-                  {communityStats?.phoneModeUsers ?? 0}
-                </p>
-              </div>
-
-              <div className="bg-[#0D111A] border border-white/10 rounded-xl p-4">
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>مستخدمو وضع الحاسوب</span>
-                  <Monitor className="w-4 h-4 text-emerald-400" />
-                </div>
-                <p className="text-xl font-bold font-mono text-white mt-1.5 tabular-nums">
-                  {communityStats?.desktopModeUsers ?? 0}
-                </p>
-              </div>
-            </div>
-
-            {/* Published Content Inventory */}
-            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-5 sm:p-6 space-y-4">
-              <h3 className="text-sm font-bold text-white">جرد محتويات المنصة</h3>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
-                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <Tv className="w-3.5 h-3.5 text-red-400" />
-                    <span>الحلقات</span>
-                  </span>
-                  <strong className="font-mono text-white tabular-nums">{stats.publishedEpisodes}</strong>
-                </div>
-
-                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <Film className="w-3.5 h-3.5 text-red-400" />
-                    <span>الأفلام</span>
-                  </span>
-                  <strong className="font-mono text-white tabular-nums">{stats.publishedMovies}</strong>
-                </div>
-
-                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-amber-400" />
-                    <span>المسودات</span>
-                  </span>
-                  <strong className="font-mono text-amber-300 tabular-nums">{stats.drafts}</strong>
-                </div>
-
-                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-red-400" />
-                    <span>الشخصيات</span>
-                  </span>
-                  <strong className="font-mono text-white tabular-nums">
-                    {communityStats?.totalCharacters ?? characters.length}
-                  </strong>
-                </div>
-
-                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <Brain className="w-3.5 h-3.5 text-red-400" />
-                    <span>الأسئلة</span>
-                  </span>
-                  <strong className="font-mono text-white tabular-nums">
-                    {communityStats?.totalTriviaQuestions ?? triviaQuestions.length}
-                  </strong>
-                </div>
-
-                <div className="p-3 rounded-lg bg-[#07090E] border border-white/10 flex items-center justify-between">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <Newspaper className="w-3.5 h-3.5 text-red-400" />
-                    <span>الأخبار</span>
-                  </span>
-                  <strong className="font-mono text-white tabular-nums">
-                    {communityStats?.totalNews ?? news.length}
-                  </strong>
-                </div>
-              </div>
-            </div>
-
-            {/* Community Top Rated Works */}
-            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-                  <Star className="w-4 h-4 text-amber-400 fill-current" />
-                  <span>ترتيب الأعمال الأعلى تقييماً من جميع المستخدمين</span>
-                </h3>
-                <span className="text-xs font-mono text-slate-400 tabular-nums">
-                  {topCommunityRatedWorks.length}
-                </span>
-              </div>
-
-              {topCommunityRatedWorks.length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-white/10 rounded-xl">
-                  لا توجد تقييمات مسجلة من المستخدمين بعد.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {topCommunityRatedWorks.map((entry, idx) => (
-                    <div
-                      key={`admin-top-rated-${entry.id}`}
-                      className="p-3.5 rounded-xl bg-[#07090E] border border-white/10 flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="w-7 h-7 rounded-lg bg-red-600/15 border border-red-500/30 text-red-400 font-mono text-xs font-bold flex items-center justify-center shrink-0 tabular-nums">
-                          #{idx + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <span className="text-[10px] font-mono text-red-400 block">
-                            {entry.isMovie ? `فيلم ${entry.episodeNumber}` : `حلقة ${entry.episodeNumber}`}
-                          </span>
-                          <span className="text-xs sm:text-sm font-bold text-white truncate block">
-                            {entry.title}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="text-end font-mono tabular-nums shrink-0">
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-300">
-                          <Star className="w-3.5 h-3.5 fill-current" />
-                          <span>{entry.average.toFixed(1)}</span>
-                        </span>
-                        <span className="text-[10px] text-slate-500 block">
-                          ({entry.count} صوت)
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+        {activeTab === "comments" && (
+          <AdminCommentsTab
+            memberUser={memberUser}
+            isMemberSigningIn={isMemberSigningIn}
+            isStaffAuthorized={Boolean(catalogCloudStatus?.staffStatus?.isStaff)}
+            onSignInGoogle={onSignInGoogle}
+            showToast={showToast}
+            onCountChange={setCommentsCount}
+          />
         )}
 
         {activeTab === "moqtada" && (
@@ -5126,6 +5010,177 @@ export default function AdminPanel({
               </div>
             </div>
 
+            {/* 3b. Conan Works Hub ("الأعمال الكونانية") Customization */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
+                <h3 className="font-bold text-sm text-white flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-red-400" />
+                  <span>تخصيص قسم الأعمال الكونانية (داخل الحلقات)</span>
+                </h3>
+
+                <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+                  <span className="font-semibold">
+                    {showConanWorksHub ? "مفعّل قبل الحلقات" : "مخفي"}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={showConanWorksHub}
+                    onChange={(e) => setShowConanWorksHub(e.target.checked)}
+                    className="w-4 h-4 accent-red-600 rounded cursor-pointer shrink-0"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-[150px_1fr] gap-4 items-start">
+                {/* Live Poster Preview */}
+                <div className="space-y-2">
+                  <div className="aspect-[3/4] w-full max-w-[160px] rounded-xl overflow-hidden border border-white/15 bg-[#07090E]">
+                    <img
+                      src={
+                        resolveImageKey(conanWorkPoster, imageLibrary) ||
+                        "/assets/aistudio/image_4d22f24a.png"
+                      }
+                      alt={conanWorkTitleAr || "أنمي كونان"}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-top"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConanWorkPoster("/assets/aistudio/image_4d22f24a.png")}
+                    className="w-full max-w-[160px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>استعادة الملصق</span>
+                  </button>
+                </div>
+
+                {/* Fields */}
+                <div className="space-y-3 min-w-0">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs text-slate-300 block mb-1.5">
+                        اسم العمل (عربي)
+                      </label>
+                      <input
+                        type="text"
+                        value={conanWorkTitleAr}
+                        onChange={(e) => setConanWorkTitleAr(e.target.value)}
+                        placeholder="أنمي كونان"
+                        className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 block mb-1.5">
+                        Work Title (English)
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={conanWorkTitleEn}
+                        onChange={(e) => setConanWorkTitleEn(e.target.value)}
+                        placeholder="Detective Conan Anime"
+                        className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs text-slate-300 block mb-1.5">
+                        سنوات العرض / الحالة (عربي)
+                      </label>
+                      <input
+                        type="text"
+                        value={conanWorkYearsAr}
+                        onChange={(e) => setConanWorkYearsAr(e.target.value)}
+                        placeholder="1996 – مستمر"
+                        className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 block mb-1.5">
+                        Years / Status (English)
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={conanWorkYearsEn}
+                        onChange={(e) => setConanWorkYearsEn(e.target.value)}
+                        placeholder="1996 – Ongoing"
+                        className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs text-slate-300 block mb-1.5">
+                      صورة الملصق (رابط أو مفتاح من مكتبة الصور أو رفع من جهازك)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={conanWorkPoster}
+                        onChange={(e) => setConanWorkPoster(e.target.value)}
+                        placeholder="/assets/aistudio/image_4d22f24a.png"
+                        className="flex-1 min-w-[200px] bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs font-mono outline-none"
+                      />
+                      <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>رفع صورة</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="sr-only"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = async () => {
+                              const raw = String(reader.result || "");
+                              if (!raw) return;
+                              const compressed = await compressImageDataUrl(raw);
+                              setConanWorkPoster(compressed);
+                              showToast("تم تحديث صورة الملصق في النموذج — اضغط حفظ لتطبيقها.");
+                            };
+                            reader.readAsDataURL(file);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs text-slate-300 block mb-1.5">
+                        الوصف (عربي)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={conanWorkDescAr}
+                        onChange={(e) => setConanWorkDescAr(e.target.value)}
+                        className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs outline-none resize-y"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-300 block mb-1.5">
+                        Description (English)
+                      </label>
+                      <textarea
+                        rows={3}
+                        dir="ltr"
+                        value={conanWorkDescEn}
+                        onChange={(e) => setConanWorkDescEn(e.target.value)}
+                        className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs outline-none resize-y"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             {/* 4. Room Workspace & Staff Preferences */}
             <div className="bg-[#0D111A] border border-white/10 rounded-xl p-5 space-y-4">
               <h3 className="font-bold text-sm text-white flex items-center gap-2 pb-3 border-b border-white/10">
@@ -5147,6 +5202,7 @@ export default function AdminPanel({
                     <option value="news">غرفة الأخبار</option>
                     <option value="trivia">أسئلة الاختبار</option>
                     <option value="users_stats">إحصائيات المستخدمين</option>
+                    <option value="comments">إدارة التعليقات</option>
                     <option value="images">مكتبة الصور</option>
                     <option value="moqtada">مشغّل moqtada</option>
                     <option value="customize">تخصيص المنصة</option>

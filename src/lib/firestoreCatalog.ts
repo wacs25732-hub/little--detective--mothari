@@ -17,6 +17,7 @@ import {
 import { Episode, MediaLink, Show } from "../types";
 import { auth, db, handleFirestoreError, OperationType } from "./auth";
 import { isValidBlueprintId } from "./firestoreVault";
+import { PURGED_DEMO_EPISODE_ID_SET } from "./initialData";
 import { sanitizeImageRef } from "../utils";
 
 export const PRIMARY_ADMIN_EMAIL = "wacs25732@gmail.com";
@@ -45,6 +46,7 @@ export interface CatalogLoadResult {
   seeded: boolean;
   shows: Show[];
   tombstones: Set<string>;
+  purgedDemoEpisodeIds: string[];
 }
 
 export interface CatalogStaffRecord {
@@ -248,7 +250,7 @@ export async function loadCatalogFromFirestore(includeStaffNotes = false): Promi
   });
 
   if (!seeded) {
-    return { seeded: false, shows: [], tombstones };
+    return { seeded: false, shows: [], tombstones, purgedDemoEpisodeIds: [] };
   }
 
   let showsSnap;
@@ -291,9 +293,21 @@ export async function loadCatalogFromFirestore(includeStaffNotes = false): Promi
       }
 
       const episodes: Episode[] = [];
+      const showPurgedIds: string[] = [];
       epsSnap.forEach((epDoc) => {
         if (!isValidBlueprintId(epDoc.id) || tombstones.has(epDoc.id)) return;
         const ed = epDoc.data();
+        const epNum = Number(ed.episodeNumber || 1);
+        const isUnwantedDemo =
+          PURGED_DEMO_EPISODE_ID_SET.has(epDoc.id) ||
+          (showDoc.id === "conan-episodes" &&
+            epDoc.id.startsWith("conan-ep-") &&
+            epNum !== 1223 &&
+            epNum !== 1224);
+        if (isUnwantedDemo) {
+          showPurgedIds.push(epDoc.id);
+          return;
+        }
         const watchLinks = sanitizeMediaLinks(ed.watchLinks);
         const downloadLinks = sanitizeMediaLinks(ed.downloadLinks);
         episodes.push({
@@ -331,12 +345,18 @@ export async function loadCatalogFromFirestore(includeStaffNotes = false): Promi
           : ["المحقق كونان"],
         episodes: sortEpisodesStable(episodes),
       };
-      return show;
+      return { show, purgedIds: showPurgedIds };
     })
   );
 
+  const purgedDemoEpisodeIds: string[] = [];
+  const cleanedShows = shows.map((entry) => {
+    purgedDemoEpisodeIds.push(...entry.purgedIds);
+    return entry.show;
+  });
+
   // Keep consistent canonical order (conan-episodes first, conan-movies second)
-  shows.sort((a, b) => {
+  cleanedShows.sort((a, b) => {
     if (a.id === "conan-episodes") return -1;
     if (b.id === "conan-episodes") return 1;
     if (a.id === "conan-movies") return -1;
@@ -344,7 +364,7 @@ export async function loadCatalogFromFirestore(includeStaffNotes = false): Promi
     return a.id.localeCompare(b.id);
   });
 
-  return { seeded: true, shows, tombstones };
+  return { seeded: true, shows: cleanedShows, tombstones, purgedDemoEpisodeIds };
 }
 
 export function subscribeCatalogUpdates(

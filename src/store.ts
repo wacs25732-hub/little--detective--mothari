@@ -17,6 +17,7 @@ import {
 } from "./types";
 import { fetchShowsAndEpisodes, setCachedSpreadsheetId, syncToGoogleSheets } from "./lib/sheets";
 import { setMoqtadaAuthToken } from "./lib/moqtadaStorage";
+import { trackSiteEvent } from "./lib/activityTracker";
 import {
   auth,
   initAuth,
@@ -36,7 +37,11 @@ import {
   upsertEpisodeInFirestore,
   upsertShowInFirestore,
 } from "./lib/firestoreCatalog";
-import { HERO_FEATURE_IMAGE, INITIAL_SHOWS } from "./lib/initialData";
+import {
+  HERO_FEATURE_IMAGE,
+  INITIAL_SHOWS,
+  PURGED_DEMO_EPISODE_ID_SET,
+} from "./lib/initialData";
 import { INITIAL_TRIVIA_QUESTIONS } from "./lib/initialTrivia";
 import { CONAN_CHARACTERS } from "./lib/charactersData";
 import { sanitizeImageRef } from "./utils";
@@ -182,6 +187,16 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   showAgasaButton: true,
   showQuizButton: true,
   showFooterToggle: true,
+  showConanWorksHub: true,
+  conanWorkTitleAr: "أنمي كونان",
+  conanWorkTitleEn: "Detective Conan Anime",
+  conanWorkDescAr:
+    "السلسلة الأساسية الكاملة للمحقق كونان — رحلة شينتشي كودو في حل أخطر القضايا ومواجهة المنظمة السوداء. ادخل الآن لتصفح جميع الحلقات، المواسم، والأركات المختارة.",
+  conanWorkDescEn:
+    "The complete flagship Detective Conan anime series following Shinichi Kudo as he solves intricate mysteries and confronts the Black Organization.",
+  conanWorkPoster: "/assets/aistudio/image_4d22f24a.png",
+  conanWorkYearsAr: "1996 – مستمر",
+  conanWorkYearsEn: "1996 – Ongoing",
   staffNoteAr: "",
   defaultRoomTab: "list",
   maintenanceMode: false,
@@ -240,6 +255,9 @@ function getStoredPlatformConfig(): PlatformConfig {
         ...DEFAULT_PLATFORM_CONFIG,
         ...parsed,
         heroImage: sanitizeImageRef(parsed.heroImage ?? DEFAULT_PLATFORM_CONFIG.heroImage),
+        conanWorkPoster:
+          sanitizeImageRef(parsed.conanWorkPoster ?? DEFAULT_PLATFORM_CONFIG.conanWorkPoster) ||
+          DEFAULT_PLATFORM_CONFIG.conanWorkPoster,
       };
     }
   } catch {
@@ -253,6 +271,17 @@ function isConanShow(show: Show): boolean {
   if (ALLOWED_CONAN_IDS.has(show.id)) return true;
   const text = `${show.id} ${show.title}`.toLowerCase();
   return text.includes("conan") || text.includes("كونان");
+}
+
+function isPurgedDemoEpisode(ep: Pick<Episode, "id" | "showId" | "episodeNumber">): boolean {
+  if (!ep?.id) return false;
+  if (PURGED_DEMO_EPISODE_ID_SET.has(ep.id)) return true;
+  return (
+    ep.showId === "conan-episodes" &&
+    ep.id.startsWith("conan-ep-") &&
+    ep.episodeNumber !== 1223 &&
+    ep.episodeNumber !== 1224
+  );
 }
 
 function applyTombstonesAndPendingOps(
@@ -269,7 +298,9 @@ function applyTombstonesAndPendingOps(
     const cleaned = sanitizeShowImages(show);
     showMap.set(cleaned.id, {
       ...cleaned,
-      episodes: cleaned.episodes.filter((ep) => !combinedDeletes.has(ep.id)),
+      episodes: cleaned.episodes.filter(
+        (ep) => !combinedDeletes.has(ep.id) && !isPurgedDemoEpisode(ep)
+      ),
     });
   }
 
@@ -333,7 +364,11 @@ function mergeShowsFromServerAndCloud(
 
     const existingIds = new Set(targetShow.episodes.map((e) => e.id));
     const missingFromCloud = cleanedSrvShow.episodes.filter(
-      (ep) => ep?.id && !combinedDeletes.has(ep.id) && !existingIds.has(ep.id)
+      (ep) =>
+        ep?.id &&
+        !combinedDeletes.has(ep.id) &&
+        !isPurgedDemoEpisode(ep) &&
+        !existingIds.has(ep.id)
     );
     if (missingFromCloud.length > 0) {
       showMap.set(targetShow.id, {
@@ -464,6 +499,7 @@ export function useStore() {
   const deletedIdsRef = useRef<Set<string>>(new Set(readDeletedIds()));
   const firestoreSeededRef = useRef<boolean>(false);
   const serverShowsRef = useRef<Show[]>([]);
+  const purgingDemoIdsRef = useRef<Set<string>>(new Set());
 
   const [catalogCloudStatus, setCatalogCloudStatus] = useState<CatalogCloudStatus>(() => ({
     firestoreSeeded: false,
@@ -622,6 +658,7 @@ export function useStore() {
         const cloud = await loadCatalogFromFirestore(staff.isStaff);
         const mergedDeleted = new Set(deletedIdsRef.current);
         for (const tid of cloud.tombstones) mergedDeleted.add(tid);
+        for (const pid of cloud.purgedDemoEpisodeIds) mergedDeleted.add(pid);
         const pending = readPendingCatalogOps();
         for (const d of pending.deletes) mergedDeleted.add(d);
         deletedIdsRef.current = mergedDeleted;
@@ -642,6 +679,17 @@ export function useStore() {
             lastSyncedAt: Date.now(),
             lastError: null,
           }));
+          if (staff.isStaff && cloud.purgedDemoEpisodeIds.length > 0) {
+            const toDelete = cloud.purgedDemoEpisodeIds.filter(
+              (id) => !purgingDemoIdsRef.current.has(id)
+            );
+            if (toDelete.length > 0) {
+              toDelete.forEach((id) => purgingDemoIdsRef.current.add(id));
+              void Promise.allSettled(
+                toDelete.map((id) => deleteEpisodeFromFirestore("conan-episodes", id))
+              );
+            }
+          }
           if (staff.isStaff && countPendingOps(pending) > 0) {
             void flushPendingOpsToFirestore(mergedShows);
           }
@@ -846,6 +894,7 @@ export function useStore() {
       layoutMode?: "desktop" | "phone";
       accountType?: "google" | "guest";
       countVisit?: boolean;
+      user?: User | null;
     }) => {
       try {
         const now = Date.now();
@@ -860,12 +909,25 @@ export function useStore() {
         const layoutMode =
           opts?.layoutMode ||
           (domPhone || safeStorageGet("conan_phone_mode") === "true" ? "phone" : "desktop");
-        const accountType = opts?.accountType || "guest";
+        const activeUser = opts?.user ?? auth.currentUser;
+        const accountType = opts?.accountType || (activeUser ? "google" : "guest");
         const countVisit = opts?.countVisit ?? true;
         await fetch("/api/stats/visit", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ visitorId, layoutMode, accountType, countVisit }),
+          body: JSON.stringify({
+            visitorId,
+            layoutMode,
+            accountType,
+            countVisit,
+            accountUid: activeUser?.uid || "",
+            accountName: activeUser?.displayName || "",
+            accountEmail: activeUser?.email || "",
+            accountPhoto:
+              activeUser?.photoURL && /^https?:\/\//i.test(activeUser.photoURL)
+                ? activeUser.photoURL
+                : "",
+          }),
         });
       } catch {
         /* non-blocking analytics ping */
@@ -955,6 +1017,39 @@ export function useStore() {
               brandNameAr: serverCfg.brandNameAr || DEFAULT_PLATFORM_CONFIG.brandNameAr,
               brandNameEn: serverCfg.brandNameEn || DEFAULT_PLATFORM_CONFIG.brandNameEn,
               telegramUrl: serverCfg.telegramUrl || DEFAULT_PLATFORM_CONFIG.telegramUrl,
+              showConanWorksHub:
+                serverCfg.showConanWorksHub !== undefined
+                  ? Boolean(serverCfg.showConanWorksHub)
+                  : prev.showConanWorksHub ?? true,
+              conanWorkTitleAr:
+                serverCfg.conanWorkTitleAr ||
+                prev.conanWorkTitleAr ||
+                DEFAULT_PLATFORM_CONFIG.conanWorkTitleAr,
+              conanWorkTitleEn:
+                serverCfg.conanWorkTitleEn ||
+                prev.conanWorkTitleEn ||
+                DEFAULT_PLATFORM_CONFIG.conanWorkTitleEn,
+              conanWorkDescAr:
+                serverCfg.conanWorkDescAr ||
+                prev.conanWorkDescAr ||
+                DEFAULT_PLATFORM_CONFIG.conanWorkDescAr,
+              conanWorkDescEn:
+                serverCfg.conanWorkDescEn ||
+                prev.conanWorkDescEn ||
+                DEFAULT_PLATFORM_CONFIG.conanWorkDescEn,
+              conanWorkPoster:
+                serverCfg.conanWorkPoster
+                  ? sanitizeImageRef(serverCfg.conanWorkPoster) ||
+                    DEFAULT_PLATFORM_CONFIG.conanWorkPoster
+                  : prev.conanWorkPoster || DEFAULT_PLATFORM_CONFIG.conanWorkPoster,
+              conanWorkYearsAr:
+                serverCfg.conanWorkYearsAr ||
+                prev.conanWorkYearsAr ||
+                DEFAULT_PLATFORM_CONFIG.conanWorkYearsAr,
+              conanWorkYearsEn:
+                serverCfg.conanWorkYearsEn ||
+                prev.conanWorkYearsEn ||
+                DEFAULT_PLATFORM_CONFIG.conanWorkYearsEn,
             };
             try {
               localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(merged));
@@ -1034,7 +1129,17 @@ export function useStore() {
         setMemberUser(user);
         setAuthInitialized(true);
         if (user) {
-          void recordVisitPing({ accountType: "google", countVisit: false });
+          void recordVisitPing({ accountType: "google", countVisit: false, user });
+          const loginKey = `conan_login_tracked_${user.uid}`;
+          if (safeSessionGet(loginKey) !== "1") {
+            safeSessionSet(loginKey, "1");
+            trackSiteEvent("login", {
+              targetId: user.uid,
+              targetLabel: user.displayName || user.email || "حساب Google",
+              detail: user.email || "تسجيل دخول Google",
+              user,
+            });
+          }
           void refreshCatalogFromFirestore(user);
         }
       },
@@ -1550,6 +1655,12 @@ export function useStore() {
         delete backup[episodeId];
       }
       safeStorageSetJson(LOCAL_RATINGS_STORAGE_KEY, backup);
+      trackSiteEvent("rate", {
+        targetId: episodeId,
+        targetLabel: episodeId,
+        detail: cleanRating > 0 ? `تقييم ${cleanRating} من 5 نجوم` : "إلغاء التقييم",
+        user: auth.currentUser,
+      });
 
       try {
         let token = await ensureVoterToken();

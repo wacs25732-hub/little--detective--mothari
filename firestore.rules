@@ -222,6 +222,45 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDetectiveLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'photoURL',
+          'totalXp',
+          'gamesPlayed',
+          'bestStreak',
+          'casesSolved',
+          'quizBestPct',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'photoURL',
+          'totalXp',
+          'gamesPlayed',
+          'bestStreak',
+          'casesSolved',
+          'quizBestPct',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 10000000
+        && data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 1000000
+        && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 10000
+        && data.casesSolved is int && data.casesSolved >= 0 && data.casesSolved <= 100000
+        && data.quizBestPct is int && data.quizBestPct >= 0 && data.quizBestPct <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Users Root & Private Subcollections (Strict Owner-Only PII Isolation)
     // =========================================================================
@@ -266,7 +305,7 @@ service cloud.firestore {
         allow get: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(episodeId)
-          && existing().ownerId == request.auth.uid
+          && (resource == null || existing().ownerId == request.auth.uid)
           && hasParentUser(userId);
         allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
         allow create: if isVerifiedOwner(userId)
@@ -305,7 +344,7 @@ service cloud.firestore {
         allow get: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(bookmarkId)
-          && existing().ownerId == request.auth.uid
+          && (resource == null || existing().ownerId == request.auth.uid)
           && hasParentUser(userId);
         allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
         allow create: if isVerifiedOwner(userId)
@@ -341,7 +380,7 @@ service cloud.firestore {
         allow get: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidDateKey(dateKey)
-          && existing().ownerId == request.auth.uid
+          && (resource == null || existing().ownerId == request.auth.uid)
           && hasParentUser(userId);
         allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
         allow create: if isVerifiedOwner(userId)
@@ -372,7 +411,7 @@ service cloud.firestore {
         allow get: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(noteId)
-          && existing().ownerId == request.auth.uid
+          && (resource == null || existing().ownerId == request.auth.uid)
           && hasParentUser(userId);
         allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
         allow create: if isVerifiedOwner(userId)
@@ -593,6 +632,41 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidEpisodeComment(data, commentId) {
+      return data.keys().hasAll([
+          'commentId',
+          'ownerId',
+          'targetId',
+          'targetLabel',
+          'displayName',
+          'photoURL',
+          'content',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'commentId',
+          'ownerId',
+          'targetId',
+          'targetLabel',
+          'displayName',
+          'photoURL',
+          'content',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.commentId)
+        && data.commentId == commentId
+        && isValidId(data.ownerId)
+        && isValidId(data.targetId)
+        && data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 120
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Persistent Public Catalog (Zero PII) & Staff-Restricted Writes
     // =========================================================================
@@ -770,6 +844,77 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(userId)
         && isPrimaryCatalogAdmin();
+    }
+
+    // =========================================================================
+    // Public Zero-PII Global Detective Leaderboard (/detectiveLeaderboard/{uid})
+    // =========================================================================
+    match /detectiveLeaderboard/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if request.query.limit != null && request.query.limit <= 50;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidDetectiveLeaderboardEntry(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasParentUser(userId);
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidDetectiveLeaderboardEntry(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().totalXp >= existing().totalXp
+        && incoming().gamesPlayed >= existing().gamesPlayed
+        && incoming().bestStreak >= existing().bestStreak
+        && incoming().casesSolved >= existing().casesSolved
+        && incoming().quizBestPct >= existing().quizBestPct
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'photoURL',
+          'totalXp',
+          'gamesPlayed',
+          'bestStreak',
+          'casesSolved',
+          'quizBestPct',
+          'updatedAt'
+        ])
+        && hasParentUser(userId);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Public Zero-PII Community Comments (/comments/{commentId})
+    // =========================================================================
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId);
+      allow list: if request.query.limit != null && request.query.limit <= 50;
+      allow create: if isVerifiedUser()
+        && isValidId(commentId)
+        && isValidEpisodeComment(incoming(), commentId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasParentUser(request.auth.uid);
+      allow update: if isVerifiedUser()
+        && isValidId(commentId)
+        && isValidEpisodeComment(incoming(), commentId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().commentId == existing().commentId
+        && incoming().targetId == existing().targetId
+        && incoming().targetLabel == existing().targetLabel
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'content',
+          'displayName',
+          'photoURL',
+          'updatedAt'
+        ])
+        && existing().ownerId == request.auth.uid;
+      allow delete: if isVerifiedUser()
+        && isValidId(commentId)
+        && (existing().ownerId == request.auth.uid || isCatalogStaff());
     }
   }
 }

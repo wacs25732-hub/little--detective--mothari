@@ -10,6 +10,7 @@ import ProfileStatsChart from "./ProfileStatsChart";
 import SeasonMovieProgressTracker from "./SeasonMovieProgressTracker";
 import NotificationSettingsSection from "./NotificationSettingsSection";
 import PersonalWatchNotesPanel from "./PersonalWatchNotesPanel";
+import ViewingAnalyticsBreakdown from "./ViewingAnalyticsBreakdown";
 import {
   Award,
   BarChart3,
@@ -362,6 +363,16 @@ export default function UserStatsCenter({
           </motion.div>
         </div>
       </div>
+
+      {/* Advanced Breakdown Charts & Matrix by Episode Type and Duration */}
+      <ViewingAnalyticsBreakdown
+        shows={shows}
+        watched={watched}
+        progressMap={progressMap}
+        watchLog={watchLog}
+        language={language}
+        phoneMode={phoneMode}
+      />
 
       {/* Automatic Per-Season & Per-Movie Completion Breakdown */}
       <SeasonMovieProgressTracker

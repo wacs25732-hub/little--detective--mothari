@@ -446,5 +446,55 @@ describe("Firestore Security Rules - Dirty Dozen", () => {
       })
     );
   });
+
+  test("15. Enforces monotonic XP progression, bounded reads, and owner isolation on /detectiveLeaderboard", async () => {
+    await seedValidUser("sleuth1");
+    const sleuthDb = verifiedAuth("sleuth1");
+    const attackerDb = verifiedAuth("attacker");
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    await assertSucceeds(
+      setDoc(doc(sleuthDb, "detectiveLeaderboard", "sleuth1"), {
+        uid: "sleuth1",
+        displayName: "Shinichi Kudo",
+        photoURL: "",
+        totalXp: 240,
+        gamesPlayed: 3,
+        bestStreak: 5,
+        casesSolved: 1,
+        quizBestPct: 80,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Public/anon can read & list bounded leaderboard, but unbounded list is rejected
+    await assertSucceeds(getDocs(query(collection(anonDb, "detectiveLeaderboard"), limit(25))));
+    await assertFails(getDocs(collection(anonDb, "detectiveLeaderboard")));
+
+    // Rejects decreasing XP or hijacking another user's row
+    await assertFails(
+      updateDoc(doc(sleuthDb, "detectiveLeaderboard", "sleuth1"), {
+        totalXp: 100,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(attackerDb, "detectiveLeaderboard", "sleuth1"), {
+        totalXp: 9999,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Monotonic upward update succeeds
+    await assertSucceeds(
+      updateDoc(doc(sleuthDb, "detectiveLeaderboard", "sleuth1"), {
+        totalXp: 360,
+        gamesPlayed: 4,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
 });
+
 

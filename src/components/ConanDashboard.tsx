@@ -5,10 +5,10 @@ import {
   useRef,
   useDeferredValue,
   useCallback,
-  lazy,
   Suspense,
   memo,
 } from "react";
+import { lazyWithRetry } from "../lib/lazyWithRetry";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 import { User } from "firebase/auth";
@@ -39,9 +39,15 @@ import { Language, t, translateEpisodeType } from "../lib/i18n";
 import { AGASA_PORTRAIT_IMAGE, HERO_FEATURE_IMAGE } from "../lib/initialData";
 import { CONAN_CHARACTERS } from "../lib/charactersData";
 import { useLibrary, parseDurationMinutes } from "../lib/useLibrary";
+import { useWatchlist } from "../lib/useWatchlist";
 import { computeSeasonProgressList, getEpisodeWatchState } from "../lib/watchProgress";
 import { safeStorageGetJson, safeStorageSetJson } from "../lib/storage";
 import NotificationSettingsSection from "./NotificationSettingsSection";
+import DetectiveQuoteSpotlight from "./DetectiveQuoteSpotlight";
+import ReleaseForecastSection from "./ReleaseForecastSection";
+import DesktopCommentsSection from "./DesktopCommentsSection";
+import ConanWorksHub from "./ConanWorksHub";
+import { trackSiteEvent } from "../lib/activityTracker";
 import {
   Play,
   Search,
@@ -71,17 +77,75 @@ import {
   ArrowUpRight,
   FileText,
   Bell,
+  Bookmark,
+  Wrench,
+  Compass,
+  ListVideo,
+  Trash2,
+  ArrowRight,
+  ArrowLeft,
 } from "lucide-react";
 
-const GoogleDrivePlayer = lazy(() => import("./GoogleDrivePlayer"));
-const CommandPalette = lazy(() => import("./CommandPalette"));
-const DetectiveQuizModal = lazy(() => import("./DetectiveQuizModal"));
-const CharacterDirectory = lazy(() => import("./CharacterDirectory"));
-const UserStatsCenter = lazy(() => import("./UserStatsCenter"));
-const SeasonMovieProgressTracker = lazy(() => import("./SeasonMovieProgressTracker"));
-const PersonalWatchNotesPanel = lazy(() => import("./PersonalWatchNotesPanel"));
-const MangaShelfSection = lazy(() => import("./MangaShelfSection"));
-const ConanSoundboardSection = lazy(() => import("./ConanSoundboardSection"));
+const STORY_ARC_PRESETS: Array<{
+  key: string;
+  labelAr: string;
+  labelEn: string;
+  keywords: string[];
+}> = [
+  {
+    key: "black_org",
+    labelAr: "المنظمة السوداء",
+    labelEn: "Black Organization",
+    keywords: ["black org", "black organization", "المنظمة", "السوداء", "gin", "vermouth", "bourbon", "rum", "kir", "akai", "haibara", "sherry", "aptx", "scarlet", "جين", "فيرموث", "بوربون", "رام"],
+  },
+  {
+    key: "kaito_kid",
+    labelAr: "كايتو كيد",
+    labelEn: "Kaito Kid",
+    keywords: ["kaito", "kid", "كايتو", "كيد", "اللص الطائر", "1412"],
+  },
+  {
+    key: "heiji_osaka",
+    labelAr: "هيجي وأوساكا",
+    labelEn: "Heiji & Kyoto",
+    keywords: ["heiji", "osaka", "kyoto", "kazuha", "هيجي", "أوساكا", "كيوتو", "كازوها"],
+  },
+  {
+    key: "fbi_psb",
+    labelAr: "FBI و الشرطة السرية",
+    labelEn: "FBI & PSB",
+    keywords: ["fbi", "psb", "amuro", "furuya", "jodie", "camel", "james", "الأمن العام", "أمورو"],
+  },
+  {
+    key: "detective_boys",
+    labelAr: "المتحرون الصغار",
+    labelEn: "Detective Boys",
+    keywords: ["detective boys", "agasa", "المتحرين الصغار", "المتحرون الصغار", "أغاسا", "غينتا", "ميتسوهيكو", "أيومي"],
+  },
+];
+
+function episodeMatchesStoryArc(ep: Episode, arcKey: string): boolean {
+  if (arcKey === "all") return true;
+  if (arcKey.startsWith("custom:")) {
+    const target = arcKey.slice("custom:".length).trim().toLowerCase();
+    return (ep.arc || "").trim().toLowerCase() === target;
+  }
+  const preset = STORY_ARC_PRESETS.find((p) => p.key === arcKey);
+  if (!preset) return true;
+  const hay = `${ep.arc || ""} ${ep.title || ""} ${ep.description || ""}`.toLowerCase();
+  return preset.keywords.some((kw) => hay.includes(kw));
+}
+
+const GoogleDrivePlayer = lazyWithRetry(() => import("./GoogleDrivePlayer"));
+const CommandPalette = lazyWithRetry(() => import("./CommandPalette"));
+const DetectiveQuizModal = lazyWithRetry(() => import("./DetectiveQuizModal"));
+const CharacterDirectory = lazyWithRetry(() => import("./CharacterDirectory"));
+const UserStatsCenter = lazyWithRetry(() => import("./UserStatsCenter"));
+const SeasonMovieProgressTracker = lazyWithRetry(() => import("./SeasonMovieProgressTracker"));
+const PersonalWatchNotesPanel = lazyWithRetry(() => import("./PersonalWatchNotesPanel"));
+const MangaShelfSection = lazyWithRetry(() => import("./MangaShelfSection"));
+const ConanSoundboardSection = lazyWithRetry(() => import("./ConanSoundboardSection"));
+const StoryArcGuideModal = lazyWithRetry(() => import("./StoryArcGuideModal"));
 
 export type DashboardTab =
   | "all"
@@ -378,7 +442,9 @@ export default function ConanDashboard({
   const [canonFilter, setCanonFilter] = useState<
     "all" | "manga" | "special" | "filler" | "favorites" | "unwatched" | "in_progress" | "watched"
   >("all");
+  const [selectedArc, setSelectedArc] = useState<string>("all");
   const [selectedSeason, setSelectedSeason] = useState<number | "all">("all");
+  const [selectedConanWork, setSelectedConanWork] = useState<"hub" | "detective-conan">("hub");
   const [showProgressTracker, setShowProgressTracker] = useState<boolean>(false);
   const deferredQuery = useDeferredValue(searchQuery);
   const {
@@ -398,16 +464,30 @@ export default function ConanDashboard({
     }
     return counts;
   }, [watchNotes]);
+  const {
+    watchlist,
+    toggleWatchlist,
+    removeFromWatchlist,
+    clearWatchlist,
+    isInWatchlist,
+  } = useWatchlist();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
+  const [watchlistOpen, setWatchlistOpen] = useState(false);
+  const [arcGuideOpen, setArcGuideOpen] = useState(false);
   const [notificationsModalOpen, setNotificationsModalOpen] = useState(false);
   const [notesModalTarget, setNotesModalTarget] = useState<{
     episode: Episode;
     collectionTitle: string;
   } | null>(null);
-  const [quizModalState, setQuizModalState] = useState<{ open: boolean; episode: Episode | null }>({
+  const [quizModalState, setQuizModalState] = useState<{
+    open: boolean;
+    episode: Episode | null;
+    section?: "games" | "gadgets" | "leaderboard";
+  }>({
     open: false,
     episode: null,
+    section: "games",
   });
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(pageSize);
@@ -418,6 +498,7 @@ export default function ConanDashboard({
   const [activePlayer, setActivePlayer] = useState<{
     episode: Episode;
     collectionTitle: string;
+    fromWatchlist?: boolean;
   } | null>(null);
 
   const [recentlyViewed, setRecentlyViewed] = useState<
@@ -467,11 +548,53 @@ export default function ConanDashboard({
     [seasonProgressList, selectedSeason]
   );
 
+  const arcPlaylists = useMemo(() => {
+    const presetsWithCounts = STORY_ARC_PRESETS.map((preset) => ({
+      key: preset.key,
+      labelAr: preset.labelAr,
+      labelEn: preset.labelEn,
+      count: visibleEpisodes.filter((ep) => episodeMatchesStoryArc(ep, preset.key)).length,
+    }));
+
+    const seenCustom = new Set<string>();
+    const customArcs: Array<{ key: string; labelAr: string; labelEn: string; count: number }> = [];
+    for (const ep of visibleEpisodes) {
+      const cleanArc = (ep.arc || "").trim();
+      if (!cleanArc) continue;
+      const lower = cleanArc.toLowerCase();
+      if (seenCustom.has(lower)) continue;
+      // Skip if identical to a curated preset name
+      const duplicatesPreset = STORY_ARC_PRESETS.some(
+        (p) => p.labelAr.toLowerCase() === lower || p.labelEn.toLowerCase() === lower
+      );
+      if (duplicatesPreset) continue;
+      seenCustom.add(lower);
+      const key = `custom:${cleanArc}`;
+      customArcs.push({
+        key,
+        labelAr: cleanArc,
+        labelEn: cleanArc,
+        count: visibleEpisodes.filter((e) => (e.arc || "").trim().toLowerCase() === lower).length,
+      });
+    }
+
+    return [...presetsWithCounts, ...customArcs];
+  }, [visibleEpisodes]);
+
+  const activeArcMeta = useMemo(() => {
+    if (selectedArc === "all") return null;
+    return arcPlaylists.find((a) => a.key === selectedArc) || null;
+  }, [selectedArc, arcPlaylists]);
+
   const allPlayableEpisodes = useMemo(() => {
     let list = [...visibleEpisodes];
 
     if (selectedSeason !== "all") {
       list = list.filter((ep) => (Number(ep.seasonNumber) || 1) === selectedSeason);
+    }
+
+    if (selectedArc !== "all") {
+      list = list.filter((ep) => episodeMatchesStoryArc(ep, selectedArc));
     }
 
     if (activeTab === "specials") {
@@ -535,6 +658,7 @@ export default function ConanDashboard({
   }, [
     visibleEpisodes,
     selectedSeason,
+    selectedArc,
     activeTab,
     canonFilter,
     deferredQuery,
@@ -626,6 +750,32 @@ export default function ConanDashboard({
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   }, [favorites, visibleMovies, visibleEpisodes, moviesShow, episodesShow, language]);
 
+  const watchlistEntries = useMemo(() => {
+    const movieMap = new Map(visibleMovies.map((m) => [m.id, m]));
+    const epMap = new Map(visibleEpisodes.map((e) => [e.id, e]));
+    return watchlist
+      .map((id) => {
+        const movie = movieMap.get(id);
+        if (movie) {
+          return {
+            item: movie,
+            isMovie: true,
+            collectionTitle: moviesShow?.title || t(language, "featuredMoviesTitle"),
+          };
+        }
+        const ep = epMap.get(id);
+        if (ep) {
+          return {
+            item: ep,
+            isMovie: false,
+            collectionTitle: episodesShow?.title || t(language, "episodes"),
+          };
+        }
+        return null;
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  }, [watchlist, visibleMovies, visibleEpisodes, moviesShow, episodesShow, language]);
+
   const latestPublishedWork = useMemo(() => {
     const parseReleaseTs = (val?: string) => {
       if (!val) return 0;
@@ -689,8 +839,15 @@ export default function ConanDashboard({
     [visibleEpisodes]
   );
 
-  const openStream = (ep: Episode, collectionTitle: string) => {
-    setActivePlayer({ episode: ep, collectionTitle });
+  const openStream = (ep: Episode, collectionTitle: string, fromWatchlist = false) => {
+    setActivePlayer({ episode: ep, collectionTitle, fromWatchlist });
+    const isMovieItem = ep.type === "movie" || ep.showId === "conan-movies";
+    trackSiteEvent(isMovieItem ? "play_movie" : "play_episode", {
+      targetId: ep.id,
+      targetLabel: `${isMovieItem ? "فيلم" : "حلقة"} ${ep.episodeNumber}: ${ep.title}`,
+      detail: fromWatchlist ? "من قائمة المشاهدة لاحقاً" : collectionTitle,
+      user: memberUser || null,
+    });
     try {
       const url = new URL(window.location.href);
       url.searchParams.set("watch", ep.id);
@@ -735,6 +892,11 @@ export default function ConanDashboard({
     const ok = await copyTextToClipboard(shareUrl);
     if (ok) {
       setCopiedLinkId(epId);
+      trackSiteEvent("share", {
+        targetId: epId,
+        targetLabel: "نسخ رابط مشاركة",
+        user: memberUser || null,
+      });
       toast.success(t(language, "linkCopied"));
       window.setTimeout(() => {
         setCopiedLinkId((prev) => (prev === epId ? null : prev));
@@ -786,13 +948,37 @@ export default function ConanDashboard({
   };
 
   // Reset pagination whenever the list changes shape
-  useEffect(() => setVisibleCount(pageSize), [activeTab, canonFilter, selectedSeason, deferredQuery, sortOrder, pageSize]);
+  useEffect(() => setVisibleCount(pageSize), [activeTab, canonFilter, selectedSeason, selectedArc, deferredQuery, sortOrder, pageSize]);
+
+  // Reset Episodes tab to the Conan Works hub when navigating away from Episodes
+  useEffect(() => {
+    if (activeTab !== "episodes") {
+      setSelectedConanWork("hub");
+    }
+  }, [activeTab]);
+
+  // Track debounced search queries for site-wide analytics
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) return;
+    const timer = window.setTimeout(() => {
+      trackSiteEvent("search", {
+        targetId: activeTab,
+        targetLabel: q.slice(0, 80),
+        detail: `بحث في تبويب ${activeTab}`,
+        user: memberUser || null,
+      });
+    }, 1400);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, activeTab, memberUser]);
 
   // Global shortcuts: Ctrl/⌘+K opens quick search, "/" focuses the search box, Escape closes modals
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setFavoritesOpen(false);
+        setWatchlistOpen(false);
+        setArcGuideOpen(false);
         setNotificationsModalOpen(false);
         setSelectedNewsItem(null);
         return;
@@ -810,32 +996,44 @@ export default function ConanDashboard({
     };
     const openPalette = () => setPaletteOpen(true);
     const openFavorites = () => setFavoritesOpen(true);
+    const openWatchlist = () => setWatchlistOpen(true);
+    const openArcGuide = () => setArcGuideOpen(true);
     const handleClosePlayerEvent = () => closeStream();
-    const handleOpenQuizEvent = () => setQuizModalState({ open: true, episode: null });
+    const handleOpenQuizEvent = () => setQuizModalState({ open: true, episode: null, section: "games" });
+    const handleOpenGadgetsEvent = () => setQuizModalState({ open: true, episode: null, section: "gadgets" });
     const handleOpenNotificationsEvent = () => {
       setNotificationsModalOpen(true);
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("open-palette", openPalette);
     window.addEventListener("open-favorites", openFavorites);
+    window.addEventListener("open-watchlist", openWatchlist);
+    window.addEventListener("open-arc-guide", openArcGuide);
     window.addEventListener("close-player", handleClosePlayerEvent);
     window.addEventListener("open-quiz", handleOpenQuizEvent);
+    window.addEventListener("open-gadgets", handleOpenGadgetsEvent);
     window.addEventListener("open-notifications", handleOpenNotificationsEvent);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("open-palette", openPalette);
       window.removeEventListener("open-favorites", openFavorites);
+      window.removeEventListener("open-watchlist", openWatchlist);
+      window.removeEventListener("open-arc-guide", openArcGuide);
       window.removeEventListener("close-player", handleClosePlayerEvent);
       window.removeEventListener("open-quiz", handleOpenQuizEvent);
+      window.removeEventListener("open-gadgets", handleOpenGadgetsEvent);
       window.removeEventListener("open-notifications", handleOpenNotificationsEvent);
     };
   }, [activePlayer, closeStream]);
 
   const activePlaylist = useMemo(() => {
     if (!activePlayer) return [];
+    if (activePlayer.fromWatchlist && watchlistEntries.length > 0) {
+      return watchlistEntries.map((entry) => entry.item);
+    }
     const isMovie = activePlayer.episode.showId === "conan-movies" || activePlayer.episode.type === "movie";
     return isMovie ? filteredMovies : allPlayableEpisodes;
-  }, [activePlayer, filteredMovies, allPlayableEpisodes]);
+  }, [activePlayer, watchlistEntries, filteredMovies, allPlayableEpisodes]);
 
   const activePlayerIndex = useMemo(() => {
     if (!activePlayer) return -1;
@@ -895,6 +1093,19 @@ export default function ConanDashboard({
   const showMoviesSection =
     activeTab === "movies" || (activeTab === "all" && (!phoneMode || Boolean(searchQuery.trim())));
   const showEpisodesSection = activeTab === "all" || activeTab === "episodes" || activeTab === "specials";
+  const isConanWorksHubEnabled = platformConfig.showConanWorksHub !== false;
+  const showConanWorksHub =
+    isConanWorksHubEnabled &&
+    activeTab === "episodes" &&
+    selectedConanWork === "hub" &&
+    !searchQuery.trim() &&
+    selectedArc === "all" &&
+    selectedSeason === "all" &&
+    canonFilter === "all";
+  const watchedEpisodesCount = useMemo(
+    () => visibleEpisodes.filter((ep) => watchedSet.has(ep.id)).length,
+    [visibleEpisodes, watchedSet]
+  );
   const showNewsSection = activeTab === "news";
 
   return (
@@ -922,8 +1133,217 @@ export default function ConanDashboard({
             imageLibrary={imageLibrary}
             language={language}
             phoneMode={phoneMode}
+            initialSection={quizModalState.section || "games"}
           />
         </Suspense>
+      )}
+
+      {arcGuideOpen && (
+        <Suspense fallback={null}>
+          <StoryArcGuideModal
+            open={arcGuideOpen}
+            onClose={() => setArcGuideOpen(false)}
+            episodes={visibleEpisodes}
+            language={language}
+            onActivateArc={(arcKey) => {
+              setCanonFilter("all");
+              setSelectedSeason("all");
+              setSelectedArc(arcKey);
+              setSelectedConanWork("detective-conan");
+              onChangeTab("episodes");
+            }}
+            onFilterCanonOnly={() => {
+              setSelectedArc("all");
+              setSelectedSeason("all");
+              setCanonFilter("manga");
+              setSelectedConanWork("detective-conan");
+              onChangeTab("episodes");
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Watch Later Queue Modal ("قائمة المشاهدة لاحقاً") */}
+      {watchlistOpen && (
+        <div
+          className={`fixed inset-0 z-[95] flex bg-black/80 backdrop-blur-md modal-fade ${
+            phoneMode ? "items-end justify-center p-0" : "items-end sm:items-center justify-center p-0 sm:p-4"
+          }`}
+          onClick={() => setWatchlistOpen(false)}
+        >
+          <div
+            className={`w-full glass-surface border border-white/15 shadow-2xl flex flex-col overflow-hidden ${
+              phoneMode
+                ? "md:max-w-[440px] max-h-[88vh] rounded-t-3xl rounded-b-none pb-safe mobile-sheet-up"
+                : "sm:max-w-2xl max-h-[86vh] sm:max-h-[82vh] rounded-t-3xl sm:rounded-2xl pb-safe modal-pop"
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {phoneMode && (
+              <div className="pt-2.5 pb-1 bg-[#0D121D]/90 flex justify-center shrink-0">
+                <span className="w-10 h-1 rounded-full bg-white/25" aria-hidden="true" />
+              </div>
+            )}
+            <div className="px-5 py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3 bg-[#0D121D]/90 backdrop-blur-xl">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <ListVideo className="w-4 h-4 text-amber-400 shrink-0" />
+                  <h2 className="text-base font-bold text-white truncate">
+                    {language === "ar" ? "قائمة المشاهدة لاحقاً" : "Watch Later Queue"}
+                  </h2>
+                  <span className="text-xs font-mono text-amber-400 tabular-nums">
+                    ({watchlistEntries.length})
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  {language === "ar"
+                    ? "احفظ الحلقات والأفلام لمتابعتها بالترتيب في أي وقت"
+                    : "Save episodes and movies in order to watch seamlessly"}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {watchlistEntries.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      data-sfx="deduction"
+                      onClick={() => {
+                        const first = watchlistEntries[0];
+                        if (first) {
+                          setWatchlistOpen(false);
+                          openStream(
+                            first.item,
+                            language === "ar" ? "قائمة المشاهدة لاحقاً" : "Watch Later Queue",
+                            true
+                          );
+                        }
+                      }}
+                      className="glass-btn-active px-3 py-1.5 text-xs font-semibold text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>{language === "ar" ? "تشغيل القائمة" : "Play Queue"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearWatchlist();
+                        toast(language === "ar" ? "تم تفريغ قائمة المشاهدة لاحقاً" : "Watchlist cleared");
+                      }}
+                      className="glass-btn px-3 py-1.5 text-xs font-medium text-slate-200 hover:text-red-300 rounded-xl cursor-pointer"
+                    >
+                      {language === "ar" ? "مسح القائمة" : "Clear"}
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setWatchlistOpen(false)}
+                  className="glass-btn p-2 text-slate-300 hover:text-white rounded-xl cursor-pointer"
+                  aria-label={t(language, "close")}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+              {watchlistEntries.length === 0 ? (
+                <div className="py-12 px-4 text-center space-y-3">
+                  <Bookmark className="w-10 h-10 text-slate-600 mx-auto" />
+                  <p className="text-sm text-slate-400 max-w-md mx-auto leading-relaxed">
+                    {language === "ar"
+                      ? "قائمة المشاهدة لاحقاً فارغة حالياً. اضغط على أيقونة الإشارة المرجعية في أي حلقة أو فيلم لإضافته هنا."
+                      : "Your Watch Later queue is empty. Tap the bookmark icon on any episode or movie to queue it here."}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {watchlistEntries.map(({ item: qItem, isMovie, collectionTitle }, idx) => {
+                    const numLabel = isMovie
+                      ? `${t(language, "movieLabel")} ${qItem.episodeNumber.toString().padStart(2, "0")}`
+                      : `${t(language, "ep")} ${qItem.episodeNumber.toString().padStart(2, "0")}`;
+                    const thumbSrc = resolveImageKey(qItem.coverImage, imageLibrary);
+
+                    return (
+                      <div
+                        key={`wl-${qItem.id}`}
+                        className="group bg-[#07090E] border border-white/10 hover:border-amber-400/45 rounded-xl overflow-hidden flex items-center gap-3 p-2.5 transition-colors"
+                      >
+                        <span className="w-6 text-center text-xs font-mono font-bold text-slate-500 tabular-nums shrink-0">
+                          {idx + 1}
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWatchlistOpen(false);
+                            openStream(qItem, collectionTitle);
+                          }}
+                          className="relative w-24 aspect-video rounded-lg overflow-hidden bg-black border border-white/10 shrink-0 cursor-pointer"
+                        >
+                          {thumbSrc ? (
+                            <img
+                              src={thumbSrc}
+                              alt={qItem.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-[11px] font-mono text-slate-500">
+                              #{qItem.episodeNumber}
+                            </div>
+                          )}
+                          <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                            <Play className="w-4 h-4 text-white fill-current" />
+                          </div>
+                        </button>
+
+                        <div className="min-w-0 flex-1">
+                          <span className="text-[11px] font-mono text-amber-400 tabular-nums block">
+                            {numLabel}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWatchlistOpen(false);
+                              openStream(qItem, collectionTitle);
+                            }}
+                            className="text-xs font-bold text-white hover:text-amber-300 truncate block w-full text-start mt-0.5 cursor-pointer"
+                          >
+                            {qItem.title}
+                          </button>
+                          {qItem.duration && (
+                            <span className="text-[10px] font-mono text-slate-500 block mt-0.5">
+                              {qItem.duration}
+                            </span>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            removeFromWatchlist(qItem.id);
+                            toast(
+                              language === "ar"
+                                ? "أُزيلت من قائمة المشاهدة لاحقاً"
+                                : "Removed from Watch Later"
+                            );
+                          }}
+                          className="p-2 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-600/15 transition-colors shrink-0 cursor-pointer"
+                          aria-label={language === "ar" ? "إزالة من القائمة" : "Remove from queue"}
+                          title={language === "ar" ? "إزالة من القائمة" : "Remove from queue"}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Local Favorites List Modal */}
@@ -1286,7 +1706,9 @@ export default function ConanDashboard({
             imageLibrary={imageLibrary}
             ratingSummary={episodeRatings[activePlayer.episode.id]}
             onRate={onRateEpisode}
-            onSelectItem={(ep) => openStream(ep, activePlayer.collectionTitle)}
+            onSelectItem={(ep) =>
+              openStream(ep, activePlayer.collectionTitle, Boolean(activePlayer.fromWatchlist))
+            }
             onOpenQuiz={(ep) => setQuizModalState({ open: true, episode: ep })}
             onClose={closeStream}
             onGoHome={() => {
@@ -1306,6 +1728,10 @@ export default function ConanDashboard({
                 openStream(activePlaylist[activePlayerIndex + 1], activePlayer.collectionTitle);
               }
             }}
+            memberUser={memberUser || null}
+            isMemberSigningIn={isMemberSigningIn}
+            onSignInGoogle={onSignInGoogle}
+            canModerate={canManage}
           />
         </Suspense>
       )}
@@ -1372,13 +1798,13 @@ export default function ConanDashboard({
                       <button
                         type="button"
                         data-sfx="deduction"
-                        onClick={() => setQuizModalState({ open: true, episode: null })}
+                        onClick={() => setQuizModalState({ open: true, episode: null, section: "games" })}
                         className="flex flex-col items-center gap-1.5 active:scale-90 transition-transform cursor-pointer"
                       >
                         <span className="relative w-13 h-13 rounded-2xl bg-gradient-to-br from-red-600/35 to-rose-950/60 border border-red-400/50 text-red-200 flex items-center justify-center shadow-[0_6px_18px_-4px_rgba(220,38,38,0.45)]">
                           <Gamepad2 className="w-6 h-6" />
                           <span className="absolute -top-1 -end-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-mono font-extrabold flex items-center justify-center border border-[#07090E]">
-                            9
+                            13
                           </span>
                         </span>
                         <span className="text-[11px] font-bold text-red-200 leading-tight truncate max-w-full">
@@ -1386,6 +1812,20 @@ export default function ConanDashboard({
                         </span>
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      data-sfx="deduction"
+                      onClick={() => setQuizModalState({ open: true, episode: null, section: "gadgets" })}
+                      className="flex flex-col items-center gap-1.5 active:scale-90 transition-transform cursor-pointer"
+                    >
+                      <span className="w-13 h-13 rounded-2xl bg-gradient-to-br from-sky-600/35 to-blue-950/60 border border-sky-400/50 text-sky-200 flex items-center justify-center shadow-[0_6px_18px_-4px_rgba(14,165,233,0.4)]">
+                        <Wrench className="w-6 h-6" />
+                      </span>
+                      <span className="text-[11px] font-bold text-sky-200 leading-tight truncate max-w-full">
+                        {language === "ar" ? "أدوات التحري" : "Gadgets"}
+                      </span>
+                    </button>
 
                     <button
                       type="button"
@@ -1415,6 +1855,39 @@ export default function ConanDashboard({
                         {language === "ar" ? "عشوائي" : "Random"}
                       </span>
                     </button>
+
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      onClick={() => setWatchlistOpen(true)}
+                      className="flex flex-col items-center gap-1.5 active:scale-90 transition-transform cursor-pointer"
+                    >
+                      <span className="relative w-13 h-13 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-amber-300 flex items-center justify-center">
+                        <Bookmark className="w-6 h-6" />
+                        {watchlistEntries.length > 0 && (
+                          <span className="absolute -top-1 -end-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-black text-[10px] font-mono font-extrabold flex items-center justify-center border border-[#07090E]">
+                            {watchlistEntries.length}
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-[11px] font-semibold text-amber-200 leading-tight truncate max-w-full">
+                        {language === "ar" ? "قائمتي" : "Queue"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      onClick={() => setArcGuideOpen(true)}
+                      className="flex flex-col items-center gap-1.5 active:scale-90 transition-transform cursor-pointer"
+                    >
+                      <span className="w-13 h-13 rounded-2xl bg-purple-500/15 border border-purple-400/40 text-purple-300 flex items-center justify-center">
+                        <Compass className="w-6 h-6" />
+                      </span>
+                      <span className="text-[11px] font-semibold text-purple-200 leading-tight truncate max-w-full">
+                        {language === "ar" ? "الأركات" : "Arc Guide"}
+                      </span>
+                    </button>
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2.5 sm:gap-3.5 mt-6 lg:mt-8">
@@ -1428,7 +1901,7 @@ export default function ConanDashboard({
                             latestPublishedWork.collectionTitle
                           )
                         }
-                        className="glass-btn-active inline-flex items-center justify-center gap-2.5 px-6 py-3 text-sm text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer font-semibold col-span-2 sm:col-span-1 min-h-[44px] sm:min-h-0"
+                        className="glass-btn-active inline-flex items-center justify-center gap-2 px-6 py-3 text-sm text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer font-semibold col-span-2 sm:col-span-1 min-h-[44px] sm:min-h-0"
                       >
                         <Play className="w-4 h-4 fill-current" />
                         <span>{t(language, "heroPrimaryCta")}</span>
@@ -1459,13 +1932,37 @@ export default function ConanDashboard({
                       <button
                         type="button"
                         data-sfx="deduction"
-                        onClick={() => setQuizModalState({ open: true, episode: null })}
+                        onClick={() => setQuizModalState({ open: true, episode: null, section: "games" })}
                         className="glass-btn inline-flex items-center justify-center gap-2 font-semibold text-red-200 hover:text-white border-red-500/40 rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
                       >
                         <Brain className="w-4 h-4 text-red-400" />
                         <span className="truncate">{t(language, "detectiveQuiz")}</span>
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      data-sfx="deduction"
+                      onClick={() => setQuizModalState({ open: true, episode: null, section: "gadgets" })}
+                      className="glass-btn inline-flex items-center justify-center gap-2 font-semibold text-sky-200 hover:text-white border-sky-400/40 rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
+                    >
+                      <Wrench className="w-4 h-4 text-sky-400" />
+                      <span className="truncate">
+                        {language === "ar" ? "أدوات التحري" : "Detective Gadgets"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      onClick={() => setArcGuideOpen(true)}
+                      className="glass-btn inline-flex items-center justify-center gap-2 font-semibold text-purple-200 hover:text-white border-purple-400/35 rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
+                    >
+                      <Compass className="w-4 h-4 text-purple-400" />
+                      <span className="truncate">
+                        {language === "ar" ? "دليل القصة والأركات" : "Story Arc Guide"}
+                      </span>
+                    </button>
 
                     {showAgasaBtn && (
                       <button
@@ -2012,6 +2509,29 @@ export default function ConanDashboard({
 
                 <button
                   type="button"
+                  onClick={() => setWatchlistOpen(true)}
+                  className="glass-btn inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-100 hover:text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Bookmark className={`w-3.5 h-3.5 text-amber-400 ${watchlistEntries.length > 0 ? "fill-current" : ""}`} />
+                  <span>{language === "ar" ? "المشاهدة لاحقاً" : "Watch Later"}</span>
+                  {watchlistEntries.length > 0 && (
+                    <span className="text-[11px] font-mono text-amber-400 tabular-nums">
+                      ({watchlistEntries.length})
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setArcGuideOpen(true)}
+                  className="glass-btn inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-purple-200 hover:text-white border-purple-400/30 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Compass className="w-3.5 h-3.5 text-purple-400" />
+                  <span>{language === "ar" ? "دليل الأركات" : "Arc Guide"}</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setPaletteOpen(true)}
                   className="glass-btn hidden sm:inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 hover:text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
                   title="Ctrl + K"
@@ -2050,6 +2570,9 @@ export default function ConanDashboard({
               selectedSeason={selectedSeason}
               onSelectSeasonFilter={(season) => {
                 setSelectedSeason(season);
+                if (season !== "all") {
+                  setSelectedConanWork("detective-conan");
+                }
                 if (season !== "all" && activeTab === "movies") {
                   onChangeTab("episodes");
                 }
@@ -2327,6 +2850,14 @@ export default function ConanDashboard({
               })}
             </div>
           </section>
+        )}
+
+        {/* Daily Detective Quote Spotlight (Home tab when not searching) */}
+        {activeTab === "all" && !searchQuery.trim() && (
+          <DetectiveQuoteSpotlight
+            language={language}
+            onSelectCharacter={handleOpenCharacterDossier}
+          />
         )}
 
         {/* Continue Watching Strip (Desktop Home only; Phone Home focuses on Features + Episodes) */}
@@ -2784,7 +3315,7 @@ export default function ConanDashboard({
                           </span>
                         </button>
 
-                        <div className={phoneMode ? "grid grid-cols-4 gap-2" : "contents"}>
+                        <div className={phoneMode ? "grid grid-cols-5 gap-1.5" : "contents"}>
                           <motion.button
                             type="button"
                             data-sfx="success"
@@ -2861,6 +3392,36 @@ export default function ConanDashboard({
                                 {noteCountsByEpisodeId[movie.id]}
                               </span>
                             )}
+                          </button>
+
+                          <button
+                            type="button"
+                            data-sfx="success"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const added = toggleWatchlist(movie.id);
+                              toast(
+                                language === "ar"
+                                  ? added
+                                    ? "أُضيفت لقائمة المشاهدة لاحقاً"
+                                    : "أُزيلت من قائمة المشاهدة لاحقاً"
+                                  : added
+                                  ? "Added to Watch Later"
+                                  : "Removed from Watch Later"
+                              );
+                            }}
+                            aria-pressed={isInWatchlist(movie.id)}
+                            aria-label={language === "ar" ? "قائمة المشاهدة لاحقاً" : "Watch Later"}
+                            title={language === "ar" ? "قائمة المشاهدة لاحقاً" : "Watch Later"}
+                            className={`glass-btn inline-flex items-center justify-center rounded-xl cursor-pointer shrink-0 ${
+                              phoneMode ? "min-h-[42px] w-full p-2" : "p-2"
+                            } ${
+                              isInWatchlist(movie.id)
+                                ? "text-amber-400 border-amber-500/50 bg-amber-500/20"
+                                : "text-slate-300 hover:text-amber-300"
+                            }`}
+                          >
+                            <Bookmark className={`w-4 h-4 ${isInWatchlist(movie.id) ? "fill-current" : ""}`} />
                           </button>
 
                           <button
@@ -2947,9 +3508,100 @@ export default function ConanDashboard({
           </>
         )}
 
+        {/* Conan Works Hub ("الأعمال الكونانية") inside Episodes Tab */}
+        {showConanWorksHub && (
+          <ConanWorksHub
+            language={language}
+            phoneMode={phoneMode}
+            episodeCount={visibleEpisodes.length}
+            watchedCount={watchedEpisodesCount}
+            seasonCount={seasonProgressList.length}
+            title={
+              language === "ar"
+                ? platformConfig.conanWorkTitleAr
+                : platformConfig.conanWorkTitleEn
+            }
+            description={
+              language === "ar"
+                ? platformConfig.conanWorkDescAr
+                : platformConfig.conanWorkDescEn
+            }
+            poster={resolveImageKey(platformConfig.conanWorkPoster, imageLibrary)}
+            yearsLabel={
+              language === "ar"
+                ? platformConfig.conanWorkYearsAr
+                : platformConfig.conanWorkYearsEn
+            }
+            onOpenAnimeEpisodes={() => {
+              setSelectedConanWork("detective-conan");
+              trackSiteEvent("tab_view", {
+                targetId: "conan-episodes",
+                targetLabel: platformConfig.conanWorkTitleAr || "أنمي كونان",
+                detail: "الدخول من الأعمال الكونانية",
+                user: memberUser || null,
+              });
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
+        )}
+
+        {/* Release Forecast on Episodes (inside Detective Conan) & Specials/Manga Tabs */}
+        {((activeTab === "episodes" && !showConanWorksHub) || activeTab === "specials") && !searchQuery.trim() && (
+          <ReleaseForecastSection
+            episodes={visibleEpisodes}
+            movies={visibleMovies}
+            language={language}
+            phoneMode={phoneMode}
+            onJumpToManga={
+              activeTab === "episodes"
+                ? () => {
+                    onChangeTab("specials");
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }
+                : undefined
+            }
+            onJumpToEpisodes={
+              activeTab === "specials"
+                ? () => {
+                    setSelectedConanWork("detective-conan");
+                    onChangeTab("episodes");
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }
+                : undefined
+            }
+          />
+        )}
+
         {/* Section 2: Detective Conan Episodes */}
-        {showEpisodesSection && (
+        {showEpisodesSection && !showConanWorksHub && (
           <section>
+            {activeTab === "episodes" && isConanWorksHubEnabled && (
+              <div className="mb-4">
+                <button
+                  type="button"
+                  data-sfx="tab"
+                  onClick={() => {
+                    setSelectedArc("all");
+                    setSelectedSeason("all");
+                    setCanonFilter("all");
+                    setSelectedConanWork("hub");
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  className="glass-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:text-white cursor-pointer"
+                >
+                  {language === "ar" ? (
+                    <ArrowRight className="w-3.5 h-3.5 text-red-400" />
+                  ) : (
+                    <ArrowLeft className="w-3.5 h-3.5 text-red-400" />
+                  )}
+                  <span>
+                    {language === "ar"
+                      ? "العودة إلى الأعمال الكونانية"
+                      : "Back to Conan Works"}
+                  </span>
+                </button>
+              </div>
+            )}
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
               <div>
                 <h2 className={`${isPhoneHomeClean ? "text-xl" : "text-2xl"} font-bold text-white`}>
@@ -2965,6 +3617,24 @@ export default function ConanDashboard({
               </div>
 
               <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-slate-400 tabular-nums">
+                {activeArcMeta && allPlayableEpisodes.length > 0 && (
+                  <button
+                    type="button"
+                    data-sfx="deduction"
+                    onClick={() =>
+                      openStream(
+                        allPlayableEpisodes[0],
+                        `${episodesShow?.title || t(language, "episodes")} · ${
+                          language === "ar" ? activeArcMeta.labelAr : activeArcMeta.labelEn
+                        }`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-sans font-bold text-xs shadow transition-colors cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>{language === "ar" ? "تشغيل الأرك" : "Play Arc"}</span>
+                  </button>
+                )}
                 {selectedSeasonSummary && (
                   <button
                     type="button"
@@ -2984,6 +3654,56 @@ export default function ConanDashboard({
                 </span>
               </div>
             </div>
+
+            {/* Curated Story Arc Playlists Bar */}
+            {activeTab !== "specials" && arcPlaylists.length > 0 && (
+              <div className="mb-4 flex items-center gap-2 overflow-x-auto hide-scrollbar scroll-strip pb-1">
+                <button
+                  type="button"
+                  data-sfx="tab"
+                  onClick={() => setArcGuideOpen(true)}
+                  className="px-3 py-1.5 rounded-xl border border-purple-400/40 bg-purple-950/35 hover:bg-purple-900/45 text-purple-200 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  <Compass className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                  <span>{language === "ar" ? "دليل القصة · Canon" : "Arc & Canon Guide"}</span>
+                </button>
+                <button
+                  type="button"
+                  data-sfx="tab"
+                  onClick={() => setSelectedArc("all")}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    selectedArc === "all"
+                      ? "bg-red-600 border-red-400/60 text-white"
+                      : "bg-[#0D111A] border-white/10 text-slate-300 hover:text-white hover:border-white/25"
+                  }`}
+                >
+                  {language === "ar" ? "كل الأركات" : "All Arcs"}
+                </button>
+                {arcPlaylists.map((arc) => {
+                  const active = selectedArc === arc.key;
+                  return (
+                    <button
+                      key={arc.key}
+                      type="button"
+                      data-sfx="tab"
+                      onClick={() => setSelectedArc(active ? "all" : arc.key)}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        active
+                          ? "bg-amber-600 border-amber-400/60 text-white shadow"
+                          : arc.count > 0
+                          ? "bg-[#0D111A] border-white/12 text-slate-200 hover:text-white hover:border-amber-400/40"
+                          : "bg-[#090C13] border-white/8 text-slate-500 hover:text-slate-300"
+                      }`}
+                    >
+                      <span>{language === "ar" ? arc.labelAr : arc.labelEn}</span>
+                      <span className="text-[10px] font-mono opacity-80 tabular-nums">
+                        ({arc.count})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {selectedSeasonSummary && (
               <div className="mb-6 h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
@@ -3307,7 +4027,7 @@ export default function ConanDashboard({
                           )}
                         </div>
 
-                        <div className="grid grid-cols-4 gap-2">
+                        <div className="grid grid-cols-5 gap-1.5">
                           <motion.button
                             type="button"
                             data-sfx="success"
@@ -3387,6 +4107,35 @@ export default function ConanDashboard({
                             type="button"
                             data-sfx="success"
                             onClick={() => {
+                              const added = toggleWatchlist(ep.id);
+                              toast(
+                                language === "ar"
+                                  ? added
+                                    ? "أُضيفت لقائمة المشاهدة لاحقاً"
+                                    : "أُزيلت من قائمة المشاهدة لاحقاً"
+                                  : added
+                                  ? "Added to Watch Later"
+                                  : "Removed from Watch Later"
+                              );
+                            }}
+                            aria-pressed={isInWatchlist(ep.id)}
+                            aria-label={language === "ar" ? "قائمة المشاهدة لاحقاً" : "Watch Later"}
+                            title={language === "ar" ? "قائمة المشاهدة لاحقاً" : "Watch Later"}
+                            className={`glass-btn w-full inline-flex items-center justify-center rounded-xl cursor-pointer ${
+                              phoneMode ? "min-h-[42px]" : "h-9"
+                            } ${
+                              isInWatchlist(ep.id)
+                                ? "text-amber-400 border-amber-500/50 bg-amber-500/20"
+                                : "text-slate-300 hover:text-amber-300"
+                            }`}
+                          >
+                            <Bookmark className={`w-4 h-4 ${isInWatchlist(ep.id) ? "fill-current" : ""}`} />
+                          </button>
+
+                          <button
+                            type="button"
+                            data-sfx="success"
+                            onClick={() => {
                               const added = toggleFavorite(ep.id);
                               toast(t(language, added ? "addedFav" : "removedFav"));
                             }}
@@ -3457,6 +4206,25 @@ export default function ConanDashboard({
                 )}
           </section>
         )}
+
+        {/* Community Comments (strictly desktop mode only) */}
+        {!phoneMode &&
+          !searchQuery.trim() &&
+          (activeTab === "all" ||
+            activeTab === "episodes" ||
+            activeTab === "movies" ||
+            activeTab === "specials") && (
+            <DesktopCommentsSection
+              language={language}
+              phoneMode={phoneMode}
+              memberUser={memberUser || null}
+              isMemberSigningIn={isMemberSigningIn}
+              onSignInGoogle={onSignInGoogle || (() => {})}
+              canModerate={canManage}
+              episodes={visibleEpisodes}
+              movies={visibleMovies}
+            />
+          )}
       </div>
     </div>
   );

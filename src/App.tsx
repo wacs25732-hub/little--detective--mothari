@@ -1,9 +1,11 @@
-import { useState, useEffect, useRef, lazy, Suspense, useCallback } from "react";
+import { useState, useEffect, useRef, Suspense, useCallback } from "react";
+import { lazyWithRetry } from "./lib/lazyWithRetry";
 import { MotionConfig, AnimatePresence, motion } from "motion/react";
 import { Toaster, toast } from "sonner";
 import ScrollUI from "./components/ScrollUI";
 import ReactiveBackground from "./components/ReactiveBackground";
 import ConanDashboard, { DashboardTab } from "./components/ConanDashboard";
+import DetectiveBrandLogo from "./components/DetectiveBrandLogo";
 import { useStore } from "./store";
 import { useAppContext } from "./AppContext";
 import { t } from "./lib/i18n";
@@ -11,6 +13,7 @@ import { useLibrary, initCloudLibrarySync } from "./lib/useLibrary";
 import { exportUserStatsFile } from "./lib/exportStats";
 import { safeStorageGet, safeStorageGetJson, safeStorageSet, safeStorageSetJson } from "./lib/storage";
 import { getScreenPrefsSummary } from "./lib/screenPrefs";
+import { trackSiteEvent } from "./lib/activityTracker";
 import {
   Lock,
   X,
@@ -45,6 +48,7 @@ import {
   ArrowRight,
   Gamepad2,
   Maximize2,
+  Wrench,
 } from "lucide-react";
 import { readLocalNotificationPrefs } from "./components/NotificationSettingsSection";
 import {
@@ -57,14 +61,26 @@ import {
 } from "./lib/conanSfx";
 
 import { AGASA_PORTRAIT_IMAGE } from "./lib/initialData";
+import SiteIntroSplash from "./components/SiteIntroSplash";
 
-const AdminPanel = lazy(() => import("./components/AdminPanel"));
-const ProfileStatsChart = lazy(() => import("./components/ProfileStatsChart"));
-const WelcomeOnboardingModal = lazy(() => import("./components/WelcomeOnboardingModal"));
-const AgasaAssistantModal = lazy(() => import("./components/AgasaAssistantModal"));
-const ScreenSizeModal = lazy(() => import("./components/ScreenSizeModal"));
+const AdminPanel = lazyWithRetry(() => import("./components/AdminPanel"));
+const ProfileStatsChart = lazyWithRetry(() => import("./components/ProfileStatsChart"));
+const WelcomeOnboardingModal = lazyWithRetry(() => import("./components/WelcomeOnboardingModal"));
+const AgasaAssistantModal = lazyWithRetry(() => import("./components/AgasaAssistantModal"));
+const ScreenSizeModal = lazyWithRetry(() => import("./components/ScreenSizeModal"));
 
 const ONBOARDING_STORAGE_KEY = "conan_onboarding_v1";
+const SESSION_INTRO_KEY = "conan_session_intro_seen_v1";
+
+function shouldShowSiteIntro(): boolean {
+  try {
+    const hash = window.location.hash.toLowerCase();
+    if (hash === "#admin" || hash === "#moderator") return false;
+    return window.sessionStorage.getItem(SESSION_INTRO_KEY) !== "1";
+  } catch {
+    return true;
+  }
+}
 
 function shouldShowInitialOnboarding(): boolean {
   try {
@@ -158,6 +174,7 @@ export default function App() {
   const { favorites, watched, watchLog, watchNotes, progressMap } = useLibrary();
 
   const [activeTab, setActiveTab] = useState<DashboardTab>("all");
+  const [showSiteIntro, setShowSiteIntro] = useState<boolean>(shouldShowSiteIntro);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(shouldShowInitialOnboarding);
   const [showMemberModal, setShowMemberModal] = useState(false);
   const [showExportFormats, setShowExportFormats] = useState(false);
@@ -412,6 +429,26 @@ export default function App() {
     setActiveTab(tab);
     setMobileMoreOpen(false);
     window.dispatchEvent(new Event("close-player"));
+    if (!isSameTab) {
+      trackSiteEvent("tab_view", {
+        targetId: tab,
+        targetLabel:
+          tab === "all"
+            ? "الرئيسية"
+            : tab === "episodes"
+            ? "الحلقات (الأعمال الكونانية)"
+            : tab === "movies"
+            ? "الأفلام"
+            : tab === "specials"
+            ? "الخاصة والمانغا"
+            : tab === "characters"
+            ? "الشخصيات"
+            : tab === "stats"
+            ? "إحصائياتي"
+            : "غرفة الأخبار",
+        user: memberUser,
+      });
+    }
     if (isSameTab || window.scrollY > 0) {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -588,31 +625,13 @@ export default function App() {
               </span>
             </div>
           ) : (
-            <button
-              type="button"
+            <DetectiveBrandLogo
+              language={language}
+              phoneMode={phoneMode}
+              brandNameAr={platformConfig.brandNameAr}
+              brandNameEn={platformConfig.brandNameEn}
               onClick={handleLogoClick}
-              className={`font-display inline-flex items-center font-bold text-white hover:text-red-400 transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
-                phoneMode ? "gap-2.5 text-sm min-h-[44px]" : "gap-2.5 text-lg shrink-0"
-              }`}
-            >
-              <img
-                src="/assets/aistudio/image_71736792.png"
-                alt={language === "ar" ? "المتحري الصغير · Mothari" : "Little Detective · Mothari"}
-                referrerPolicy="no-referrer"
-                className={`object-cover border border-red-500/45 shadow-md shrink-0 ${
-                  phoneMode ? "w-8 h-8 rounded-xl" : "w-9 h-9 rounded-lg"
-                }`}
-              />
-              <span className="truncate">
-                {phoneMode
-                  ? language === "ar"
-                    ? (platformConfig.brandNameAr || "المتحري الصغير").split("·")[0].trim()
-                    : (platformConfig.brandNameEn || "Mothari").split("·").pop()?.trim() || "Mothari"
-                  : language === "ar"
-                  ? platformConfig.brandNameAr || "المتحري الصغير · Mothari"
-                  : platformConfig.brandNameEn || "Little Detective · Mothari"}
-              </span>
-            </button>
+            />
           )}
 
           {/* Zone 2: Concise Single-line Navigation Links (hidden in Phone Mode) */}
@@ -804,6 +823,17 @@ export default function App() {
                 className="glass-btn p-2 rounded-xl text-slate-300 hover:text-white cursor-pointer"
               >
                 <SlidersHorizontal className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                data-sfx="chime"
+                onClick={() => setShowSiteIntro(true)}
+                aria-label={language === "ar" ? "إعادة تشغيل الافتتاحية" : "Replay Opening Intro"}
+                title={language === "ar" ? "إعادة تشغيل الافتتاحية" : "Replay Opening Intro"}
+                className="glass-btn p-2 rounded-xl text-slate-300 hover:text-amber-300 cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" />
               </button>
 
               <button
@@ -1660,13 +1690,37 @@ export default function App() {
                     {language === "ar" ? "صالة الفعاليات والألعاب" : "Events & Games Arcade"}
                   </div>
                   <div className="text-[11px] text-amber-200/90 truncate">
-                    {language === "ar" ? "9 ألعاب وتحديات · اجمع نقاط XP" : "9 mini-games · Earn XP"}
+                    {language === "ar" ? "13 لعبة وتحدي · اجمع نقاط XP" : "13 mini-games · Earn XP"}
                   </div>
                 </div>
               </div>
               <span className="px-2 py-0.5 rounded-lg bg-red-600 text-white text-[11px] font-mono font-bold shrink-0">
-                9
+                13
               </span>
+            </button>
+
+            <button
+              type="button"
+              data-sfx="deduction"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                window.dispatchEvent(new Event("open-gadgets"));
+              }}
+              className="w-full mb-3 p-3 rounded-2xl bg-gradient-to-r from-sky-600/20 via-blue-950/20 to-sky-600/10 border border-sky-400/35 flex items-center justify-between gap-3 active:scale-[0.98] transition-transform cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-sky-600/25 border border-sky-400/40 text-sky-300 flex items-center justify-center shrink-0">
+                  <Wrench className="w-4 h-4" />
+                </div>
+                <div className="text-start min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    {language === "ar" ? "أدوات التحري (مختبر أغاسا)" : "Detective Gadgets Lab"}
+                  </div>
+                  <div className="text-[11px] text-sky-200/90 truncate">
+                    {language === "ar" ? "الكرة الخارقة · الساعة المخدرة · ربطة الصوت" : "Power Soccer · Stun Watch · Voice Bowtie"}
+                  </div>
+                </div>
+              </div>
             </button>
 
             {/* Quick Layout Mode Switcher (Phone / Auto / Desktop) */}
@@ -1900,6 +1954,21 @@ export default function App() {
                 <Monitor className="w-4 h-4 text-slate-300" />
                 <span className="truncate">{t(language, "mobileDesktopSwitch")}</span>
               </button>
+
+              <button
+                type="button"
+                data-sfx="chime"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setShowSiteIntro(true);
+                }}
+                className="col-span-2 glass-btn min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-amber-200 hover:text-white cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="truncate">
+                  {language === "ar" ? "إعادة تشغيل افتتاحية الموقع" : "Replay Opening Intro"}
+                </span>
+              </button>
             </div>
 
             <div className="pt-3 border-t border-white/10 grid grid-cols-2 gap-2">
@@ -1931,7 +2000,7 @@ export default function App() {
       )}
 
       {/* Floating Professor Agasa AI Launcher (Desktop only; Phone Mode accesses Agasa via Hero & More drawer) */}
-      {platformConfig.showAgasaButton !== false && !phoneMode && !activeRoomMode && !showOnboarding && (
+      {platformConfig.showAgasaButton !== false && !phoneMode && !activeRoomMode && !showOnboarding && !showSiteIntro && (
         <button
           type="button"
           data-sfx="chime"
@@ -1966,8 +2035,28 @@ export default function App() {
         </Suspense>
       )}
 
+      {/* Opening Site Intro Splash (Showcases site image & Detective Conan design once per session or on replay) */}
+      <AnimatePresence>
+        {showSiteIntro && (
+          <SiteIntroSplash
+            key="site-intro-splash"
+            language={language}
+            brandNameAr={platformConfig.brandNameAr}
+            brandNameEn={platformConfig.brandNameEn}
+            onFinish={() => {
+              try {
+                window.sessionStorage.setItem(SESSION_INTRO_KEY, "1");
+              } catch {
+                /* ignore sessionStorage errors */
+              }
+              setShowSiteIntro(false);
+            }}
+          />
+        )}
+      </AnimatePresence>
+
       {/* First-Visit Brand Welcome, Layout Selector & Google/Guest Entry */}
-      {showOnboarding && (
+      {!showSiteIntro && showOnboarding && (
         <Suspense fallback={null}>
           <WelcomeOnboardingModal
             open={showOnboarding}

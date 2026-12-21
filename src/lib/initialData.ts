@@ -28,6 +28,19 @@ export const EXPLICIT_IMAGES = [
   { key: "mothari-logo", label: "شعار الموقع (Mothari)", url: "/assets/aistudio/image_71736792.png" },
 ];
 
+export const PURGED_DEMO_EPISODE_IDS = [
+  "conan-ep-1120",
+  "conan-ep-1121",
+  "conan-ep-1077",
+  "conan-ep-701",
+  "conan-ep-345",
+  "conan-ep-11",
+  "conan-ep-1",
+  "conan-ep-1122",
+] as const;
+
+export const PURGED_DEMO_EPISODE_ID_SET = new Set<string>(PURGED_DEMO_EPISODE_IDS);
+
 export const INITIAL_SHOWS: Show[] = [
   {
     id: "conan-episodes",
@@ -39,160 +52,7 @@ export const INITIAL_SHOWS: Show[] = [
     status: "ongoing",
     imdbRating: "8.5",
     genres: ["حلقات", "غموض", "تحقيق"],
-    episodes: [
-      {
-        id: "conan-ep-1120",
-        showId: "conan-episodes",
-        seasonNumber: 29,
-        episodeNumber: 1120,
-        title: "لغز الكنز المفقود في القصر القديم",
-        link: "",
-        watchLinks: [],
-        duration: "24:30",
-        releaseDate: "2026-10-15",
-        status: "published",
-        staff: "ترجمة: فريق موثاري · تدقيق: كودو",
-        description:
-          "يصل كونان وران وموري إلى قصر أثري معزول إثر دعوة غامضة، وسرعان ما تنكشف سلسلة من الرموز المشفرة التي تهدد حياة الورثة.",
-        type: "manga",
-        arc: "القضايا الحديثة",
-        coverImage: CONAN_CLOSEUP_IMAGE,
-        orderIndex: 0
-      },
-      {
-        id: "conan-ep-1121",
-        showId: "conan-episodes",
-        seasonNumber: 29,
-        episodeNumber: 1121,
-        title: "تحدي كايتو كيد وجوهرة القمر القرمزي",
-        link: "",
-        watchLinks: [],
-        duration: "24:10",
-        releaseDate: "2026-10-22",
-        status: "published",
-        staff: "ترجمة: فريق موثاري",
-        description:
-          "يتلقى العم جيروكيتشي بطاقة تحدٍ جديدة من اللص الطائر كايتو كيد لسرقة جوهرة نادرة وسط حراسة أمنية مشددة.",
-        type: "manga",
-        arc: "مواجهات كايتو كيد",
-        coverImage: KAITO_KID_IMAGE,
-        orderIndex: 1
-      },
-      {
-        id: "conan-ep-1077",
-        showId: "conan-episodes",
-        seasonNumber: 27,
-        episodeNumber: 1077,
-        title: "مكيدة المنظمة السوداء: الصيد",
-        link: "",
-        watchLinks: [],
-        duration: "24:45",
-        releaseDate: "2023-03-25",
-        status: "published",
-        staff: "ترجمة: فريق موثاري",
-        description:
-          "تعود خيوط المواجهة مع جين وفودكا للواجهة عندما يكتشف مكتب التحقيقات الفيدرالي شيفرة سرية تشير إلى تحرك جديد للمنظمة.",
-        type: "manga",
-        arc: "أرك روم والمنظمة السوداء",
-        coverImage: HERO_FEATURE_IMAGE,
-        orderIndex: 2
-      },
-      {
-        id: "conan-ep-701",
-        showId: "conan-episodes",
-        seasonNumber: 21,
-        episodeNumber: 701,
-        title: "قطار الغموض الأسود — المغادرة",
-        link: "",
-        watchLinks: [],
-        duration: "48:00",
-        releaseDate: "2013-07-13",
-        status: "published",
-        staff: "ترجمة وتوقيت: فريق موثاري",
-        description:
-          "رحلة على متن قطار بيل تري السريع تتحول إلى سباق مع الزمن عندما تحاصر المنظمة السوداء شيهو ميانو داخل المقصورات المغلقة.",
-        type: "special",
-        arc: "أرك بوربون",
-        coverImage: "",
-        orderIndex: 3
-      },
-      {
-        id: "conan-ep-345",
-        showId: "conan-episodes",
-        seasonNumber: 12,
-        episodeNumber: 345,
-        title: "المواجهة المباشرة مع المنظمة السوداء: لغزان في ليلة اكتمال القمر",
-        link: "",
-        watchLinks: [],
-        duration: "110:00",
-        releaseDate: "2004-01-05",
-        status: "published",
-        staff: "ترجمة: فريق موثاري",
-        description:
-          "حلقة خاصة تكشف هوية بلموت الحقيقية وسط حفل تنكري غامض ومواجهة حاسمة على الميناء.",
-        type: "special",
-        arc: "أرك بلموت",
-        coverImage: "",
-        orderIndex: 4
-      },
-      {
-        id: "conan-ep-11",
-        showId: "conan-episodes",
-        seasonNumber: 1,
-        episodeNumber: 11,
-        title: "جريمة سوناتا ضوء القمر",
-        link: "",
-        watchLinks: [],
-        duration: "48:00",
-        releaseDate: "1996-04-08",
-        status: "published",
-        staff: "ترجمة: فريق موثاري",
-        description:
-          "أول حلقة خاصة في تاريخ المحقق كونان؛ جرائم متسلسلة على جزيرة تسوكيكاجي تتزامن مع عزف مقطوعة بيتهوفن الشهيرة.",
-        type: "special",
-        arc: "البدايات الكلاسيكية",
-        coverImage: "",
-        orderIndex: 5
-      },
-      {
-        id: "conan-ep-1",
-        showId: "conan-episodes",
-        seasonNumber: 1,
-        episodeNumber: 1,
-        title: "جريمة في قطار الموت",
-        link: "",
-        watchLinks: [],
-        duration: "24:20",
-        releaseDate: "1996-01-08",
-        status: "published",
-        staff: "ترجمة: فريق موثاري",
-        description:
-          "نقطة البداية: يحل سينشي كودو جريمة داخل مدينة الملاهي قبل أن يشهد صفقة مشبوهة تقلب حياته رأساً على عقب.",
-        type: "manga",
-        arc: "البدايات الكلاسيكية",
-        coverImage: CONAN_CLOSEUP_IMAGE,
-        orderIndex: 6
-      },
-      {
-        id: "conan-ep-1122",
-        showId: "conan-episodes",
-        seasonNumber: 29,
-        episodeNumber: 1122,
-        title: "مواجهة في برج طوكيو (مسودة قيد التدقيق)",
-        link: "",
-        watchLinks: [],
-        duration: "25:00",
-        releaseDate: "2026-12-10",
-        status: "draft",
-        adminNotes: "الحلقة قيد التدقيق النهائي وإضافة روابط Google Drive و MEGA.",
-        staff: "فريق موثاري",
-        description: "حلقة خاصة لم تُنشر بعد للزوار.",
-        type: "manga",
-        arc: "القضايا الحديثة",
-        coverImage: "",
-        orderIndex: 7
-      }
-    ]
+    episodes: []
   },
   {
     id: "conan-movies",
