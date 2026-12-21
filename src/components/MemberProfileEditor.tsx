@@ -172,7 +172,7 @@ export default function MemberProfileEditor({
   };
 
   return (
-    <div className="mb-4 rounded-2xl border border-white/10 bg-[#07090E]/80 overflow-hidden">
+    <div className="mb-4 rounded-2xl border border-white/15 bg-[#07090E] overflow-hidden">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}

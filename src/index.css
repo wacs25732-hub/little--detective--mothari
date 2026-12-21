@@ -111,11 +111,17 @@
     touch-action: manipulation;
   }
 
-  /* 4. Inputs: Clean readable sans 600 */
+  /* 4. Inputs & Dropdown menus: Solid dark readable surfaces */
   input,
   textarea {
     font-family: var(--font-sans);
     font-weight: 600;
+  }
+
+  select,
+  option {
+    background-color: #0d121d;
+    color: #f8fafc;
   }
 
   /* 5. Descriptions, Paragraphs & Subtle Metadata: Slightly thinner & super clear (IBM Plex Arabic 500) */
@@ -520,16 +526,12 @@ html {
 }
 
 .glass-surface {
-  background: linear-gradient(180deg, rgba(16, 22, 37, 0.82) 0%, rgba(10, 14, 24, 0.78) 100%);
-  backdrop-filter: blur(14px) saturate(130%);
-  -webkit-backdrop-filter: blur(14px) saturate(130%);
-  box-shadow: 0 14px 36px -14px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  background: linear-gradient(180deg, #101625 0%, #0b101b 100%);
+  box-shadow: 0 14px 36px -14px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 .perf-card.glass-surface {
-  background: linear-gradient(180deg, rgba(16, 22, 37, 0.9) 0%, rgba(11, 15, 26, 0.88) 100%);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: linear-gradient(180deg, #101625 0%, #0b101b 100%);
 }
 
 [data-phone-mode="true"] {
@@ -538,9 +540,7 @@ html {
 }
 
 [data-phone-mode="true"] .glass-surface {
-  background: linear-gradient(180deg, rgba(14, 19, 32, 0.94) 0%, rgba(9, 13, 22, 0.92) 100%);
-  backdrop-filter: blur(14px) saturate(135%);
-  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  background: linear-gradient(180deg, #0e1320 0%, #090d16 100%);
 }
 
 [data-phone-mode="true"] .perf-card.glass-surface {
@@ -667,9 +667,9 @@ html {
 
 .glass-btn {
   position: relative;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.03) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, #192132 0%, #111826 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease, color 0.16s ease;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -803,4 +803,79 @@ html {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ---- Subtle Ambient Quranic Supplications Background Layer ---- */
+@keyframes quranDriftLeft {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes quranDriftRight {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.quran-bg-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  direction: ltr;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+}
+
+.quran-bg-lane {
+  position: absolute;
+  left: 0;
+  right: 0;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+.quran-bg-track {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  flex-shrink: 0;
+  will-change: transform;
+}
+
+.quran-bg-phrase {
+  font-family: "Amiri", "IBM Plex Sans Arabic", serif;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1.5;
+  color: rgba(253, 230, 138, 0.28);
+  text-shadow:
+    0 0 18px rgba(245, 158, 11, 0.2),
+    0 1px 4px rgba(0, 0, 0, 0.65);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-inline: 2.5rem;
+}
+
+.quran-bg-phrase-soft {
+  color: rgba(241, 245, 249, 0.22);
+  text-shadow:
+    0 0 14px rgba(248, 250, 252, 0.14),
+    0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.quran-bg-ornament {
+  color: rgba(251, 191, 36, 0.34);
+  font-size: 0.85em;
 }

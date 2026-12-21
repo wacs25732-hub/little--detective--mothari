@@ -333,7 +333,7 @@ export default function PlayerCommentsPanel({
           </div>
         </form>
       ) : (
-        <div className="rounded-lg border border-white/10 bg-[#07090E]/80 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="rounded-lg border border-white/15 bg-[#07090E] px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-slate-300">
             {isAr
               ? "سجّل دخولك بحساب Google الموثق لإضافة تعليقك على هذه الحلقة."

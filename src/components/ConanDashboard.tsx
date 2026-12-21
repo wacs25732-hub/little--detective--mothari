@@ -1906,9 +1906,9 @@ export default function ConanDashboard({
                             latestPublishedWork.collectionTitle
                           )
                         }
-                        className="glass-btn-active inline-flex items-center justify-center gap-2 px-6 py-3 text-sm text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer font-semibold col-span-2 sm:col-span-1 min-h-[44px] sm:min-h-0"
+                        className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm bg-transparent hover:bg-red-600/20 text-red-100 hover:text-white border border-red-500/75 hover:border-red-400 shadow-[0_0_16px_-6px_rgba(239,68,68,0.55)] rounded-xl whitespace-nowrap shrink-0 cursor-pointer font-semibold transition-colors active:scale-95 col-span-2 sm:col-span-1 min-h-[44px] sm:min-h-0"
                       >
-                        <Play className="w-4 h-4 fill-current" />
+                        <Play className="w-4 h-4 fill-current text-red-400" />
                         <span>{t(language, "heroPrimaryCta")}</span>
                       </button>
                     )}
@@ -1917,9 +1917,9 @@ export default function ConanDashboard({
                       type="button"
                       data-sfx="tab"
                       onClick={() => onChangeTab("movies")}
-                      className="glass-btn inline-flex items-center justify-center gap-2 font-medium text-slate-100 hover:text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
+                      className="inline-flex items-center justify-center gap-2 font-semibold bg-transparent hover:bg-blue-500/15 text-blue-200 hover:text-white border border-blue-400/50 hover:border-blue-300 rounded-xl whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95 min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
                     >
-                      <Clapperboard className="w-4 h-4 text-red-400" />
+                      <Clapperboard className="w-4 h-4 text-blue-400" />
                       <span className="truncate">{t(language, "heroSecondaryCta")}</span>
                     </button>
 
@@ -1927,9 +1927,9 @@ export default function ConanDashboard({
                       type="button"
                       data-sfx="deduction"
                       onClick={pickRandom}
-                      className="glass-btn inline-flex items-center justify-center gap-2 font-medium text-slate-100 hover:text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer group/rnd min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
+                      className="inline-flex items-center justify-center gap-2 font-semibold bg-transparent hover:bg-emerald-500/15 text-emerald-200 hover:text-white border border-emerald-400/50 hover:border-emerald-300 rounded-xl whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95 group/rnd min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
                     >
-                      <Shuffle className="w-4 h-4 text-red-400 transition-transform duration-300 group-hover/rnd:rotate-180" />
+                      <Shuffle className="w-4 h-4 text-emerald-400 transition-transform duration-300 group-hover/rnd:rotate-180" />
                       <span className="truncate">{t(language, "randomPick")}</span>
                     </button>
 
@@ -1938,7 +1938,7 @@ export default function ConanDashboard({
                         type="button"
                         data-sfx="deduction"
                         onClick={() => setQuizModalState({ open: true, episode: null, section: "games" })}
-                        className="glass-btn inline-flex items-center justify-center gap-2 font-semibold text-red-200 hover:text-white border-red-500/40 rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
+                        className="inline-flex items-center justify-center gap-2 font-semibold bg-transparent hover:bg-red-500/15 text-red-200 hover:text-white border border-red-500/45 hover:border-red-400 rounded-xl whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95 min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
                       >
                         <Brain className="w-4 h-4 text-red-400" />
                         <span className="truncate">{t(language, "detectiveQuiz")}</span>
@@ -1949,7 +1949,7 @@ export default function ConanDashboard({
                       type="button"
                       data-sfx="deduction"
                       onClick={() => setQuizModalState({ open: true, episode: null, section: "gadgets" })}
-                      className="glass-btn inline-flex items-center justify-center gap-2 font-semibold text-sky-200 hover:text-white border-sky-400/40 rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
+                      className="inline-flex items-center justify-center gap-2 font-semibold bg-transparent hover:bg-sky-500/15 text-sky-200 hover:text-white border border-sky-400/50 hover:border-sky-300 rounded-xl whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95 min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
                     >
                       <Wrench className="w-4 h-4 text-sky-400" />
                       <span className="truncate">
@@ -1961,7 +1961,7 @@ export default function ConanDashboard({
                       type="button"
                       data-sfx="tab"
                       onClick={() => setArcGuideOpen(true)}
-                      className="glass-btn inline-flex items-center justify-center gap-2 font-semibold text-purple-200 hover:text-white border-purple-400/35 rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
+                      className="inline-flex items-center justify-center gap-2 font-semibold bg-transparent hover:bg-purple-500/15 text-purple-200 hover:text-white border border-purple-400/50 hover:border-purple-300 rounded-xl whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95 min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
                     >
                       <Compass className="w-4 h-4 text-purple-400" />
                       <span className="truncate">
@@ -1974,7 +1974,7 @@ export default function ConanDashboard({
                         type="button"
                         data-sfx="chime"
                         onClick={() => window.dispatchEvent(new Event("open-agasa"))}
-                        className="glass-btn inline-flex items-center justify-center gap-2 font-semibold text-amber-200 hover:text-white border-amber-400/35 rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-0 px-4 py-2.5 text-xs sm:text-sm"
+                        className="inline-flex items-center justify-center gap-2 font-semibold bg-transparent hover:bg-amber-500/15 text-amber-200 hover:text-white border border-amber-400/50 hover:border-amber-300 rounded-xl whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95 min-h-[44px] sm:min-h-0 px-4 py-2.5 text-xs sm:text-sm"
                       >
                         <img
                           src={AGASA_PORTRAIT_IMAGE}
@@ -2020,11 +2020,11 @@ export default function ConanDashboard({
                       type="button"
                       data-sfx="tab"
                       onClick={() => onChangeTab("characters")}
-                      className="glass-btn inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-slate-200 hover:text-white cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-transparent hover:bg-pink-500/15 text-pink-200 hover:text-white border border-pink-400/45 hover:border-pink-300 transition-colors active:scale-95 cursor-pointer"
                     >
-                      <Users className="w-3.5 h-3.5 text-red-400" />
+                      <Users className="w-3.5 h-3.5 text-pink-400" />
                       <span>{t(language, "navCharacters")}</span>
-                      <ArrowUpRight className="w-3.5 h-3.5 text-red-400" />
+                      <ArrowUpRight className="w-3.5 h-3.5 text-pink-400" />
                     </button>
                   </div>
                 )}

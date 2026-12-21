@@ -338,7 +338,7 @@ export default function CommunityDiscussionsSection({
               setActiveTopic(null);
               setReplies([]);
             }}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-white cursor-pointer transition-colors"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#151c2c] hover:bg-[#1e273b] border border-white/15 text-xs font-semibold text-white cursor-pointer transition-colors"
           >
             <ArrowRight className={`w-4 h-4 ${isAr ? "" : "rotate-180"}`} />
             <span>{isAr ? "العودة إلى المناقشات" : "Back to discussions"}</span>
@@ -418,7 +418,7 @@ export default function CommunityDiscussionsSection({
             <button
               type="button"
               onClick={() => void openTopic(activeTopic)}
-              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+              className="p-1.5 rounded-lg bg-[#151c2c] hover:bg-[#1e273b] border border-white/15 text-slate-200 hover:text-white cursor-pointer"
               title={isAr ? "تحديث الردود" : "Refresh"}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoadingReplies ? "animate-spin" : ""}`} />
@@ -474,7 +474,7 @@ export default function CommunityDiscussionsSection({
           )}
 
           {/* Reply Composer */}
-          <div className="p-4 sm:p-5 border-t border-white/[0.08] bg-[#07090E]/70">
+          <div className="p-4 sm:p-5 border-t border-white/10 bg-[#07090E]">
             {memberUser ? (
               <form onSubmit={handleCreateReply} className="space-y-2.5">
                 <textarea
@@ -542,7 +542,7 @@ export default function CommunityDiscussionsSection({
           <button
             type="button"
             onClick={() => void loadTopics()}
-            className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white cursor-pointer"
+            className="p-2.5 rounded-xl bg-[#151c2c] hover:bg-[#1e273b] border border-white/15 text-slate-200 hover:text-white cursor-pointer"
             title={isAr ? "تحديث" : "Refresh"}
           >
             <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin" : ""}`} />
@@ -598,7 +598,7 @@ export default function CommunityDiscussionsSection({
             onChange={(e) => setNewTitle(e.target.value)}
             maxLength={DISCUSSION_MAX_TITLE}
             placeholder={isAr ? "عنوان النقاش (مثال: نظرية حول هوية زعيم المنظمة)" : "Discussion title"}
-            className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none"
+            className="w-full bg-[#07090E] border border-white/20 focus:border-red-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-400 outline-none"
           />
 
           <textarea
@@ -607,7 +607,7 @@ export default function CommunityDiscussionsSection({
             maxLength={DISCUSSION_MAX_BODY}
             rows={4}
             placeholder={isAr ? "اكتب تفاصيل الموضوع أو استنتاجك أو سؤالك..." : "Share your thoughts, theory, or question..."}
-            className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none resize-y"
+            className="w-full bg-[#07090E] border border-white/20 focus:border-red-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-400 outline-none resize-y"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -653,10 +653,10 @@ export default function CommunityDiscussionsSection({
           <button
             type="button"
             onClick={() => setCategoryFilter("all")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer border ${
               categoryFilter === "all"
-                ? "bg-red-600 text-white"
-                : "bg-white/5 text-slate-300 hover:bg-white/10"
+                ? "bg-red-600 border-red-500 text-white"
+                : "bg-[#151c2c] border-white/15 text-slate-100 hover:bg-[#1e273b]"
             }`}
           >
             {isAr ? "الكل" : "All"}
@@ -666,10 +666,10 @@ export default function CommunityDiscussionsSection({
               key={cat}
               type="button"
               onClick={() => setCategoryFilter(cat)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer border ${
                 categoryFilter === cat
-                  ? "bg-red-600 text-white"
-                  : "bg-white/5 text-slate-300 hover:bg-white/10"
+                  ? "bg-red-600 border-red-500 text-white"
+                  : "bg-[#151c2c] border-white/15 text-slate-100 hover:bg-[#1e273b]"
               }`}
             >
               {isAr ? CATEGORY_META[cat].ar : CATEGORY_META[cat].en}
@@ -781,7 +781,7 @@ export default function CommunityDiscussionsSection({
                   <button
                     type="button"
                     onClick={() => void openTopic(topic)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-red-600/20 border border-white/10 hover:border-red-500/40 text-xs font-semibold text-slate-200 hover:text-white cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#151c2c] hover:bg-red-600/25 border border-white/15 hover:border-red-500/50 text-xs font-semibold text-slate-100 hover:text-white cursor-pointer shrink-0"
                   >
                     <MessageSquare className="w-3.5 h-3.5 text-red-400" />
                     <span className="font-mono tabular-nums">{topic.replyCount}</span>

@@ -406,7 +406,7 @@ export default function DesktopCommentsSection({
           </div>
         </form>
       ) : (
-        <div className="rounded-xl border border-white/10 bg-[#090D16]/70 px-4 py-3.5 flex items-center justify-between gap-4">
+        <div className="rounded-xl border border-white/15 bg-[#090D16] px-4 py-3.5 flex items-center justify-between gap-4">
           <div className="min-w-0">
             <p className="text-sm font-semibold text-white">
               {isAr ? "سجّل دخولك للمشاركة بالتعليقات" : "Sign in to join the discussion"}
@@ -496,7 +496,7 @@ export default function DesktopCommentsSection({
           </button>
         </div>
       ) : filteredComments.length === 0 ? (
-        <div className="rounded-xl border border-white/10 bg-[#090D16]/60 px-4 py-10 text-center space-y-1.5">
+        <div className="rounded-xl border border-white/15 bg-[#090D16] px-4 py-10 text-center space-y-1.5">
           <MessageSquare className="w-6 h-6 text-slate-600 mx-auto" />
           <p className="text-sm font-medium text-slate-300">
             {isAr ? "لا توجد تعليقات بعد" : "No comments yet"}

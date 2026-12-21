@@ -580,7 +580,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
     <div
-      className={`relative min-h-screen bg-[#07090E] text-slate-100 flex flex-col font-sans selection:bg-red-600/30 ${
+      className={`relative isolate min-h-screen bg-[#07090E] text-slate-100 flex flex-col font-sans selection:bg-red-600/30 ${
         phoneMode
           ? `phone-shell-sized overflow-x-clip pb-[calc(6rem+var(--safe-bottom-offset,0px))] ${
               screenPrefs.desktopBezelFrame && !screenPrefs.phoneFullWidth && screenPrefs.phoneWidthPreset !== "full"
@@ -1025,7 +1025,7 @@ export default function App() {
       )}
 
       <main
-        className="flex-1"
+        className="relative z-10 flex-1"
         style={
           screenPrefs.sidePadding > 0
             ? { paddingInline: "var(--app-side-pad, 0px)" }
@@ -1089,7 +1089,7 @@ export default function App() {
       {/* Clean Quiet Glass Footer (Home screen only, hidden while an event/quiz modal is open) */}
       {activeTab === "all" && !isQuizModalOpen && platformConfig.showFooterToggle !== false && (
         <footer
-          className={`relative z-[5] mt-auto border-t border-white/10 glass-surface ${
+          className={`relative z-10 mt-auto border-t border-white/10 glass-surface ${
             phoneMode ? "py-1.5 px-2.5" : "py-1.5 px-3 sm:px-4"
           }`}
         >
@@ -1535,7 +1535,7 @@ export default function App() {
       {phoneMode && !activeRoomMode && (
         <nav
           aria-label={language === "ar" ? "شريط التنقل السفلي" : "Mobile Bottom Navigation"}
-          className="phone-app-chrome phone-dock-sized fixed inset-x-0 mx-auto z-[95] rounded-2xl bg-[#0C111E]/92 backdrop-blur-xl border border-white/15 shadow-[0_14px_38px_rgba(0,0,0,0.78),inset_0_1px_0_rgba(255,255,255,0.12)]"
+          className="phone-app-chrome phone-dock-sized fixed inset-x-0 mx-auto z-[95] rounded-2xl bg-[#0C111E] border border-white/15 shadow-[0_14px_38px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.12)]"
         >
           <div className="grid grid-cols-5 h-[62px] items-center px-1.5 gap-0.5">
             {(
