@@ -19,8 +19,14 @@ import {
   EpisodeRatingsMap,
 } from "../types";
 import {
+  QUALITY_TIER_OPTIONS,
+  QualityTierKey,
+  detectStandardQualityTier,
   extractDriveFileId,
   extractMegaUrlInfo,
+  getMediaSourceKind,
+  getQualitySortRank,
+  isDirectVideoUrl,
   isGoogleDriveFolderUrl,
   isGoogleDriveUrl,
   isMegaUrl,
@@ -381,6 +387,12 @@ export default function AdminPanel({
   const [coverImageUrl, setCoverImageUrl] = useState<string>("");
   const [driveUrl, setDriveUrl] = useState<string>("");
   const [megaUrl, setMegaUrl] = useState<string>("");
+  const [qualitySlotUrls, setQualitySlotUrls] = useState<Record<QualityTierKey, string>>({
+    "1080p": "",
+    "720p": "",
+    "480p": "",
+    "360p": "",
+  });
   const [extraWatchLinks, setExtraWatchLinks] = useState<MediaLink[]>([]);
   const [downloadLinks, setDownloadLinks] = useState<MediaLink[]>([]);
   const [duration, setDuration] = useState<string>("24:00");
@@ -704,24 +716,49 @@ export default function AdminPanel({
     setCoverImageUrl(ep.coverImage || "");
     setCoverType("key");
 
-    const allSources = [
-      ...(ep.link ? [{ quality: isMegaUrl(ep.link) ? "MEGA" : "Google Drive", url: ep.link }] : []),
+    const rawWatchSources = [
       ...(ep.watchLinks || []),
+      ...(ep.link ? [{ quality: isMegaUrl(ep.link) ? "MEGA" : isDirectVideoUrl(ep.link) ? "MP4" : "Google Drive", url: ep.link }] : []),
     ].filter((w) => w && typeof w.url === "string" && w.url.trim());
 
-    const firstDrive = allSources.find((w) => isGoogleDriveUrl(w.url))?.url || "";
-    const firstMega = allSources.find((w) => isMegaUrl(w.url))?.url || "";
+    const nextSlots: Record<QualityTierKey, string> = {
+      "1080p": "",
+      "720p": "",
+      "480p": "",
+      "360p": "",
+    };
+    const seen = new Set<string>();
+    let firstDrive = "";
+    let firstMega = "";
+    const additionalWatch: MediaLink[] = [];
+
+    for (const w of rawWatchSources) {
+      const rawUrl = w.url.trim();
+      const normUrl = isGoogleDriveUrl(rawUrl) ? normalizeDriveUrl(rawUrl) : rawUrl;
+      if (!rawUrl || seen.has(normUrl)) continue;
+      if (!isGoogleDriveUrl(rawUrl) && !isMegaUrl(rawUrl) && !isDirectVideoUrl(rawUrl)) continue;
+      seen.add(normUrl);
+
+      const tier = detectStandardQualityTier(w.quality || "");
+      if (tier && !nextSlots[tier]) {
+        nextSlots[tier] = rawUrl;
+        continue;
+      }
+
+      if (isGoogleDriveUrl(rawUrl) && !firstDrive && !tier) {
+        firstDrive = rawUrl;
+        continue;
+      }
+      if (isMegaUrl(rawUrl) && !firstMega && !tier) {
+        firstMega = rawUrl;
+        continue;
+      }
+      additionalWatch.push({ quality: w.quality || (isMegaUrl(rawUrl) ? "MEGA" : isDirectVideoUrl(rawUrl) ? "MP4" : "Google Drive"), url: rawUrl });
+    }
+
+    setQualitySlotUrls(nextSlots);
     setDriveUrl(firstDrive);
     setMegaUrl(firstMega);
-
-    const seen = new Set<string>([firstDrive, firstMega].filter(Boolean));
-    const additionalWatch = allSources.filter((w) => {
-      const u = w.url.trim();
-      if (!u || seen.has(u)) return false;
-      if (!isGoogleDriveUrl(u) && !isMegaUrl(u)) return false;
-      seen.add(u);
-      return true;
-    });
     setExtraWatchLinks(additionalWatch);
     setDownloadLinks(ep.downloadLinks || []);
 
@@ -744,6 +781,7 @@ export default function AdminPanel({
     setCoverType("key");
     setDriveUrl("");
     setMegaUrl("");
+    setQualitySlotUrls({ "1080p": "", "720p": "", "480p": "", "360p": "" });
     setExtraWatchLinks([]);
     setDownloadLinks([]);
     setDuration(selectedShowId === "conan-movies" ? "110:00" : "24:00");
@@ -1141,12 +1179,33 @@ export default function AdminPanel({
 
     const normalizedDrive = cleanDrive ? normalizeDriveUrl(cleanDrive) : "";
 
+    const qualityEntries: MediaLink[] = [];
+    for (const tier of QUALITY_TIER_OPTIONS) {
+      const rawUrl = (qualitySlotUrls[tier] || "").trim();
+      if (!rawUrl) continue;
+      if (isGoogleDriveFolderUrl(rawUrl)) {
+        showToast(`رابط جودة ${tier} يحتوي على مجلد Drive وليس ملف فيديو.`, "error");
+        return;
+      }
+      const kind = getMediaSourceKind(rawUrl);
+      if (!kind) {
+        showToast(`رابط جودة ${tier} غير صالح. أدخل رابط Google Drive أو MEGA أو رابط فيديو مباشر (MP4/WebM/MOV).`, "error");
+        return;
+      }
+      qualityEntries.push({
+        quality: tier,
+        url: kind === "drive" ? normalizeDriveUrl(rawUrl) : rawUrl,
+      });
+    }
+
     const cleanedExtraWatch = extraWatchLinks
       .filter((w) => w.url.trim())
       .map((w) => {
         const rawUrl = w.url.trim();
         return {
-          quality: w.quality.trim() || (isMegaUrl(rawUrl) ? "MEGA" : "Google Drive"),
+          quality:
+            w.quality.trim() ||
+            (isMegaUrl(rawUrl) ? "MEGA" : isDirectVideoUrl(rawUrl) ? "MP4" : "Google Drive"),
           url: isGoogleDriveUrl(rawUrl) ? normalizeDriveUrl(rawUrl) : rawUrl,
         };
       });
@@ -1155,23 +1214,36 @@ export default function AdminPanel({
       showToast("أحد السيرفرات الإضافية يحتوي على رابط مجلد Drive وليس رابط فيديو.", "error");
       return;
     }
-    if (cleanedExtraWatch.some((w) => !isGoogleDriveUrl(w.url) && !isMegaUrl(w.url))) {
-      showToast("السيرفرات الإضافية تدعم روابط Google Drive أو MEGA فقط.", "error");
+    if (cleanedExtraWatch.some((w) => !getMediaSourceKind(w.url))) {
+      showToast("الروابط الإضافية تدعم روابط Google Drive أو MEGA أو رابط فيديو مباشر (MP4/WebM/MOV).", "error");
       return;
     }
 
-    const combinedWatchLinks: MediaLink[] = [];
+    const rawCombined: MediaLink[] = [...qualityEntries];
     if (normalizedDrive) {
-      combinedWatchLinks.push({ quality: "Google Drive", url: normalizedDrive });
+      rawCombined.push({ quality: "Google Drive", url: normalizedDrive });
     }
     if (cleanMega) {
-      combinedWatchLinks.push({ quality: "MEGA", url: cleanMega });
+      rawCombined.push({ quality: "MEGA", url: cleanMega });
     }
-    combinedWatchLinks.push(...cleanedExtraWatch);
+    rawCombined.push(...cleanedExtraWatch);
 
-    if (combinedWatchLinks.length === 0 && !allowMoqtadaOnly && !moqtadaDeviceFile) {
+    const dedupUrls = new Set<string>();
+    const combinedWatchLinks: MediaLink[] = [];
+    for (const entry of rawCombined) {
+      const key = entry.url.trim();
+      if (!key || dedupUrls.has(key)) continue;
+      dedupUrls.add(key);
+      combinedWatchLinks.push(entry);
+    }
+    combinedWatchLinks.sort(
+      (a, b) => getQualitySortRank(a.quality) - getQualitySortRank(b.quality)
+    );
+    const cappedWatchLinks = combinedWatchLinks.slice(0, 20);
+
+    if (cappedWatchLinks.length === 0 && !allowMoqtadaOnly && !moqtadaDeviceFile) {
       showToast(
-        "يرجى إدخال رابط Google Drive / MEGA أو استيراد فيديو من جهازك لمشغّل moqtada.",
+        "يرجى إدخال رابط مشاهدة أو رابط جودة (1080p/720p/...) أو استيراد فيديو من جهازك لمشغّل moqtada.",
         "error"
       );
       return;
@@ -1179,7 +1251,7 @@ export default function AdminPanel({
 
     setIsSubmitting(true);
     try {
-      const cleanUrl = normalizedDrive || cleanMega || combinedWatchLinks[0]?.url || "";
+      const cleanUrl = cappedWatchLinks[0]?.url || normalizedDrive || cleanMega || "";
 
       const cleanedDownloads = downloadLinks
         .filter((d) => d.url.trim())
@@ -1195,8 +1267,8 @@ export default function AdminPanel({
         title:
           title.trim() ||
           (isMovie ? `الفيلم ${episodeNumber}` : `الحلقة ${episodeNumber}`),
-        link: cleanUrl || combinedWatchLinks[0]?.url || "",
-        watchLinks: combinedWatchLinks,
+        link: cleanUrl || cappedWatchLinks[0]?.url || "",
+        watchLinks: cappedWatchLinks,
         downloadLinks: cleanedDownloads,
         description: description.trim(),
         arc: arc.trim(),
@@ -2309,64 +2381,161 @@ export default function AdminPanel({
                   )}
                 </div>
 
-                {/* Additional Watch Qualities */}
-                <div className="pt-3 border-t border-white/10 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-slate-300">
-                      روابط وسيرفرات مشاهدة إضافية (اختياري)
-                    </span>
+                {/* Dedicated Quality Links (1080p, 720p, 480p, 360p) + Custom */}
+                <div className="pt-3 border-t border-white/10 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Film className="w-3.5 h-3.5 text-amber-400" />
+                        <span>روابط الجودات (لكل جودة رابطها الخاص)</span>
+                      </span>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        اربط كل جودة برابط منفصل (Google Drive أو MEGA أو رابط فيديو مباشر MP4) لتظهر تلقائياً في قائمة الجودة داخل المشغّل.
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() =>
-                        setExtraWatchLinks((prev) => [...prev, { quality: "720p HD", url: "" }])
+                        setExtraWatchLinks((prev) => [...prev, { quality: "1080p", url: "" }])
                       }
-                      className="inline-flex items-center gap-1 text-xs text-amber-400 hover:text-amber-300 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-xs font-semibold text-amber-300 cursor-pointer transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>إضافة سيرفر</span>
+                      <span>إضافة جودة مخصصة</span>
                     </button>
                   </div>
 
-                  {extraWatchLinks.map((wl, i) => (
-                    <div key={i} className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        value={wl.quality}
-                        onChange={(e) =>
-                          setExtraWatchLinks((prev) =>
-                            prev.map((row, idx) =>
-                              idx === i ? { ...row, quality: e.target.value } : row
-                            )
-                          )
-                        }
-                        placeholder="الجودة (مثال: 720p)"
-                        className="sm:w-36 bg-[#0D111A] border border-white/15 rounded-lg px-3 py-2 text-xs text-white outline-none"
-                      />
-                      <input
-                        type="text"
-                        value={wl.url}
-                        onChange={(e) =>
-                          setExtraWatchLinks((prev) =>
-                            prev.map((row, idx) =>
-                              idx === i ? { ...row, url: e.target.value } : row
-                            )
-                          )
-                        }
-                        placeholder="https://drive.google.com/file/d/... أو https://mega.nz/file/..."
-                        dir="ltr"
-                        className="flex-1 bg-[#0D111A] border border-white/15 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExtraWatchLinks((prev) => prev.filter((_, idx) => idx !== i))
-                        }
-                        className="px-3 py-2 bg-white/5 hover:bg-red-600/80 text-slate-300 hover:text-white rounded-lg text-xs cursor-pointer"
-                      >
-                        حذف
-                      </button>
+                  <div className="grid grid-cols-1 gap-2">
+                    {QUALITY_TIER_OPTIONS.map((tier) => {
+                      const val = qualitySlotUrls[tier] || "";
+                      const trimmed = val.trim();
+                      const isFolder = Boolean(trimmed) && isGoogleDriveFolderUrl(trimmed);
+                      const kind = trimmed && !isFolder ? getMediaSourceKind(trimmed) : null;
+                      const tierDesc =
+                        tier === "1080p"
+                          ? "Full HD"
+                          : tier === "720p"
+                          ? "HD"
+                          : tier === "480p"
+                          ? "SD"
+                          : "موفّرة";
+                      return (
+                        <div
+                          key={tier}
+                          className="p-2.5 rounded-xl bg-[#0D111A] border border-white/10 flex flex-col sm:flex-row sm:items-center gap-2"
+                        >
+                          <div className="sm:w-28 shrink-0 flex items-center justify-between sm:justify-start gap-2">
+                            <span
+                              dir="ltr"
+                              className={`inline-flex items-center justify-center px-2 py-1 rounded-md text-xs font-bold font-mono border ${
+                                tier === "1080p"
+                                  ? "bg-red-600/20 border-red-500/40 text-red-300"
+                                  : tier === "720p"
+                                  ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
+                                  : "bg-white/5 border-white/15 text-slate-200"
+                              }`}
+                            >
+                              {tier}
+                            </span>
+                            <span className="text-[10px] text-slate-400">{tierDesc}</span>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={val}
+                            onChange={(e) =>
+                              setQualitySlotUrls((prev) => ({
+                                ...prev,
+                                [tier]: e.target.value,
+                              }))
+                            }
+                            placeholder={`رابط جودة ${tier} (Drive / MEGA / MP4)`}
+                            dir="ltr"
+                            className="flex-1 bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
+                          />
+
+                          <div className="flex items-center justify-end gap-1.5 sm:w-28 shrink-0">
+                            {trimmed && (
+                              isFolder ? (
+                                <span className="text-[10px] text-amber-400 font-semibold">مجلد!</span>
+                              ) : kind === "drive" ? (
+                                <span className="text-[10px] font-mono text-emerald-400 font-semibold">✓ Drive</span>
+                              ) : kind === "mega" ? (
+                                <span className="text-[10px] font-mono text-emerald-400 font-semibold">✓ MEGA</span>
+                              ) : kind === "direct" ? (
+                                <span className="text-[10px] font-mono text-sky-400 font-semibold">✓ MP4</span>
+                              ) : (
+                                <span className="text-[10px] text-red-400 font-semibold">غير صالح</span>
+                              )
+                            )}
+                            {val && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQualitySlotUrls((prev) => ({
+                                    ...prev,
+                                    [tier]: "",
+                                  }))
+                                }
+                                className="p-1.5 rounded-md bg-white/5 hover:bg-red-600/80 text-slate-400 hover:text-white cursor-pointer"
+                                title="مسح الرابط"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {extraWatchLinks.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <span className="text-[11px] font-semibold text-slate-400 block">
+                        جودات أو سيرفرات إضافية مخصصة
+                      </span>
+                      {extraWatchLinks.map((wl, i) => (
+                        <div key={i} className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={wl.quality}
+                            onChange={(e) =>
+                              setExtraWatchLinks((prev) =>
+                                prev.map((row, idx) =>
+                                  idx === i ? { ...row, quality: e.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder="الجودة (مثال: 4K أو 1080p HEVC)"
+                            className="sm:w-40 bg-[#0D111A] border border-white/15 rounded-lg px-3 py-2 text-xs text-white outline-none"
+                          />
+                          <input
+                            type="text"
+                            value={wl.url}
+                            onChange={(e) =>
+                              setExtraWatchLinks((prev) =>
+                                prev.map((row, idx) =>
+                                  idx === i ? { ...row, url: e.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder="https://drive.google.com/... أو https://mega.nz/... أو رابط MP4"
+                            dir="ltr"
+                            className="flex-1 bg-[#0D111A] border border-white/15 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExtraWatchLinks((prev) => prev.filter((_, idx) => idx !== i))
+                            }
+                            className="px-3 py-2 bg-white/5 hover:bg-red-600/80 text-slate-300 hover:text-white rounded-lg text-xs cursor-pointer"
+                          >
+                            حذف
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
 
                 {/* Download Links */}

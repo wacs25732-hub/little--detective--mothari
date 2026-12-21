@@ -3,6 +3,7 @@ import { User } from "firebase/auth";
 import { Language, t } from "../lib/i18n";
 import { LayoutPreference } from "../AppContext";
 import { playConanChime, playDeductionChord } from "../lib/conanSfx";
+import { useMemberIdentity } from "../lib/useMemberIdentity";
 import {
   AlertCircle,
   Check,
@@ -55,6 +56,7 @@ export default function WelcomeOnboardingModal({
   onComplete,
 }: WelcomeOnboardingModalProps) {
   const awaitingGoogleRef = useRef(false);
+  const memberIdentity = useMemberIdentity(memberUser);
 
   // Automatically complete onboarding once Google popup sign-in finishes
   useEffect(() => {
@@ -309,10 +311,10 @@ export default function WelcomeOnboardingModal({
                 className="text-start p-4 rounded-xl bg-red-600 hover:bg-red-500 text-white border border-red-400/50 transition-colors cursor-pointer disabled:opacity-60 flex items-start gap-3.5 shadow-lg shadow-red-950/30"
               >
                 <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center shrink-0 overflow-hidden">
-                  {memberUser?.photoURL ? (
+                  {memberIdentity.photoURL ? (
                     <img
-                      src={memberUser.photoURL}
-                      alt={memberUser.displayName || "Google User"}
+                      src={memberIdentity.photoURL}
+                      alt={memberIdentity.displayName || "Google User"}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
@@ -326,7 +328,7 @@ export default function WelcomeOnboardingModal({
                       ? t(language, "signingIn")
                       : memberUser
                       ? `${t(language, "continueAsMember")} (${
-                          memberUser.displayName || memberUser.email?.split("@")[0]
+                          memberIdentity.displayName || memberUser.email?.split("@")[0]
                         })`
                       : t(language, "continueWithGoogle")}
                   </span>

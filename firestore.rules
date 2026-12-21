@@ -667,6 +667,84 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function hasDiscussionTopic(topicId) {
+      return exists(/databases/$(database)/documents/discussions/$(topicId));
+    }
+
+    function isValidDiscussionTopic(data, topicId) {
+      return data.keys().hasAll([
+          'topicId',
+          'ownerId',
+          'displayName',
+          'photoURL',
+          'title',
+          'body',
+          'category',
+          'spoiler',
+          'replyCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'topicId',
+          'ownerId',
+          'displayName',
+          'photoURL',
+          'title',
+          'body',
+          'category',
+          'spoiler',
+          'replyCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.topicId)
+        && data.topicId == topicId
+        && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.body is string && data.body.size() >= 2 && data.body.size() <= 3000
+        && data.category is string && data.category.size() <= 20 && data.category in ['general', 'theory', 'episode', 'movie', 'character']
+        && data.spoiler is bool
+        && data.replyCount is int && data.replyCount >= 0 && data.replyCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDiscussionReply(data, topicId, replyId) {
+      return data.keys().hasAll([
+          'replyId',
+          'topicId',
+          'ownerId',
+          'displayName',
+          'photoURL',
+          'content',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'replyId',
+          'topicId',
+          'ownerId',
+          'displayName',
+          'photoURL',
+          'content',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.replyId)
+        && data.replyId == replyId
+        && isValidId(data.topicId)
+        && data.topicId == topicId
+        && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 1500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Persistent Public Catalog (Zero PII) & Staff-Restricted Writes
     // =========================================================================
@@ -915,6 +993,94 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(commentId)
         && (existing().ownerId == request.auth.uid || isCatalogStaff());
+    }
+
+    // =========================================================================
+    // Public Zero-PII Community Discussions (/discussions/{topicId})
+    // =========================================================================
+    match /discussions/{topicId} {
+      allow get: if isValidId(topicId);
+      allow list: if request.query.limit != null && request.query.limit <= 50;
+      allow create: if isVerifiedUser()
+        && isValidId(topicId)
+        && isValidDiscussionTopic(incoming(), topicId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().replyCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasParentUser(request.auth.uid);
+      allow update: if isVerifiedUser()
+        && isValidId(topicId)
+        && isValidDiscussionTopic(incoming(), topicId)
+        && incoming().topicId == existing().topicId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'body',
+              'category',
+              'spoiler',
+              'displayName',
+              'photoURL',
+              'updatedAt'
+            ])
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['replyCount', 'updatedAt'])
+            && incoming().replyCount == existing().replyCount + 1
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['replyCount', 'updatedAt'])
+            && incoming().replyCount == existing().replyCount - 1
+            && incoming().replyCount >= 0
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(topicId)
+        && (existing().ownerId == request.auth.uid || isCatalogStaff());
+
+      match /replies/{replyId} {
+        allow get: if isValidId(topicId) && isValidId(replyId) && hasDiscussionTopic(topicId);
+        allow list: if isValidId(topicId)
+          && existing().topicId == topicId
+          && request.query.limit != null
+          && request.query.limit <= 100;
+        allow create: if isVerifiedUser()
+          && isValidId(topicId)
+          && isValidId(replyId)
+          && isValidDiscussionReply(incoming(), topicId, replyId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(request.auth.uid)
+          && hasDiscussionTopic(topicId);
+        allow update: if isVerifiedUser()
+          && isValidId(topicId)
+          && isValidId(replyId)
+          && isValidDiscussionReply(incoming(), topicId, replyId)
+          && incoming().replyId == existing().replyId
+          && incoming().topicId == existing().topicId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().ownerId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'content',
+            'displayName',
+            'photoURL',
+            'updatedAt'
+          ])
+          && hasDiscussionTopic(topicId);
+        allow delete: if isVerifiedUser()
+          && isValidId(topicId)
+          && isValidId(replyId)
+          && (existing().ownerId == request.auth.uid || isCatalogStaff())
+          && hasDiscussionTopic(topicId);
+      }
     }
   }
 }

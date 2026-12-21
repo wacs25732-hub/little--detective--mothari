@@ -19,6 +19,7 @@ import {
   ensureUserProfileDoc,
   isValidBlueprintId,
 } from './firestoreVault';
+import { getEffectiveMemberIdentity, sanitizeAvatarUrl } from './memberProfile';
 
 // Validation Synchronicity constants matching firebase-blueprint.json & firestore.rules
 export const COMMENT_COLLECTION = 'comments';
@@ -52,16 +53,14 @@ function toTimestampMs(value: unknown): number {
 }
 
 function sanitizeDisplayName(user: User): string {
-  const raw = (user.displayName || '').trim();
-  if (raw.length >= 1) return raw.slice(0, COMMENT_MAX_DISPLAY_NAME);
-  return 'عضو المحقق';
+  const identity = getEffectiveMemberIdentity(user, 'عضو المحقق');
+  return (identity.displayName || 'عضو المحقق').slice(0, COMMENT_MAX_DISPLAY_NAME);
 }
 
 function sanitizePhotoUrl(user: User): string {
-  const raw = (user.photoURL || '').trim();
-  if (!raw || raw.length > BLUEPRINT_MAX_PHOTO_URL) return '';
-  if (!/^https?:\/\//i.test(raw)) return '';
-  return raw;
+  const identity = getEffectiveMemberIdentity(user);
+  const safe = sanitizeAvatarUrl(identity.photoURL);
+  return safe.slice(0, BLUEPRINT_MAX_PHOTO_URL);
 }
 
 function sanitizeTargetId(raw: string): string {

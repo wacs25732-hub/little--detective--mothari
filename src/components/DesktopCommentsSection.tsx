@@ -23,6 +23,7 @@ import {
   updateComment,
 } from "../lib/firestoreComments";
 import { trackSiteEvent } from "../lib/activityTracker";
+import { useMemberIdentity } from "../lib/useMemberIdentity";
 
 interface DesktopCommentsSectionProps {
   language: Language;
@@ -112,6 +113,7 @@ export default function DesktopCommentsSection({
 }: DesktopCommentsSectionProps) {
   const isAr = language === "ar";
   const isVerifiedMember = Boolean(memberUser && memberUser.emailVerified);
+  const memberIdentity = useMemberIdentity(memberUser, isAr ? "عضو المحقق" : "Member");
 
   const [comments, setComments] = useState<CloudComment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -344,13 +346,13 @@ export default function DesktopCommentsSection({
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
           <div className="flex items-start gap-3">
             <AvatarBadge
-              photoURL={memberUser.photoURL || ""}
-              displayName={memberUser.displayName || (isAr ? "عضو المحقق" : "Member")}
+              photoURL={memberIdentity.photoURL}
+              displayName={memberIdentity.displayName}
             />
             <div className="flex-1 min-w-0 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-white">
-                  {memberUser.displayName || (isAr ? "عضو المحقق" : "Detective Member")}
+                  {memberIdentity.displayName}
                 </span>
                 <select
                   value={targetId}

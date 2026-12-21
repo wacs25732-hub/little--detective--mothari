@@ -6,6 +6,7 @@ import { Episode, EpisodeRatingsMap, Show } from "../types";
 import { Language, t } from "../lib/i18n";
 import { formatTimestamp, useLibrary } from "../lib/useLibrary";
 import { exportUserStatsFile } from "../lib/exportStats";
+import { useMemberIdentity } from "../lib/useMemberIdentity";
 import ProfileStatsChart from "./ProfileStatsChart";
 import SeasonMovieProgressTracker from "./SeasonMovieProgressTracker";
 import NotificationSettingsSection from "./NotificationSettingsSection";
@@ -63,6 +64,7 @@ export default function UserStatsCenter({
   onPlayEpisode,
 }: UserStatsCenterProps) {
   const { favorites, watched, watchLog, bookmarks, watchNotes, progressMap } = useLibrary();
+  const memberIdentity = useMemberIdentity(memberUser);
   const prefersReduced = useReducedMotion();
 
   const quizStats = useMemo(() => readQuizStats(), []);
@@ -201,10 +203,10 @@ export default function UserStatsCenter({
       {/* Personal Account Status & Export Banner */}
       <div className="p-4 sm:p-5 rounded-2xl bg-[#0D111A]/95 border border-white/10 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          {memberUser?.photoURL ? (
+          {memberIdentity.photoURL ? (
             <img
-              src={memberUser.photoURL}
-              alt={memberUser.displayName || "Member"}
+              src={memberIdentity.photoURL}
+              alt={memberIdentity.displayName || "Member"}
               referrerPolicy="no-referrer"
               className="w-12 h-12 rounded-full object-cover border border-red-500/40 shrink-0"
             />
@@ -217,7 +219,7 @@ export default function UserStatsCenter({
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-bold text-white truncate">
               {memberUser
-                ? memberUser.displayName || memberUser.email
+                ? memberIdentity.displayName || memberUser.email
                 : language === "ar"
                 ? "وضع الضيف"
                 : "Guest Detective"}

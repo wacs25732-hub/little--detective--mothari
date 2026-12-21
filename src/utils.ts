@@ -80,6 +80,40 @@ export function isDirectVideoUrl(url: string): boolean {
   return /\.(mp4|webm|m4v|mov|ogg)(\?.*)?$/i.test(trimmed);
 }
 
+export const QUALITY_TIER_OPTIONS = ["1080p", "720p", "480p", "360p"] as const;
+export type QualityTierKey = (typeof QUALITY_TIER_OPTIONS)[number];
+
+export function detectStandardQualityTier(label: string): QualityTierKey | null {
+  const lower = (label || "").toLowerCase();
+  if (/\b1080p?\b/.test(lower) || lower.includes("full hd") || lower.includes("fhd")) return "1080p";
+  if (/\b720p?\b/.test(lower) || (/\bhd\b/.test(lower) && !lower.includes("full hd") && !lower.includes("fhd"))) return "720p";
+  if (/\b480p?\b/.test(lower) || /\bsd\b/.test(lower)) return "480p";
+  if (/\b360p?\b/.test(lower)) return "360p";
+  return null;
+}
+
+export function getQualitySortRank(label: string): number {
+  const lower = (label || "").toLowerCase();
+  if (lower.includes("4k") || lower.includes("2160")) return 0;
+  if (lower.includes("1440") || lower.includes("2k")) return 1;
+  if (lower.includes("1080") || lower.includes("full hd") || lower.includes("fhd")) return 2;
+  if (lower.includes("720")) return 3;
+  if (lower.includes("480")) return 4;
+  if (lower.includes("360")) return 5;
+  if (lower.includes("240")) return 6;
+  return 10;
+}
+
+export function getMediaSourceKind(url: string): "drive" | "mega" | "direct" | null {
+  const trimmed = (url || "").trim();
+  if (!trimmed) return null;
+  if (isGoogleDriveFolderUrl(trimmed)) return null;
+  if (isGoogleDriveUrl(trimmed)) return "drive";
+  if (isMegaUrl(trimmed)) return "mega";
+  if (isDirectVideoUrl(trimmed)) return "direct";
+  return null;
+}
+
 export function normalizeDriveUrl(url: string): string {
   const fileId = extractDriveFileId(url);
   if (!fileId) return unwrapUrlCandidate(url);

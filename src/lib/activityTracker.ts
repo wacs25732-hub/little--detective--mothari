@@ -1,5 +1,7 @@
 import { User } from "firebase/auth";
 import { SiteEventType } from "../types";
+import { auth } from "./auth";
+import { getEffectiveMemberIdentity, sanitizeAvatarUrl } from "./memberProfile";
 import { safeStorageGet, safeStorageSet } from "./storage";
 
 const VISITOR_ID_STORAGE_KEY = "conan_visitor_id";
@@ -50,15 +52,13 @@ export function trackSiteEvent(eventType: SiteEventType, payload: TrackEventPayl
       payload.layoutMode ||
       (domPhone || safeStorageGet("conan_phone_mode") === "true" ? "phone" : "desktop");
 
-    const user = payload.user || null;
+    const user = payload.user ?? auth.currentUser ?? null;
     const accountType = user ? "google" : "guest";
     const accountUid = user?.uid ? user.uid.slice(0, 128) : "";
-    const accountName = user?.displayName ? user.displayName.trim().slice(0, 80) : "";
+    const identity = getEffectiveMemberIdentity(user);
+    const accountName = identity.displayName.slice(0, 80);
     const accountEmail = user?.email ? user.email.trim().slice(0, 180) : "";
-    const accountPhoto =
-      user?.photoURL && /^https?:\/\//i.test(user.photoURL) && user.photoURL.length <= 500
-        ? user.photoURL.trim()
-        : "";
+    const accountPhoto = sanitizeAvatarUrl(identity.photoURL);
 
     void fetch("/api/stats/event", {
       method: "POST",

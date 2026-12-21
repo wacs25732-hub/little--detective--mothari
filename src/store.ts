@@ -18,6 +18,7 @@ import {
 import { fetchShowsAndEpisodes, setCachedSpreadsheetId, syncToGoogleSheets } from "./lib/sheets";
 import { setMoqtadaAuthToken } from "./lib/moqtadaStorage";
 import { trackSiteEvent } from "./lib/activityTracker";
+import { getEffectiveMemberIdentity, sanitizeAvatarUrl } from "./lib/memberProfile";
 import {
   auth,
   initAuth,
@@ -912,6 +913,7 @@ export function useStore() {
         const activeUser = opts?.user ?? auth.currentUser;
         const accountType = opts?.accountType || (activeUser ? "google" : "guest");
         const countVisit = opts?.countVisit ?? true;
+        const identity = getEffectiveMemberIdentity(activeUser);
         await fetch("/api/stats/visit", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -921,12 +923,9 @@ export function useStore() {
             accountType,
             countVisit,
             accountUid: activeUser?.uid || "",
-            accountName: activeUser?.displayName || "",
+            accountName: identity.displayName,
             accountEmail: activeUser?.email || "",
-            accountPhoto:
-              activeUser?.photoURL && /^https?:\/\//i.test(activeUser.photoURL)
-                ? activeUser.photoURL
-                : "",
+            accountPhoto: sanitizeAvatarUrl(identity.photoURL),
           }),
         });
       } catch {
@@ -1133,9 +1132,10 @@ export function useStore() {
           const loginKey = `conan_login_tracked_${user.uid}`;
           if (safeSessionGet(loginKey) !== "1") {
             safeSessionSet(loginKey, "1");
+            const identity = getEffectiveMemberIdentity(user);
             trackSiteEvent("login", {
               targetId: user.uid,
-              targetLabel: user.displayName || user.email || "حساب Google",
+              targetLabel: identity.displayName || user.email || "حساب Google",
               detail: user.email || "تسجيل دخول Google",
               user,
             });

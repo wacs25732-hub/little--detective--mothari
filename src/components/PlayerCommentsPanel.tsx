@@ -23,6 +23,7 @@ import {
   updateComment,
 } from "../lib/firestoreComments";
 import { trackSiteEvent } from "../lib/activityTracker";
+import { useMemberIdentity } from "../lib/useMemberIdentity";
 
 interface PlayerCommentsPanelProps {
   episode: Episode;
@@ -115,6 +116,7 @@ export default function PlayerCommentsPanel({
   ).slice(0, COMMENT_MAX_TARGET_LABEL);
 
   const isVerifiedMember = Boolean(memberUser && memberUser.emailVerified);
+  const memberIdentity = useMemberIdentity(memberUser, isAr ? "عضو" : "Member");
 
   const [comments, setComments] = useState<CloudComment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -290,8 +292,8 @@ export default function PlayerCommentsPanel({
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2.5">
           <div className="flex items-start gap-2.5">
             <AvatarBadge
-              photoURL={memberUser.photoURL || ""}
-              displayName={memberUser.displayName || (isAr ? "عضو" : "Member")}
+              photoURL={memberIdentity.photoURL}
+              displayName={memberIdentity.displayName}
             />
             <div className="flex-1 min-w-0 space-y-2">
               <textarea

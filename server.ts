@@ -305,6 +305,13 @@ db.exec(`
     createdAt INTEGER NOT NULL,
     updatedAt INTEGER NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS member_avatars (
+    uid TEXT PRIMARY KEY,
+    mimeType TEXT NOT NULL,
+    dataBase64 TEXT NOT NULL,
+    updatedAt INTEGER NOT NULL
+  );
 `);
 
 const alterStatements = [
@@ -2024,6 +2031,9 @@ const VALID_SITE_EVENT_TYPES = new Set([
   "play_movie",
   "comment_post",
   "comment_delete",
+  "discussion_create",
+  "discussion_reply",
+  "discussion_delete",
   "rate",
   "search",
   "favorite_toggle",
@@ -2045,8 +2055,185 @@ function sanitizeAnalyticsPhoto(val: unknown): string {
   if (typeof val !== "string") return "";
   const trimmed = val.trim();
   if (!trimmed || trimmed.length > 500) return "";
-  return /^https?:\/\//i.test(trimmed) ? trimmed : "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^\/api\/account\/avatar\/[a-zA-Z0-9_-]{1,128}(\?v=\d{1,16})?$/.test(trimmed)) return trimmed;
+  if (/^\/assets\/aistudio\/[a-zA-Z0-9_-]+\.(png|jpe?g|webp)$/i.test(trimmed)) return trimmed;
+  return "";
 }
+
+// ============================================================================
+// Member Custom Avatar Upload / Serve / Reset (Firebase ID token verified)
+// ============================================================================
+const ALLOWED_AVATAR_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_AVATAR_BYTES = 300 * 1024; // 300 KB cap after client-side square compression
+const avatarWriteLimiter = rateLimit(15, 10 * 60 * 1000);
+
+let cachedFirebaseApiKey: string | null = null;
+function getFirebasePublicApiKey(): string {
+  if (cachedFirebaseApiKey !== null) return cachedFirebaseApiKey;
+  const fromEnv = (process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || "").trim();
+  if (fromEnv) {
+    cachedFirebaseApiKey = fromEnv;
+    return fromEnv;
+  }
+  try {
+    const cfgPath = path.resolve(process.cwd(), "firebase-applet-config.json");
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as { apiKey?: string };
+    cachedFirebaseApiKey = typeof parsed.apiKey === "string" ? parsed.apiKey.trim() : "";
+  } catch {
+    cachedFirebaseApiKey = "";
+  }
+  return cachedFirebaseApiKey;
+}
+
+async function verifyFirebaseMemberRequest(
+  req: Request
+): Promise<{ uid: string; emailVerified: boolean } | null> {
+  const header = req.headers.authorization || "";
+  if (!header.startsWith("Bearer ")) return null;
+  const idToken = header.slice(7).trim();
+  if (!idToken || idToken.length > 4096) return null;
+
+  const apiKey = getFirebasePublicApiKey();
+  if (!apiKey) return null;
+
+  try {
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      users?: Array<{ localId?: string; emailVerified?: boolean; disabled?: boolean }>;
+    };
+    const user = data?.users?.[0];
+    if (!user?.localId || user.disabled) return null;
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(user.localId)) return null;
+    return { uid: user.localId, emailVerified: Boolean(user.emailVerified) };
+  } catch {
+    return null;
+  }
+}
+
+function hasValidImageMagicBytes(buf: Buffer, mimeType: string): boolean {
+  if (buf.length < 12) return false;
+  if (mimeType === "image/jpeg") {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mimeType === "image/png") {
+    return (
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
+  }
+  if (mimeType === "image/webp") {
+    return (
+      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP"
+    );
+  }
+  return false;
+}
+
+app.post("/api/account/avatar", avatarWriteLimiter, async (req, res) => {
+  const verified = await verifyFirebaseMemberRequest(req);
+  if (!verified || !verified.emailVerified) {
+    return res.status(401).json({ error: "Verified Google account required." });
+  }
+
+  const rawDataUrl = typeof req.body?.dataUrl === "string" ? req.body.dataUrl.trim() : "";
+  const match = rawDataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) {
+    return res.status(400).json({ error: "Only compressed JPEG, PNG, or WebP images are supported." });
+  }
+
+  const mimeType = match[1].toLowerCase();
+  if (!ALLOWED_AVATAR_MIMES.has(mimeType)) {
+    return res.status(400).json({ error: "Unsupported image format." });
+  }
+
+  const cleanBase64 = match[2].replace(/\s+/g, "");
+  let decoded: Buffer;
+  try {
+    decoded = Buffer.from(cleanBase64, "base64");
+  } catch {
+    return res.status(400).json({ error: "Invalid image data." });
+  }
+
+  if (decoded.length === 0 || decoded.length > MAX_AVATAR_BYTES) {
+    return res.status(400).json({ error: "Avatar image is too large (max 300 KB)." });
+  }
+
+  if (!hasValidImageMagicBytes(decoded, mimeType)) {
+    return res.status(400).json({ error: "Image file signature does not match format." });
+  }
+
+  const updatedAt = Date.now();
+  try {
+    db.prepare(
+      `INSERT INTO member_avatars (uid, mimeType, dataBase64, updatedAt)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(uid) DO UPDATE SET
+         mimeType = excluded.mimeType,
+         dataBase64 = excluded.dataBase64,
+         updatedAt = excluded.updatedAt`
+    ).run(verified.uid, mimeType, decoded.toString("base64"), updatedAt);
+
+    res.json({
+      success: true,
+      url: `/api/account/avatar/${verified.uid}?v=${updatedAt}`,
+      updatedAt,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/account/avatar", avatarWriteLimiter, async (req, res) => {
+  const verified = await verifyFirebaseMemberRequest(req);
+  if (!verified) {
+    return res.status(401).json({ error: "Authentication required." });
+  }
+  try {
+    db.prepare("DELETE FROM member_avatars WHERE uid = ?").run(verified.uid);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/account/avatar/:uid", (req, res) => {
+  const uid = String(req.params.uid || "").trim();
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+    return res.status(400).end();
+  }
+  try {
+    const row = db
+      .prepare("SELECT mimeType, dataBase64, updatedAt FROM member_avatars WHERE uid = ?")
+      .get(uid) as { mimeType: string; dataBase64: string; updatedAt: number } | undefined;
+    if (!row || !ALLOWED_AVATAR_MIMES.has(row.mimeType)) {
+      return res.status(404).end();
+    }
+    const buffer = Buffer.from(row.dataBase64, "base64");
+    res.setHeader("Content-Type", row.mimeType);
+    res.setHeader("Content-Disposition", "inline");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    return res.send(buffer);
+  } catch {
+    return res.status(500).end();
+  }
+});
 
 function trimOldSiteEvents() {
   try {
@@ -2110,7 +2297,24 @@ app.post("/api/stats/visit", statsVisitLimiter, (req, res) => {
       countVisit ? 1 : 0
     );
 
+    // Backfill earlier guest/unnamed events for this visitor with their real Google identity
+    if (accountType === "google" && (accountName || accountEmail || accountUid)) {
+      const resolvedName = accountName || (accountEmail ? accountEmail.split("@")[0] : "");
+      db.prepare(
+        `UPDATE site_events
+         SET accountType = 'google',
+             accountUid = CASE WHEN accountUid = '' THEN ? ELSE accountUid END,
+             accountName = CASE WHEN accountName = '' THEN ? ELSE accountName END,
+             accountEmail = CASE WHEN accountEmail = '' THEN ? ELSE accountEmail END,
+             accountPhoto = CASE WHEN accountPhoto = '' THEN ? ELSE accountPhoto END
+         WHERE visitorId = ?
+           AND (accountType != 'google' OR accountName = '' OR accountEmail = '')`
+      ).run(accountUid, resolvedName, accountEmail, accountPhoto, rawVisitorId);
+    }
+
     if (countVisit) {
+      const resolvedName =
+        accountName || (accountEmail ? accountEmail.split("@")[0] : "");
       db.prepare(
         `INSERT INTO site_events (
            visitorId, accountType, accountUid, accountName, accountEmail, accountPhoto,
@@ -2120,7 +2324,7 @@ app.post("/api/stats/visit", statsVisitLimiter, (req, res) => {
         rawVisitorId,
         accountType,
         accountUid,
-        accountName,
+        resolvedName,
         accountEmail,
         accountPhoto,
         layoutMode,
@@ -2187,6 +2391,41 @@ app.post("/api/stats/event", statsEventLimiter, (req, res) => {
       accountPhoto
     );
 
+    // Inherit known Google identity from site_visits when event arrives before auth hydrated
+    let effType = accountType;
+    let effUid = accountUid;
+    let effName = accountName || (accountEmail ? accountEmail.split("@")[0] : "");
+    let effEmail = accountEmail;
+    let effPhoto = accountPhoto;
+    if (effType !== "google" || !effName || !effEmail) {
+      const known = db
+        .prepare(
+          `SELECT accountType, accountUid, accountName, accountEmail, accountPhoto
+           FROM site_visits WHERE visitorId = ? LIMIT 1`
+        )
+        .get(rawVisitorId) as Record<string, any> | undefined;
+      if (known) {
+        if (known.accountType === "google") effType = "google";
+        if (!effUid && known.accountUid) effUid = String(known.accountUid);
+        if (!effName && known.accountName) effName = String(known.accountName);
+        if (!effEmail && known.accountEmail) effEmail = String(known.accountEmail);
+        if (!effPhoto && known.accountPhoto) effPhoto = String(known.accountPhoto);
+      }
+    }
+
+    if (effType === "google" && (effName || effEmail || effUid)) {
+      db.prepare(
+        `UPDATE site_events
+         SET accountType = 'google',
+             accountUid = CASE WHEN accountUid = '' THEN ? ELSE accountUid END,
+             accountName = CASE WHEN accountName = '' THEN ? ELSE accountName END,
+             accountEmail = CASE WHEN accountEmail = '' THEN ? ELSE accountEmail END,
+             accountPhoto = CASE WHEN accountPhoto = '' THEN ? ELSE accountPhoto END
+         WHERE visitorId = ?
+           AND (accountType != 'google' OR accountName = '' OR accountEmail = '')`
+      ).run(effUid, effName, effEmail, effPhoto, rawVisitorId);
+    }
+
     db.prepare(
       `INSERT INTO site_events (
          visitorId, accountType, accountUid, accountName, accountEmail, accountPhoto,
@@ -2194,11 +2433,11 @@ app.post("/api/stats/event", statsEventLimiter, (req, res) => {
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       rawVisitorId,
-      accountType,
-      accountUid,
-      accountName,
-      accountEmail,
-      accountPhoto,
+      effType,
+      effUid,
+      effName,
+      effEmail,
+      effPhoto,
       layoutMode,
       rawEventType,
       targetId,
@@ -2352,7 +2591,7 @@ app.get("/api/stats/summary", requireRole(["admin", "moderator"]), (_req, res) =
            v.visitorId,
            v.accountType,
            COALESCE(v.accountUid, '') AS accountUid,
-           COALESCE(v.accountName, '') AS accountName,
+           COALESCE(NULLIF(v.accountName, ''), CASE WHEN v.accountEmail != '' THEN substr(v.accountEmail, 1, instr(v.accountEmail || '@', '@') - 1) ELSE '' END) AS accountName,
            COALESCE(v.accountEmail, '') AS accountEmail,
            COALESCE(v.accountPhoto, '') AS accountPhoto,
            COALESCE(v.layoutMode, 'desktop') AS layoutMode,
@@ -2361,33 +2600,88 @@ app.get("/api/stats/summary", requireRole(["admin", "moderator"]), (_req, res) =
            v.visitCount,
            COALESCE(v.totalActions, 0) AS totalActions,
            COALESCE(SUM(CASE WHEN e.eventType IN ('play_episode', 'play_movie') THEN 1 ELSE 0 END), 0) AS playCount,
-           COALESCE(SUM(CASE WHEN e.eventType = 'comment_post' THEN 1 ELSE 0 END), 0) AS commentCount,
+           COALESCE(SUM(CASE WHEN e.eventType IN ('comment_post', 'discussion_create', 'discussion_reply') THEN 1 ELSE 0 END), 0) AS commentCount,
            COALESCE(SUM(CASE WHEN e.eventType = 'rate' THEN 1 ELSE 0 END), 0) AS rateCount,
            COALESCE(SUM(CASE WHEN e.eventType = 'search' THEN 1 ELSE 0 END), 0) AS searchCount
          FROM site_visits v
          LEFT JOIN site_events e ON e.visitorId = v.visitorId
          GROUP BY v.visitorId
-         ORDER BY v.lastSeen DESC
-         LIMIT 60`
+         ORDER BY CASE WHEN v.accountType = 'google' THEN 0 ELSE 1 END, v.lastSeen DESC
+         LIMIT 80`
       )
       .all() as Array<Record<string, any>>;
+
+    const mappedAccounts = recentAccounts.map((a) => ({
+      visitorId: String(a.visitorId || ""),
+      accountType: (a.accountType === "google" ? "google" : "guest") as "google" | "guest",
+      accountUid: String(a.accountUid || ""),
+      accountName: String(a.accountName || ""),
+      accountEmail: String(a.accountEmail || ""),
+      accountPhoto: String(a.accountPhoto || ""),
+      layoutMode: (a.layoutMode === "phone" ? "phone" : "desktop") as "desktop" | "phone",
+      firstSeen: Number(a.firstSeen) || 0,
+      lastSeen: Number(a.lastSeen) || 0,
+      visitCount: Number(a.visitCount) || 0,
+      totalActions: Number(a.totalActions) || 0,
+      playCount: Number(a.playCount) || 0,
+      commentCount: Number(a.commentCount) || 0,
+      rateCount: Number(a.rateCount) || 0,
+      searchCount: Number(a.searchCount) || 0,
+    }));
+
+    // Deduplicated list of real Google accounts grouped by UID/Email
+    const realAccountMap = new Map<string, (typeof mappedAccounts)[number]>();
+    for (const acc of mappedAccounts) {
+      if (acc.accountType !== "google") continue;
+      const key = (acc.accountUid || acc.accountEmail || acc.accountName || acc.visitorId).toLowerCase();
+      const prev = realAccountMap.get(key);
+      if (!prev) {
+        realAccountMap.set(key, { ...acc });
+      } else {
+        prev.accountName = prev.accountName || acc.accountName;
+        prev.accountEmail = prev.accountEmail || acc.accountEmail;
+        prev.accountPhoto = prev.accountPhoto || acc.accountPhoto;
+        prev.firstSeen = Math.min(prev.firstSeen, acc.firstSeen);
+        prev.lastSeen = Math.max(prev.lastSeen, acc.lastSeen);
+        prev.visitCount += acc.visitCount;
+        prev.totalActions += acc.totalActions;
+        prev.playCount += acc.playCount;
+        prev.commentCount += acc.commentCount;
+        prev.rateCount += acc.rateCount;
+        prev.searchCount += acc.searchCount;
+      }
+    }
+    const realAccounts = Array.from(realAccountMap.values()).sort(
+      (a, b) => b.lastSeen - a.lastSeen
+    );
 
     const recentEvents = db
       .prepare(
         `SELECT
-           id, visitorId, accountType,
-           COALESCE(accountUid, '') AS accountUid,
-           COALESCE(accountName, '') AS accountName,
-           COALESCE(accountEmail, '') AS accountEmail,
-           COALESCE(accountPhoto, '') AS accountPhoto,
-           layoutMode, eventType,
-           COALESCE(targetId, '') AS targetId,
-           COALESCE(targetLabel, '') AS targetLabel,
-           COALESCE(detail, '') AS detail,
-           createdAt
-         FROM site_events
-         ORDER BY createdAt DESC
-         LIMIT 100`
+           e.id,
+           e.visitorId,
+           CASE WHEN e.accountType = 'google' OR v.accountType = 'google' THEN 'google' ELSE 'guest' END AS accountType,
+           COALESCE(NULLIF(e.accountUid, ''), NULLIF(v.accountUid, ''), '') AS accountUid,
+           COALESCE(
+             NULLIF(e.accountName, ''),
+             NULLIF(v.accountName, ''),
+             CASE WHEN COALESCE(NULLIF(e.accountEmail, ''), NULLIF(v.accountEmail, ''), '') != ''
+               THEN substr(COALESCE(NULLIF(e.accountEmail, ''), NULLIF(v.accountEmail, '')), 1, instr(COALESCE(NULLIF(e.accountEmail, ''), NULLIF(v.accountEmail, '')) || '@', '@') - 1)
+               ELSE ''
+             END
+           ) AS accountName,
+           COALESCE(NULLIF(e.accountEmail, ''), NULLIF(v.accountEmail, ''), '') AS accountEmail,
+           COALESCE(NULLIF(e.accountPhoto, ''), NULLIF(v.accountPhoto, ''), '') AS accountPhoto,
+           e.layoutMode,
+           e.eventType,
+           COALESCE(e.targetId, '') AS targetId,
+           COALESCE(e.targetLabel, '') AS targetLabel,
+           COALESCE(e.detail, '') AS detail,
+           e.createdAt
+         FROM site_events e
+         LEFT JOIN site_visits v ON v.visitorId = e.visitorId
+         ORDER BY e.createdAt DESC
+         LIMIT 120`
       )
       .all() as Array<Record<string, any>>;
 
@@ -2408,6 +2702,9 @@ app.get("/api/stats/summary", requireRole(["admin", "moderator"]), (_req, res) =
       eventsToday: Number(eventsTodayRow?.cnt) || 0,
       totalPlays: (breakdownMap.get("play_episode") || 0) + (breakdownMap.get("play_movie") || 0),
       totalCommentsPosted: breakdownMap.get("comment_post") || 0,
+      totalDiscussions:
+        (breakdownMap.get("discussion_create") || 0) +
+        (breakdownMap.get("discussion_reply") || 0),
       totalSearches: breakdownMap.get("search") || 0,
       totalLogins: breakdownMap.get("login") || 0,
       totalQuizOpens: breakdownMap.get("quiz_open") || 0,
@@ -2428,23 +2725,8 @@ app.get("/api/stats/summary", requireRole(["admin", "moderator"]), (_req, res) =
         playCount: Number(r.playCount) || 0,
         lastPlayedAt: Number(r.lastPlayedAt) || 0,
       })),
-      recentAccounts: recentAccounts.map((a) => ({
-        visitorId: String(a.visitorId || ""),
-        accountType: a.accountType === "google" ? "google" : "guest",
-        accountUid: String(a.accountUid || ""),
-        accountName: String(a.accountName || ""),
-        accountEmail: String(a.accountEmail || ""),
-        accountPhoto: String(a.accountPhoto || ""),
-        layoutMode: a.layoutMode === "phone" ? "phone" : "desktop",
-        firstSeen: Number(a.firstSeen) || 0,
-        lastSeen: Number(a.lastSeen) || 0,
-        visitCount: Number(a.visitCount) || 0,
-        totalActions: Number(a.totalActions) || 0,
-        playCount: Number(a.playCount) || 0,
-        commentCount: Number(a.commentCount) || 0,
-        rateCount: Number(a.rateCount) || 0,
-        searchCount: Number(a.searchCount) || 0,
-      })),
+      realAccounts,
+      recentAccounts: mappedAccounts,
       recentEvents: recentEvents.map((e) => ({
         id: Number(e.id) || 0,
         visitorId: String(e.visitorId || ""),

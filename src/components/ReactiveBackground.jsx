@@ -9,10 +9,11 @@ const TAB_CHARACTER_ART = {
   characters: "/assets/aistudio/image_94e5c9d4.png",
   news: "/assets/aistudio/image_5f1ffbf4.png",
   stats: "/assets/aistudio/image_409d76cf.png",
+  discussions: "/assets/aistudio/image_acbfe2df.png",
 };
 
 /**
- * @param {{ activeTab: "all" | "episodes" | "movies" | "specials" | "characters" | "news" | "stats"; phoneMode?: boolean }} props
+ * @param {{ activeTab: "all" | "episodes" | "movies" | "specials" | "characters" | "news" | "stats" | "discussions"; phoneMode?: boolean }} props
  */
 export default function ReactiveBackground({ activeTab, phoneMode = false }) {
   const canvasRef = useRef(null);

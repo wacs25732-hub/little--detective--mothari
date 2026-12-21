@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { User } from "firebase/auth";
 import { Episode, EpisodeRatingSummary, ImageLibraryItem } from "../types";
 import {
+  detectStandardQualityTier,
   extractDriveFileId,
   getDriveDirectStreamLink,
   getDriveDownloadLink,
@@ -12,6 +13,7 @@ import {
   getDriveViewLink,
   getMegaEmbedLink,
   getMegaViewLink,
+  getQualitySortRank,
   isDirectVideoUrl,
   isGoogleDriveFolderUrl,
   isGoogleDriveUrl,
@@ -270,6 +272,10 @@ export default function GoogleDrivePlayer({
       }
     }
 
+    drives.sort((a, b) => getQualitySortRank(a.quality) - getQualitySortRank(b.quality));
+    directs.sort((a, b) => getQualitySortRank(a.quality) - getQualitySortRank(b.quality));
+    megas.sort((a, b) => getQualitySortRank(a.quality) - getQualitySortRank(b.quality));
+
     return {
       driveSources: drives,
       megaSources: megas,
@@ -277,6 +283,38 @@ export default function GoogleDrivePlayer({
       hasFolderLink: foundFolder,
     };
   }, [item.watchLinks, item.link, manualDriveOverride]);
+
+  const allQualitySources = useMemo(() => {
+    const combined: Array<{
+      quality: string;
+      url: string;
+      engine: "drive" | "mega";
+      engineLabel: "Drive" | "MP4" | "MEGA";
+    }> = [
+      ...driveSources.map((s) => ({
+        ...s,
+        engine: "drive" as const,
+        engineLabel: "Drive" as const,
+      })),
+      ...directSources.map((s) => ({
+        ...s,
+        engine: "drive" as const,
+        engineLabel: "MP4" as const,
+      })),
+      ...megaSources.map((s) => ({
+        ...s,
+        engine: "mega" as const,
+        engineLabel: "MEGA" as const,
+      })),
+    ];
+    combined.sort((a, b) => getQualitySortRank(a.quality) - getQualitySortRank(b.quality));
+    return combined;
+  }, [driveSources, directSources, megaSources]);
+
+  const hasMixedQualityEngines = useMemo(
+    () => new Set(allQualitySources.map((s) => s.engineLabel)).size > 1,
+    [allQualitySources]
+  );
 
   const hasDrive = driveSources.length > 0 || directSources.length > 0;
   const hasMega = megaSources.length > 0;
@@ -685,25 +723,49 @@ export default function GoogleDrivePlayer({
     : `${t(language, "ep")} ${item.episodeNumber.toString().padStart(2, "0")}`;
 
   useEffect(() => {
-    let nextEngine: "drive" | "mega" | "moqtada" = hasDrive ? "drive" : hasMega ? "mega" : "moqtada";
+    let preferredEngine: "drive" | "mega" | "moqtada" = hasDrive ? "drive" : hasMega ? "mega" : "moqtada";
     try {
       const saved = localStorage.getItem("conan_player_engine");
-      if (saved === "moqtada") nextEngine = "moqtada";
-      else if (saved === "mega" && hasMega) nextEngine = "mega";
-      else if (saved === "drive" && hasDrive) nextEngine = "drive";
+      if (saved === "moqtada") preferredEngine = "moqtada";
+      else if (saved === "mega" && hasMega) preferredEngine = "mega";
+      else if (saved === "drive" && hasDrive) preferredEngine = "drive";
     } catch {
-      /* ignore */
+      /* ignore storage errors */
     }
-    setPlayerEngine(nextEngine);
 
-    const targetList = nextEngine === "mega" ? megaSources : driveSources;
-    const matchedIdx =
-      preferredResolution !== "Auto"
-        ? targetList.findIndex((s) =>
-            s.quality.toLowerCase().includes(preferredResolution.toLowerCase().replace("p", ""))
-          )
-        : -1;
-    setSelectedSourceIndex(matchedIdx >= 0 ? matchedIdx : 0);
+    let nextEngine = preferredEngine;
+    let nextIdx = 0;
+    let nextDriveMode: "preview" | "minimal" | "direct" = "preview";
+
+    if (preferredEngine !== "moqtada" && allQualitySources.length > 0) {
+      const savedNeedle = preferredResolution.toLowerCase().replace("p", "").trim();
+      const matchedQuality =
+        preferredResolution !== "Auto" && savedNeedle
+          ? allQualitySources.find((s) => s.quality.toLowerCase().includes(savedNeedle))
+          : undefined;
+
+      if (matchedQuality) {
+        nextEngine = matchedQuality.engine;
+        const targetList =
+          nextEngine === "mega" ? megaSources : [...driveSources, ...directSources];
+        const idx = targetList.findIndex((s) => s.url === matchedQuality.url);
+        nextIdx = idx >= 0 ? idx : 0;
+        if (matchedQuality.engineLabel === "MP4") nextDriveMode = "direct";
+      } else {
+        const targetList =
+          nextEngine === "mega" ? megaSources : [...driveSources, ...directSources];
+        if (targetList.length === 0 && allQualitySources[0]) {
+          nextEngine = allQualitySources[0].engine;
+        }
+        nextIdx = 0;
+        const firstUrl = targetList[0]?.url || "";
+        if (isDirectVideoUrl(firstUrl)) nextDriveMode = "direct";
+      }
+    }
+
+    setPlayerEngine(nextEngine);
+    setSelectedSourceIndex(nextIdx);
+    setDrivePlayMode(nextDriveMode);
 
     setShowBookmarkForm(false);
     setBookmarkTimeInput("00:00");
@@ -712,7 +774,9 @@ export default function GoogleDrivePlayer({
     setHoverRating(null);
     setIsLoadingFrame(nextEngine !== "moqtada" && Boolean(hasDrive || hasMega));
     setOpenMenu(null);
-  }, [item.id, hasDrive, hasMega, driveSources, megaSources, preferredResolution]);
+    // Intentionally reset only when the episode or its source lists change so explicit quality picks persist.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.id, hasDrive, hasMega, allQualitySources]);
 
   const openQuickBookmarkForm = useCallback((explicitSeconds?: number) => {
     const fallbackSecs =
@@ -882,24 +946,65 @@ export default function GoogleDrivePlayer({
 
   const handleSelectResolution = useCallback(
     (label: string, sourceIndex?: number) => {
-      setPreferredResolution(label);
+      const savedPref = detectStandardQualityTier(label) || label;
+      setPreferredResolution(savedPref);
       try {
-        localStorage.setItem("conan_preferred_quality", label);
+        localStorage.setItem("conan_preferred_quality", savedPref);
       } catch {
         /* ignore storage failures */
       }
       if (typeof sourceIndex === "number" && sourceIndex >= 0 && sourceIndex < sources.length) {
         setSelectedSourceIndex(sourceIndex);
       } else {
-        const idx = sources.findIndex((s) =>
-          s.quality.toLowerCase().includes(label.toLowerCase().replace("p", ""))
-        );
-        if (idx >= 0) setSelectedSourceIndex(idx);
+        const needle = label.toLowerCase().replace("p", "").trim();
+        const match = allQualitySources.find((s) => s.quality.toLowerCase().includes(needle));
+        if (match) {
+          setPlayerEngine(match.engine);
+          if (match.engine === "drive") {
+            setDrivePlayMode(match.engineLabel === "MP4" ? "direct" : "preview");
+          }
+          const targetList =
+            match.engine === "mega" ? megaSources : [...driveSources, ...directSources];
+          const idx = targetList.findIndex((s) => s.url === match.url);
+          setSelectedSourceIndex(idx >= 0 ? idx : 0);
+          setDirectVideoError(false);
+          setIsLoadingFrame(true);
+        }
       }
       setOpenMenu(null);
       toast.success(`${t(language, "resolution")}: ${label}`);
     },
-    [language, sources]
+    [allQualitySources, directSources, driveSources, language, megaSources, sources.length]
+  );
+
+  const handleSelectQualityLink = useCallback(
+    (entry: {
+      quality: string;
+      url: string;
+      engine: "drive" | "mega";
+      engineLabel: "Drive" | "MP4" | "MEGA";
+    }) => {
+      const savedPref = detectStandardQualityTier(entry.quality) || entry.quality;
+      setPreferredResolution(savedPref);
+      try {
+        localStorage.setItem("conan_preferred_quality", savedPref);
+      } catch {
+        /* ignore storage failures */
+      }
+      setPlayerEngine(entry.engine);
+      if (entry.engine === "drive") {
+        setDrivePlayMode(entry.engineLabel === "MP4" ? "direct" : "preview");
+      }
+      const targetList =
+        entry.engine === "mega" ? megaSources : [...driveSources, ...directSources];
+      const targetIdx = targetList.findIndex((s) => s.url === entry.url);
+      setSelectedSourceIndex(targetIdx >= 0 ? targetIdx : 0);
+      setDirectVideoError(false);
+      setIsLoadingFrame(true);
+      setOpenMenu(null);
+      toast.success(`${t(language, "resolution")}: ${entry.quality}`);
+    },
+    [directSources, driveSources, language, megaSources]
   );
 
   const handleCopyEpisodeLink = useCallback(async () => {
@@ -1478,32 +1583,54 @@ export default function GoogleDrivePlayer({
                   >
                     <Monitor className="w-4 h-4 text-red-400" />
                     <span className="font-mono text-[11px] tabular-nums">
-                      {sources.length > 1 ? activeSource?.quality : preferredResolution}
+                      {allQualitySources.length > 0 &&
+                      (allQualitySources.length > 1 ||
+                        Boolean(detectStandardQualityTier(activeSource?.quality || "")))
+                        ? activeSource?.quality
+                        : preferredResolution}
                     </span>
                     <ChevronDown className="w-3 h-3 text-slate-400" />
                   </button>
 
                   {openMenu === "quality" && (
-                    <div className="absolute end-0 top-11 z-40 w-52 bg-[#0D121D] border border-white/15 rounded-xl shadow-2xl p-1.5 space-y-1">
+                    <div className="absolute end-0 top-11 z-40 w-56 bg-[#0D121D] border border-white/15 rounded-xl shadow-2xl p-1.5 space-y-1">
                       <div className="px-2.5 py-1.5 text-[10px] font-semibold text-slate-400 border-b border-white/10">
                         {t(language, "resolution")}
                       </div>
-                      {sources.length > 1
-                        ? sources.map((src, idx) => (
-                            <button
-                              key={`${src.quality}-${idx}`}
-                              type="button"
-                              onClick={() => handleSelectResolution(src.quality, idx)}
-                              className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
-                                selectedSourceIndex === idx
-                                  ? "bg-red-600 text-white font-semibold"
-                                  : "text-slate-300 hover:text-white hover:bg-white/5"
-                              }`}
-                            >
-                              <span>{src.quality}</span>
-                              {selectedSourceIndex === idx && <Check className="w-3.5 h-3.5" />}
-                            </button>
-                          ))
+                      {allQualitySources.length > 1 ||
+                      (allQualitySources.length === 1 &&
+                        Boolean(detectStandardQualityTier(allQualitySources[0].quality)))
+                        ? allQualitySources.map((src, idx) => {
+                            const isSelected = activeUrl === src.url && playerEngine === src.engine;
+                            return (
+                              <button
+                                key={`${src.quality}-${src.engineLabel}-${idx}`}
+                                type="button"
+                                onClick={() => handleSelectQualityLink(src)}
+                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? "bg-red-600 text-white font-semibold"
+                                    : "text-slate-300 hover:text-white hover:bg-white/5"
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5 min-w-0">
+                                  <span className="font-mono truncate">{src.quality}</span>
+                                  {hasMixedQualityEngines && (
+                                    <span
+                                      className={`text-[9px] font-mono px-1 py-0.5 rounded shrink-0 ${
+                                        isSelected
+                                          ? "bg-white/20 text-white"
+                                          : "bg-white/5 text-slate-400"
+                                      }`}
+                                    >
+                                      {src.engineLabel}
+                                    </span>
+                                  )}
+                                </span>
+                                {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                              </button>
+                            );
+                          })
                         : RESOLUTION_PRESETS.map((preset) => {
                             const active = preferredResolution === preset;
                             return (
@@ -1522,7 +1649,7 @@ export default function GoogleDrivePlayer({
                               </button>
                             );
                           })}
-                      {isDrive && sources.length <= 1 && (
+                      {isDrive && allQualitySources.length <= 1 && (
                         <p className="px-2.5 pt-1.5 pb-1 text-[10px] leading-relaxed text-slate-400 border-t border-white/10">
                           {t(language, "drivePlayerControlHint")}
                         </p>
@@ -2915,28 +3042,48 @@ export default function GoogleDrivePlayer({
                     className={
                       phoneMode
                         ? `grid gap-1.5 p-1 bg-[#07090E] border border-white/10 rounded-xl ${
-                            sources.length > 1 ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-4"
+                            allQualitySources.length > 1 ||
+                            (allQualitySources.length === 1 &&
+                              Boolean(detectStandardQualityTier(allQualitySources[0].quality)))
+                              ? "grid-cols-2 sm:grid-cols-3"
+                              : "grid-cols-4"
                           }`
                         : "flex flex-wrap items-center gap-1"
                     }
                   >
-                    {sources.length > 1
-                      ? sources.map((src, idx) => (
-                          <button
-                            key={`${src.quality}-${idx}`}
-                            type="button"
-                            onClick={() => handleSelectResolution(src.quality, idx)}
-                            className={`${
-                              phoneMode ? "min-h-[38px] px-2.5" : "min-h-[30px] px-2.5"
-                            } py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                              selectedSourceIndex === idx
-                                ? "bg-red-600 text-white shadow-sm shadow-red-600/30"
-                                : "text-slate-300 hover:text-white hover:bg-white/5"
-                            }`}
-                          >
-                            {src.quality}
-                          </button>
-                        ))
+                    {allQualitySources.length > 1 ||
+                    (allQualitySources.length === 1 &&
+                      Boolean(detectStandardQualityTier(allQualitySources[0].quality)))
+                      ? allQualitySources.map((src, idx) => {
+                          const isSelected = activeUrl === src.url && playerEngine === src.engine;
+                          return (
+                            <button
+                              key={`${src.quality}-${src.engineLabel}-${idx}`}
+                              type="button"
+                              onClick={() => handleSelectQualityLink(src)}
+                              className={`${
+                                phoneMode ? "min-h-[38px] px-2.5" : "min-h-[30px] px-2.5"
+                              } py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center justify-center gap-1 ${
+                                isSelected
+                                  ? "bg-red-600 text-white shadow-sm shadow-red-600/30"
+                                  : "text-slate-300 hover:text-white hover:bg-white/5"
+                              }`}
+                            >
+                              <span className="font-mono">{src.quality}</span>
+                              {hasMixedQualityEngines && (
+                                <span
+                                  className={`text-[9px] font-mono px-1 rounded ${
+                                    isSelected
+                                      ? "bg-white/20 text-white"
+                                      : "bg-white/5 text-slate-400"
+                                  }`}
+                                >
+                                  {src.engineLabel}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
                       : RESOLUTION_PRESETS.map((preset) => (
                           <button
                             key={preset}

@@ -221,6 +221,9 @@ export type SiteEventType =
   | 'play_movie'
   | 'comment_post'
   | 'comment_delete'
+  | 'discussion_create'
+  | 'discussion_reply'
+  | 'discussion_delete'
   | 'rate'
   | 'search'
   | 'favorite_toggle'
@@ -298,6 +301,7 @@ export interface CommunityStatsSummary {
   eventsToday?: number;
   totalPlays?: number;
   totalCommentsPosted?: number;
+  totalDiscussions?: number;
   totalSearches?: number;
   totalLogins?: number;
   totalQuizOpens?: number;
@@ -309,6 +313,7 @@ export interface CommunityStatsSummary {
   eventBreakdown?: Array<{ type: string; count: number }>;
   dailyTrend?: DailyActivityPoint[];
   topWatched?: TopWatchedItem[];
+  realAccounts?: TrackedVisitorAccount[];
   recentAccounts?: TrackedVisitorAccount[];
   recentEvents?: SiteActivityEvent[];
 }

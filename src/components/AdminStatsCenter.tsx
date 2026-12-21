@@ -61,6 +61,9 @@ const EVENT_META: Record<
   play_movie: { label: "تشغيل فيلم", color: "text-rose-400", category: "play" },
   comment_post: { label: "نشر تعليق", color: "text-amber-300", category: "comments" },
   comment_delete: { label: "حذف تعليق", color: "text-red-300", category: "comments" },
+  discussion_create: { label: "موضوع نقاش جديد", color: "text-emerald-300", category: "discussions" },
+  discussion_reply: { label: "رد في نقاش", color: "text-teal-300", category: "discussions" },
+  discussion_delete: { label: "حذف نقاش/رد", color: "text-red-300", category: "discussions" },
   rate: { label: "تقييم عمل", color: "text-amber-400", category: "rate" },
   search: { label: "بحث", color: "text-purple-300", category: "search" },
   favorite_toggle: { label: "مفضلة", color: "text-pink-400", category: "browse" },
@@ -143,6 +146,9 @@ function getEventIcon(type: SiteEventType) {
       return <Play className="w-3.5 h-3.5 text-red-400 shrink-0 fill-current" />;
     case "comment_post":
     case "comment_delete":
+    case "discussion_create":
+    case "discussion_reply":
+    case "discussion_delete":
       return <MessageSquare className="w-3.5 h-3.5 text-amber-300 shrink-0" />;
     case "rate":
       return <Star className="w-3.5 h-3.5 text-amber-400 shrink-0 fill-current" />;
@@ -182,6 +188,12 @@ export default function AdminStatsCenter({
   const [eventQuery, setEventQuery] = useState("");
 
   const accounts = communityStats?.recentAccounts || [];
+  const realAccounts = useMemo(() => {
+    if (communityStats?.realAccounts && communityStats.realAccounts.length > 0) {
+      return communityStats.realAccounts;
+    }
+    return accounts.filter((a) => a.accountType === "google");
+  }, [communityStats?.realAccounts, accounts]);
   const events = communityStats?.recentEvents || [];
   const trend = communityStats?.dailyTrend || [];
   const breakdown = communityStats?.eventBreakdown || [];
@@ -484,6 +496,76 @@ export default function AdminStatsCenter({
         </div>
       </div>
 
+      {/* Real Google Accounts Directory Strip */}
+      <div className="bg-[#0D111A] border border-emerald-500/25 rounded-xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+              <Users className="w-4 h-4 text-emerald-400" />
+              <span>أسماء الحسابات الحقيقية المسجّلة ({realAccounts.length})</span>
+            </h3>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              اضغط على أي حساب لتصفية سجل الأحداث المباشر وعرض كل ما قام به في الموقع.
+            </p>
+          </div>
+          {eventQuery && (
+            <button
+              type="button"
+              onClick={() => setEventQuery("")}
+              className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-200 cursor-pointer"
+            >
+              عرض كل الحسابات
+            </button>
+          )}
+        </div>
+
+        {realAccounts.length === 0 ? (
+          <p className="py-5 text-center text-xs text-slate-400 border border-dashed border-white/10 rounded-lg">
+            لم يسجّل أي حساب Google دخوله بعد منذ تفعيل التتبع. بمجرد دخول الأعضاء بحساب Google ستظهر أسماؤهم الحقيقية وصورهم وبريدهم هنا فوراً.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {realAccounts.map((acc) => {
+              const displayName =
+                acc.accountName ||
+                (acc.accountEmail ? acc.accountEmail.split("@")[0] : "") ||
+                "عضو Google";
+              const filterToken = acc.accountEmail || acc.accountName || acc.visitorId;
+              const isActive = eventQuery === filterToken;
+              return (
+                <button
+                  key={`real-${acc.accountUid || acc.visitorId}`}
+                  type="button"
+                  onClick={() => setEventQuery(isActive ? "" : filterToken)}
+                  className={`p-3 rounded-xl border text-start transition-colors flex items-center gap-3 cursor-pointer ${
+                    isActive
+                      ? "bg-emerald-500/15 border-emerald-400/60"
+                      : "bg-[#07090E] border-white/10 hover:border-emerald-500/40"
+                  }`}
+                >
+                  <ActorAvatar
+                    photoURL={acc.accountPhoto}
+                    name={displayName}
+                    isGoogle={true}
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs sm:text-sm font-bold text-white truncate">
+                      {displayName}
+                    </p>
+                    <p className="text-[11px] font-mono text-slate-400 truncate" dir="ltr">
+                      {acc.accountEmail || acc.accountUid || acc.visitorId}
+                    </p>
+                    <p className="text-[10px] text-emerald-300/90 mt-0.5 tabular-nums font-mono">
+                      {acc.visitCount} زيارة · {acc.totalActions} حدث · {acc.playCount} تشغيل
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Accounts & Visitors Directory */}
       <div className="bg-[#0D111A] border border-white/10 rounded-xl overflow-hidden">
         <div className="p-5 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -652,6 +734,7 @@ export default function AdminStatsCenter({
                 { id: "auth", label: "دخول Google" },
                 { id: "visits", label: "زيارات" },
                 { id: "comments", label: "تعليقات" },
+                { id: "discussions", label: "مناقشات" },
                 { id: "rate", label: "تقييم" },
                 { id: "search", label: "بحث" },
                 { id: "browse", label: "تصفح" },
@@ -698,11 +781,18 @@ export default function AdminStatsCenter({
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-                        <span className="font-bold text-white truncate max-w-[180px]">
+                        <span className="font-bold text-white truncate max-w-[200px]">
                           {isGoogle
-                            ? ev.accountName || ev.accountEmail || "حساب Google"
+                            ? ev.accountName ||
+                              (ev.accountEmail ? ev.accountEmail.split("@")[0] : "") ||
+                              "حساب Google"
                             : `زائر · ${ev.visitorId.slice(0, 8)}`}
                         </span>
+                        {isGoogle && ev.accountEmail && (
+                          <span className="text-[10px] font-mono text-emerald-300/80 truncate max-w-[180px]" dir="ltr">
+                            {ev.accountEmail}
+                          </span>
+                        )}
                         <span aria-hidden="true" className="text-slate-600">
                           ·
                         </span>

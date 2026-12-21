@@ -15,6 +15,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './auth';
+import { getEffectiveMemberIdentity, hydrateCachedProfileFromCloud } from './memberProfile';
 
 // Validation Synchronicity constants matching firebase-blueprint.json & firestore.rules
 export const BLUEPRINT_ID_PATTERN = /^[a-zA-Z0-9_\-]+$/;
@@ -211,11 +212,19 @@ export async function ensureUserProfileDoc(user: User): Promise<CloudUserProfile
   const cloudQuizBest = clampInt(Number(data.quizBestPct || 0), 0, 100);
   const cloudQuizzesDone = clampInt(Number(data.quizzesCompleted || 0), 0, 1_000_000);
 
+  const cloudDisplayName =
+    typeof data.displayName === 'string' ? data.displayName.trim().slice(0, BLUEPRINT_MAX_DISPLAY_NAME) : '';
+  const cloudPhotoURL =
+    typeof data.photoURL === 'string' ? data.photoURL.trim().slice(0, BLUEPRINT_MAX_PHOTO_URL) : '';
+
+  const resolvedDisplayName = cloudDisplayName || displayName;
+  const resolvedPhotoURL = cloudPhotoURL || photoURL;
+
   const profile: CloudUserProfile = {
     uid: user.uid,
-    displayName: typeof data.displayName === 'string' ? data.displayName : displayName,
-    email: typeof data.email === 'string' ? data.email : email,
-    photoURL: typeof data.photoURL === 'string' ? data.photoURL : photoURL,
+    displayName: resolvedDisplayName,
+    email: typeof data.email === 'string' && data.email.trim() ? data.email : email,
+    photoURL: resolvedPhotoURL,
     phoneMode: typeof data.phoneMode === 'boolean' ? data.phoneMode : localPrefs.phoneMode,
     language: data.language === 'en' ? 'en' : 'ar',
     preferredPlayer: data.preferredPlayer === 'mega' ? 'mega' : 'drive',
@@ -234,19 +243,20 @@ export async function ensureUserProfileDoc(user: User): Promise<CloudUserProfile
         : undefined,
   };
 
-  if (
-    profile.quizBestPct > cloudQuizBest ||
-    profile.quizzesCompleted > cloudQuizzesDone ||
-    displayName !== profile.displayName ||
-    photoURL !== profile.photoURL
-  ) {
+  // Sync custom cloud identity into local cache (never overwrite custom values back to Google defaults)
+  hydrateCachedProfileFromCloud(user, cloudDisplayName, cloudPhotoURL);
+
+  const updates: Record<string, unknown> = {};
+  if (!cloudDisplayName && displayName) updates.displayName = displayName;
+  if (!cloudPhotoURL && photoURL) updates.photoURL = photoURL;
+  if (!data.email && email) updates.email = email;
+  if (profile.quizBestPct > cloudQuizBest) updates.quizBestPct = profile.quizBestPct;
+  if (profile.quizzesCompleted > cloudQuizzesDone) updates.quizzesCompleted = profile.quizzesCompleted;
+
+  if (Object.keys(updates).length > 0) {
     try {
       await updateDoc(userRef, {
-        displayName,
-        email,
-        photoURL,
-        quizBestPct: profile.quizBestPct,
-        quizzesCompleted: profile.quizzesCompleted,
+        ...updates,
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
@@ -707,9 +717,9 @@ export async function syncDetectiveLeaderboardToCloud(stats: {
   const docPath = `detectiveLeaderboard/${uid}`;
   const ref = doc(db, 'detectiveLeaderboard', uid);
 
-  const rawName = (user.displayName || user.email?.split('@')[0] || 'Detective').trim();
-  const displayName = (rawName || 'Detective').slice(0, 60);
-  const photoURL = (user.photoURL || '').trim().slice(0, BLUEPRINT_MAX_PHOTO_URL);
+  const identity = getEffectiveMemberIdentity(user, 'Detective');
+  const displayName = (identity.displayName || 'Detective').slice(0, 60);
+  const photoURL = (identity.photoURL || '').trim().slice(0, BLUEPRINT_MAX_PHOTO_URL);
 
   const localXp = clampInt(stats.totalXp, 0, 10_000_000);
   const localGames = clampInt(stats.gamesPlayed, 0, 1_000_000);

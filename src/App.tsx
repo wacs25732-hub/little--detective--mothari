@@ -14,6 +14,7 @@ import { exportUserStatsFile } from "./lib/exportStats";
 import { safeStorageGet, safeStorageGetJson, safeStorageSet, safeStorageSetJson } from "./lib/storage";
 import { getScreenPrefsSummary } from "./lib/screenPrefs";
 import { trackSiteEvent } from "./lib/activityTracker";
+import { useMemberIdentity } from "./lib/useMemberIdentity";
 import {
   Lock,
   X,
@@ -41,6 +42,7 @@ import {
   Users,
   Menu,
   Newspaper,
+  MessageSquare,
   Brain,
   Sparkles,
   Monitor,
@@ -68,6 +70,7 @@ const ProfileStatsChart = lazyWithRetry(() => import("./components/ProfileStatsC
 const WelcomeOnboardingModal = lazyWithRetry(() => import("./components/WelcomeOnboardingModal"));
 const AgasaAssistantModal = lazyWithRetry(() => import("./components/AgasaAssistantModal"));
 const ScreenSizeModal = lazyWithRetry(() => import("./components/ScreenSizeModal"));
+const MemberProfileEditor = lazyWithRetry(() => import("./components/MemberProfileEditor"));
 
 const ONBOARDING_STORAGE_KEY = "conan_onboarding_v1";
 const SESSION_INTRO_KEY = "conan_session_intro_seen_v1";
@@ -172,6 +175,7 @@ export default function App() {
     resetScreenPrefs,
   } = useAppContext();
   const { favorites, watched, watchLog, watchNotes, progressMap } = useLibrary();
+  const memberIdentity = useMemberIdentity(memberUser);
 
   const [activeTab, setActiveTab] = useState<DashboardTab>("all");
   const [showSiteIntro, setShowSiteIntro] = useState<boolean>(shouldShowSiteIntro);
@@ -445,6 +449,8 @@ export default function App() {
             ? "الشخصيات"
             : tab === "stats"
             ? "إحصائياتي"
+            : tab === "discussions"
+            ? "المناقشات"
             : "غرفة الأخبار",
         user: memberUser,
       });
@@ -621,6 +627,10 @@ export default function App() {
                   ? t(language, "navCharacters")
                   : activeTab === "stats"
                   ? t(language, "navStats")
+                  : activeTab === "discussions"
+                  ? language === "ar"
+                    ? "المناقشات"
+                    : "Discussions"
                   : t(language, "navNews")}
               </span>
             </div>
@@ -648,6 +658,7 @@ export default function App() {
                 { key: "specials", label: t(language, "navSpecials") },
                 { key: "characters", label: t(language, "navCharacters") },
                 { key: "stats", label: t(language, "navStats") },
+                { key: "discussions", label: language === "ar" ? "المناقشات" : "Discussions" },
                 { key: "news", label: t(language, "navNews") },
               ] as const
             ).map((navItem) => (
@@ -713,13 +724,13 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowMemberModal(true)}
-                  aria-label={memberUser.displayName || t(language, "memberAccount")}
+                  aria-label={memberIdentity.displayName || t(language, "memberAccount")}
                   className="w-10 h-10 rounded-full border border-white/15 bg-white/[0.06] inline-flex items-center justify-center overflow-hidden active:scale-90 transition-transform cursor-pointer"
                 >
-                  {memberUser.photoURL ? (
+                  {memberIdentity.photoURL ? (
                     <img
-                      src={memberUser.photoURL}
-                      alt={memberUser.displayName || "Member"}
+                      src={memberIdentity.photoURL}
+                      alt={memberIdentity.displayName || "Member"}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
@@ -863,13 +874,13 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowMemberModal(true)}
-                  title={memberUser.displayName || memberUser.email || t(language, "memberAccount")}
+                  title={memberIdentity.displayName || memberUser.email || t(language, "memberAccount")}
                   className="glass-btn inline-flex items-center gap-2 text-xs font-semibold text-white rounded-xl ps-1.5 pe-3 py-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {memberUser.photoURL ? (
+                  {memberIdentity.photoURL ? (
                     <img
-                      src={memberUser.photoURL}
-                      alt={memberUser.displayName || "Member"}
+                      src={memberIdentity.photoURL}
+                      alt={memberIdentity.displayName || "Member"}
                       referrerPolicy="no-referrer"
                       className="w-6 h-6 rounded-full object-cover shrink-0 border border-white/15"
                     />
@@ -882,7 +893,7 @@ export default function App() {
                     dir="auto"
                     className="hidden sm:inline-block max-w-[115px] xl:max-w-[165px] truncate leading-tight"
                   >
-                    {memberUser.displayName || memberUser.email?.split("@")[0]}
+                    {memberIdentity.displayName || memberUser.email?.split("@")[0]}
                   </span>
                 </button>
               ) : (
@@ -918,6 +929,7 @@ export default function App() {
                 { key: "specials", label: t(language, "navSpecials") },
                 { key: "characters", label: t(language, "navCharacters") },
                 { key: "stats", label: t(language, "navStats") },
+                { key: "discussions", label: language === "ar" ? "المناقشات" : "Discussions" },
                 { key: "news", label: t(language, "navNews") },
               ] as const
             ).map((navItem) => {
@@ -1199,11 +1211,11 @@ export default function App() {
               <X className="w-5 h-5" />
             </button>
 
-            <div className="flex items-center gap-3.5 mb-5">
-              {memberUser.photoURL ? (
+            <div className="flex items-center gap-3.5 mb-4">
+              {memberIdentity.photoURL ? (
                 <img
-                  src={memberUser.photoURL}
-                  alt={memberUser.displayName || "Member"}
+                  src={memberIdentity.photoURL}
+                  alt={memberIdentity.displayName || "Member"}
                   referrerPolicy="no-referrer"
                   className="w-12 h-12 rounded-full object-cover border border-white/15"
                 />
@@ -1214,11 +1226,25 @@ export default function App() {
               )}
               <div className="min-w-0">
                 <h2 className="text-base font-bold text-white truncate">
-                  {memberUser.displayName || t(language, "memberAccount")}
+                  {memberIdentity.displayName || t(language, "memberAccount")}
                 </h2>
                 <p className="text-xs text-slate-400 truncate font-mono">{memberUser.email}</p>
               </div>
             </div>
+
+            <Suspense fallback={null}>
+              <MemberProfileEditor
+                memberUser={memberUser}
+                language={language}
+                onSaved={() => {
+                  void recordVisitPing({
+                    accountType: "google",
+                    countVisit: false,
+                    user: memberUser,
+                  });
+                }}
+              />
+            </Suspense>
 
             <Suspense fallback={null}>
               <ProfileStatsChart
@@ -1272,7 +1298,7 @@ export default function App() {
                         watchLog,
                         progressMap,
                         watchNotes,
-                        userName: memberUser.displayName,
+                        userName: memberIdentity.displayName,
                         userEmail: memberUser.email,
                       });
                       setShowExportFormats(false);
@@ -1298,7 +1324,7 @@ export default function App() {
                         watchLog,
                         progressMap,
                         watchNotes,
-                        userName: memberUser.displayName,
+                        userName: memberIdentity.displayName,
                         userEmail: memberUser.email,
                       });
                       setShowExportFormats(false);
@@ -1559,6 +1585,7 @@ export default function App() {
                 mobileMoreOpen ||
                 activeTab === "specials" ||
                 activeTab === "news" ||
+                activeTab === "discussions" ||
                 activeTab === "stats"
                   ? "text-red-400 font-bold"
                   : "text-slate-400 hover:text-white"
@@ -1567,6 +1594,7 @@ export default function App() {
               {(mobileMoreOpen ||
                 activeTab === "specials" ||
                 activeTab === "news" ||
+                activeTab === "discussions" ||
                 activeTab === "stats") && (
                 <motion.span
                   layoutId="phoneBottomNavIndicator"
@@ -1621,10 +1649,10 @@ export default function App() {
                   }}
                   className="flex items-center gap-3 min-w-0 flex-1 text-start cursor-pointer"
                 >
-                  {memberUser.photoURL ? (
+                  {memberIdentity.photoURL ? (
                     <img
-                      src={memberUser.photoURL}
-                      alt={memberUser.displayName || "Member"}
+                      src={memberIdentity.photoURL}
+                      alt={memberIdentity.displayName || "Member"}
                       referrerPolicy="no-referrer"
                       className="w-10 h-10 rounded-full object-cover border border-white/15 shrink-0"
                     />
@@ -1635,7 +1663,7 @@ export default function App() {
                   )}
                   <div className="min-w-0 flex-1">
                     <div dir="auto" className="text-xs font-bold text-white truncate">
-                      {memberUser.displayName || memberUser.email}
+                      {memberIdentity.displayName || memberUser.email}
                     </div>
                     <div className="text-[11px] text-emerald-400">{t(language, "memberStatus")}</div>
                   </div>
@@ -1809,6 +1837,18 @@ export default function App() {
               >
                 <Sparkles className="w-4 h-4 text-red-400 shrink-0" />
                 <span className="truncate">{t(language, "navSpecials")}</span>
+              </button>
+
+              <button
+                type="button"
+                data-sfx="tab"
+                onClick={() => handleSelectTab("discussions")}
+                className={`glass-btn min-h-[48px] flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                  activeTab === "discussions" ? "glass-btn-active text-white" : "text-slate-200"
+                }`}
+              >
+                <MessageSquare className="w-4 h-4 text-red-400 shrink-0" />
+                <span className="truncate">{language === "ar" ? "المناقشات" : "Discussions"}</span>
               </button>
 
               <button

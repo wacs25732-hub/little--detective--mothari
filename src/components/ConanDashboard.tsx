@@ -12,6 +12,7 @@ import { lazyWithRetry } from "../lib/lazyWithRetry";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 import { User } from "firebase/auth";
+import { useMemberIdentity } from "../lib/useMemberIdentity";
 import TiltCard from "./TiltCard";
 import {
   Episode,
@@ -46,6 +47,7 @@ import NotificationSettingsSection from "./NotificationSettingsSection";
 import DetectiveQuoteSpotlight from "./DetectiveQuoteSpotlight";
 import ReleaseForecastSection from "./ReleaseForecastSection";
 import DesktopCommentsSection from "./DesktopCommentsSection";
+import CommunityDiscussionsSection from "./CommunityDiscussionsSection";
 import ConanWorksHub from "./ConanWorksHub";
 import { trackSiteEvent } from "../lib/activityTracker";
 import {
@@ -154,6 +156,7 @@ export type DashboardTab =
   | "specials"
   | "characters"
   | "stats"
+  | "discussions"
   | "news";
 
 interface ConanDashboardProps {
@@ -456,6 +459,7 @@ export default function ConanDashboard({
     clearFavorites,
     toggleWatched,
   } = useLibrary();
+  const memberIdentity = useMemberIdentity(memberUser);
   const watchedSet = useMemo(() => new Set(watched), [watched]);
   const noteCountsByEpisodeId = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -1107,6 +1111,7 @@ export default function ConanDashboard({
     [visibleEpisodes, watchedSet]
   );
   const showNewsSection = activeTab === "news";
+  const showDiscussionsSection = activeTab === "discussions";
 
   return (
     <div className="w-full">
@@ -2239,12 +2244,12 @@ export default function ConanDashboard({
               <span className="shrink-0 leading-normal">{t(language, "welcomeMember")}</span>
               <strong
                 dir="auto"
-                title={memberUser.displayName || memberUser.email || ""}
+                title={memberIdentity.displayName || memberUser.email || ""}
                 className={`text-white font-semibold tracking-wide truncate leading-normal ${
                   phoneMode ? "max-w-[210px]" : "max-w-[280px] md:max-w-md lg:max-w-lg"
                 }`}
               >
-                {memberUser.displayName || memberUser.email}
+                {memberIdentity.displayName || memberUser.email}
               </strong>
             </span>
             <span className="font-mono text-[11px] text-slate-500 whitespace-nowrap shrink-0 leading-normal">
@@ -2253,8 +2258,8 @@ export default function ConanDashboard({
           </div>
         )}
 
-        {/* Workspace Search, Filter & Language Toolbar (Hidden in News, Characters & Stats tabs) */}
-        {!showNewsSection && !showCharactersSection && !showStatsSection && (
+        {/* Workspace Search, Filter & Language Toolbar (Hidden in News, Characters, Stats & Discussions tabs) */}
+        {!showNewsSection && !showCharactersSection && !showStatsSection && !showDiscussionsSection && (
         <div
           className={`flex justify-between gap-3 pb-5 border-b border-white/10 ${
             phoneMode ? "flex-col items-stretch" : "flex-col lg:flex-row lg:items-center gap-4 pb-6"
@@ -2556,7 +2561,7 @@ export default function ConanDashboard({
         )}
 
         {/* Collapsible Season & Movie Progress Tracker */}
-        {!isPhoneHomeClean && !showNewsSection && !showCharactersSection && !showStatsSection && showProgressTracker && (
+        {!isPhoneHomeClean && !showNewsSection && !showCharactersSection && !showStatsSection && !showDiscussionsSection && showProgressTracker && (
           <Suspense fallback={null}>
             <SeasonMovieProgressTracker
               episodes={visibleEpisodes}
@@ -2635,6 +2640,17 @@ export default function ConanDashboard({
               }}
             />
           </Suspense>
+        )}
+
+        {/* Real Community Discussions Forum ("المناقشات") */}
+        {showDiscussionsSection && (
+          <CommunityDiscussionsSection
+            language={language}
+            memberUser={memberUser || null}
+            isMemberSigningIn={isMemberSigningIn}
+            isStaffAuthorized={canManage}
+            onSignInGoogle={onSignInGoogle || (() => {})}
+          />
         )}
 
         {/* Dedicated News Room View ("غرفة الأخبار") */}

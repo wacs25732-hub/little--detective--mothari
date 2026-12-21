@@ -828,6 +828,147 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DiscussionTopic": {
+      "title": "Discussion Topic",
+      "description": "Public zero-PII community discussion topic created by a verified member.",
+      "type": "object",
+      "properties": {
+        "topicId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document identifier for the discussion topic."
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the verified member who started the topic."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Public Google display name of the author."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional public avatar URL."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Discussion topic headline."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 3000,
+          "description": "Discussion topic main text body."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["general", "theory", "episode", "movie", "character"],
+          "maxLength": 20,
+          "description": "Discussion category."
+        },
+        "spoiler": {
+          "type": "boolean",
+          "description": "Whether the topic contains spoilers."
+        },
+        "replyCount": {
+          "type": "integer",
+          "description": "Number of replies posted on this topic."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-activity timestamp."
+        }
+      },
+      "required": [
+        "topicId",
+        "ownerId",
+        "displayName",
+        "photoURL",
+        "title",
+        "body",
+        "category",
+        "spoiler",
+        "replyCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DiscussionReply": {
+      "title": "Discussion Reply",
+      "description": "Public zero-PII reply inside a community discussion topic.",
+      "type": "object",
+      "properties": {
+        "replyId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document identifier for the reply."
+        },
+        "topicId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent discussion topic identifier."
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the verified member who authored the reply."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Public Google display name of the reply author."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional public avatar URL."
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500,
+          "description": "Reply text body."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "replyId",
+        "topicId",
+        "ownerId",
+        "displayName",
+        "photoURL",
+        "content",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -882,6 +1023,14 @@
     "/comments/{commentId}": {
       "schema": { "$ref": "#/entities/EpisodeComment" },
       "description": "Public zero-PII desktop-only community comments feed with verified-member creation and owner/staff moderation."
+    },
+    "/discussions/{topicId}": {
+      "schema": { "$ref": "#/entities/DiscussionTopic" },
+      "description": "Public zero-PII real community discussion topics created by verified members."
+    },
+    "/discussions/{topicId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/DiscussionReply" },
+      "description": "Public zero-PII replies under each community discussion topic."
     }
   }
 }
