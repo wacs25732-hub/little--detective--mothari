@@ -4834,6 +4834,323 @@ app.get("/api/moqtada/files", (_req, res) => {
   }
 });
 
+const MOQTADA_UPLOAD_TMP_DIR = path.join(MOQTADA_MEDIA_DIR, ".tmp_uploads");
+if (!fs.existsSync(MOQTADA_UPLOAD_TMP_DIR)) {
+  fs.mkdirSync(MOQTADA_UPLOAD_TMP_DIR, { recursive: true });
+}
+const MOQTADA_CHUNK_MAX_BYTES = 10 * 1024 * 1024; // 10 MB per chunk max
+const MOQTADA_DEFAULT_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MB chunks (safe behind proxy limits)
+
+function cleanupStaleMoqtadaTempUploads(): void {
+  try {
+    const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+    for (const entry of fs.readdirSync(MOQTADA_UPLOAD_TMP_DIR)) {
+      const fullPath = path.join(MOQTADA_UPLOAD_TMP_DIR, entry);
+      try {
+        const stat = fs.statSync(fullPath);
+        if (stat.mtimeMs < cutoff) {
+          fs.unlinkSync(fullPath);
+        }
+      } catch {
+        /* ignore stale file error */
+      }
+    }
+  } catch {
+    /* ignore dir scan error */
+  }
+}
+
+function resolveMoqtadaUploadExt(filename: string, rawContentType: string): string {
+  let ext = path.extname(filename).toLowerCase();
+  if (!ext || !MOQTADA_ALLOWED_EXT_MIME[ext]) {
+    const inferred = inferMoqtadaExtFromMime(rawContentType);
+    if (inferred && (!ext || ext === ".bin" || ext === ".dat")) {
+      ext = inferred;
+    } else if (!ext) {
+      ext = ".mp4";
+    }
+  }
+  return ext;
+}
+
+function registerMoqtadaServerVideo(params: {
+  id: string;
+  title: string;
+  originalName: string;
+  storedName: string;
+  mimeType: string;
+  sizeBytes: number;
+  episodeId: string;
+}) {
+  const createdAt = Date.now();
+  db.prepare(
+    "INSERT INTO moqtada_videos (id, title, originalName, storedName, mimeType, sizeBytes, sourceType, externalUrl, episodeId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).run(
+    params.id,
+    params.title,
+    params.originalName.slice(0, 200),
+    params.storedName,
+    params.mimeType,
+    params.sizeBytes,
+    "server",
+    "",
+    params.episodeId,
+    createdAt
+  );
+  return {
+    id: params.id,
+    title: params.title,
+    originalName: params.originalName.slice(0, 200),
+    mimeType: params.mimeType,
+    sizeBytes: params.sizeBytes,
+    sourceType: "server",
+    episodeId: params.episodeId,
+    createdAt,
+    streamUrl: `/api/moqtada/stream/${params.id}`,
+  };
+}
+
+app.post("/api/moqtada/upload/init", requireRole(["admin", "moderator"]), (req, res) => {
+  cleanupStaleMoqtadaTempUploads();
+  const rawName = String(req.body?.filename || "video.mp4").trim();
+  const rawContentType = String(req.body?.mimeType || "");
+  const totalSize = Number(req.body?.totalSize || 0);
+  const ext = resolveMoqtadaUploadExt(rawName, rawContentType);
+
+  if (!MOQTADA_ALLOWED_EXT_MIME[ext]) {
+    return res.status(400).json({
+      error: "Unsupported video format. Allowed: MP4, WebM, MOV, M4V, MKV, OGG, 3GP, AVI.",
+    });
+  }
+  if (!Number.isFinite(totalSize) || totalSize <= 0) {
+    return res.status(400).json({ error: "Invalid file size." });
+  }
+  if (totalSize > MOQTADA_MAX_FILE_BYTES) {
+    return res.status(413).json({ error: "Video exceeds 500 MB per-file storage limit." });
+  }
+
+  const rawTitle = String(req.body?.title || path.basename(rawName, ext)).trim().slice(0, 200);
+  const title = rawTitle || "moqtada video";
+  const episodeId = String(req.body?.episodeId || "").trim().slice(0, 120);
+  const mimeType = safeMoqtadaMime(ext, rawContentType);
+  const uploadId = `mqu_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
+  const partPath = path.join(MOQTADA_UPLOAD_TMP_DIR, `${uploadId}.part`);
+  const metaPath = path.join(MOQTADA_UPLOAD_TMP_DIR, `${uploadId}.meta.json`);
+
+  try {
+    fs.writeFileSync(partPath, Buffer.alloc(0));
+    fs.writeFileSync(
+      metaPath,
+      JSON.stringify({
+        uploadId,
+        filename: rawName.slice(0, 200),
+        title,
+        episodeId,
+        ext,
+        mimeType,
+        totalSize,
+        receivedBytes: 0,
+        nextIndex: 0,
+        createdAt: Date.now(),
+      })
+    );
+    res.json({
+      success: true,
+      uploadId,
+      chunkSize: MOQTADA_DEFAULT_CHUNK_BYTES,
+    });
+  } catch (err) {
+    console.error("moqtada upload init error:", err);
+    try {
+      if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
+      if (fs.existsSync(metaPath)) fs.unlinkSync(metaPath);
+    } catch {
+      /* ignore cleanup error */
+    }
+    res.status(500).json({ error: "Failed to initialize upload session." });
+  }
+});
+
+app.post("/api/moqtada/upload/chunk", requireRole(["admin", "moderator"]), (req, res) => {
+  req.setTimeout(0);
+  res.setTimeout(0);
+
+  const uploadId = String(req.query.uploadId || "").trim();
+  const chunkIndex = Number(req.query.index);
+  if (!/^mqu_\d+_[a-f0-9]{12}$/.test(uploadId)) {
+    return res.status(400).json({ error: "Invalid upload session id." });
+  }
+  if (!Number.isInteger(chunkIndex) || chunkIndex < 0) {
+    return res.status(400).json({ error: "Invalid chunk index." });
+  }
+
+  const partPath = path.join(MOQTADA_UPLOAD_TMP_DIR, `${uploadId}.part`);
+  const metaPath = path.join(MOQTADA_UPLOAD_TMP_DIR, `${uploadId}.meta.json`);
+  if (!fs.existsSync(partPath) || !fs.existsSync(metaPath)) {
+    return res.status(404).json({ error: "Upload session expired or not found." });
+  }
+
+  let meta: {
+    totalSize: number;
+    receivedBytes: number;
+    nextIndex: number;
+    [key: string]: unknown;
+  };
+  try {
+    meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+  } catch {
+    return res.status(500).json({ error: "Corrupted upload session metadata." });
+  }
+
+  if (chunkIndex < meta.nextIndex) {
+    // Idempotent duplicate retry — acknowledge cleanly
+    return res.json({ success: true, receivedBytes: meta.receivedBytes, nextIndex: meta.nextIndex });
+  }
+  if (chunkIndex !== meta.nextIndex) {
+    return res.status(409).json({ error: "Out-of-order chunk received.", expectedIndex: meta.nextIndex });
+  }
+
+  const contentLength = Number(req.headers["content-length"] || 0);
+  if (Number.isFinite(contentLength) && contentLength > MOQTADA_CHUNK_MAX_BYTES) {
+    return res.status(413).json({ error: "Chunk exceeds maximum allowed size." });
+  }
+
+  const chunks: Buffer[] = [];
+  let chunkBytes = 0;
+  let aborted = false;
+
+  req.on("data", (chunk: Buffer) => {
+    chunkBytes += chunk.length;
+    if (chunkBytes > MOQTADA_CHUNK_MAX_BYTES || meta.receivedBytes + chunkBytes > MOQTADA_MAX_FILE_BYTES) {
+      aborted = true;
+      if (!res.headersSent) {
+        res.status(413).json({ error: "Upload size limit exceeded." });
+      }
+      req.destroy();
+      return;
+    }
+    chunks.push(chunk);
+  });
+
+  req.on("error", () => {
+    aborted = true;
+    if (!res.headersSent) res.status(500).json({ error: "Chunk stream error." });
+  });
+
+  req.on("end", () => {
+    if (aborted) return;
+    if (chunkBytes === 0) {
+      return res.status(400).json({ error: "Empty chunk payload." });
+    }
+    try {
+      const payload = Buffer.concat(chunks);
+      fs.appendFileSync(partPath, payload);
+      meta.receivedBytes += payload.length;
+      meta.nextIndex = chunkIndex + 1;
+      fs.writeFileSync(metaPath, JSON.stringify(meta));
+      res.json({
+        success: true,
+        receivedBytes: meta.receivedBytes,
+        nextIndex: meta.nextIndex,
+      });
+    } catch (err) {
+      console.error("moqtada chunk write error:", err);
+      res.status(500).json({ error: "Failed to persist video chunk." });
+    }
+  });
+});
+
+app.post("/api/moqtada/upload/complete", requireRole(["admin", "moderator"]), (req, res) => {
+  const uploadId = String(req.body?.uploadId || "").trim();
+  if (!/^mqu_\d+_[a-f0-9]{12}$/.test(uploadId)) {
+    return res.status(400).json({ error: "Invalid upload session id." });
+  }
+
+  const partPath = path.join(MOQTADA_UPLOAD_TMP_DIR, `${uploadId}.part`);
+  const metaPath = path.join(MOQTADA_UPLOAD_TMP_DIR, `${uploadId}.meta.json`);
+  if (!fs.existsSync(partPath) || !fs.existsSync(metaPath)) {
+    return res.status(404).json({ error: "Upload session expired or not found." });
+  }
+
+  let meta: {
+    filename: string;
+    title: string;
+    episodeId: string;
+    ext: string;
+    mimeType: string;
+    totalSize: number;
+  };
+  try {
+    meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+  } catch {
+    return res.status(500).json({ error: "Corrupted upload session metadata." });
+  }
+
+  const cleanupTmp = () => {
+    try {
+      if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
+      if (fs.existsSync(metaPath)) fs.unlinkSync(metaPath);
+    } catch {
+      /* ignore cleanup error */
+    }
+  };
+
+  try {
+    const stat = fs.statSync(partPath);
+    if (stat.size <= 0) {
+      cleanupTmp();
+      return res.status(400).json({ error: "Uploaded file is empty." });
+    }
+    if (stat.size > MOQTADA_MAX_FILE_BYTES) {
+      cleanupTmp();
+      return res.status(413).json({ error: "Video exceeds 500 MB limit." });
+    }
+
+    const id = `mq_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
+    const ext = MOQTADA_ALLOWED_EXT_MIME[meta.ext] ? meta.ext : ".mp4";
+    const storedName = `${id}${ext}`;
+    const destPath = path.join(MOQTADA_MEDIA_DIR, storedName);
+
+    fs.renameSync(partPath, destPath);
+    try {
+      if (fs.existsSync(metaPath)) fs.unlinkSync(metaPath);
+    } catch {
+      /* ignore */
+    }
+
+    const file = registerMoqtadaServerVideo({
+      id,
+      title: meta.title || "moqtada video",
+      originalName: meta.filename || `video${ext}`,
+      storedName,
+      mimeType: safeMoqtadaMime(ext, meta.mimeType),
+      sizeBytes: stat.size,
+      episodeId: meta.episodeId || "",
+    });
+    res.json({ success: true, file });
+  } catch (err) {
+    cleanupTmp();
+    console.error("moqtada upload complete error:", err);
+    res.status(500).json({ error: "Failed to finalize uploaded video." });
+  }
+});
+
+app.delete("/api/moqtada/upload/:uploadId", requireRole(["admin", "moderator"]), (req, res) => {
+  const uploadId = String(req.params.uploadId || "").trim();
+  if (!/^mqu_\d+_[a-f0-9]{12}$/.test(uploadId)) {
+    return res.status(400).json({ error: "Invalid upload session id." });
+  }
+  for (const ext of [".part", ".meta.json"]) {
+    const target = path.join(MOQTADA_UPLOAD_TMP_DIR, `${uploadId}${ext}`);
+    try {
+      if (fs.existsSync(target)) fs.unlinkSync(target);
+    } catch {
+      /* ignore */
+    }
+  }
+  res.json({ success: true });
+});
+
 app.post("/api/moqtada/upload", requireRole(["admin", "moderator"]), (req, res) => {
   req.setTimeout(0);
   res.setTimeout(0);
@@ -4846,15 +5163,7 @@ app.post("/api/moqtada/upload", requireRole(["admin", "moderator"]), (req, res) 
     decodedName = rawName;
   }
   const rawContentType = String(req.headers["content-type"] || "");
-  let ext = path.extname(decodedName).toLowerCase();
-  if (!ext || !MOQTADA_ALLOWED_EXT_MIME[ext]) {
-    const inferred = inferMoqtadaExtFromMime(rawContentType);
-    if (inferred && (!ext || ext === ".bin" || ext === ".dat")) {
-      ext = inferred;
-    } else if (!ext) {
-      ext = ".mp4";
-    }
-  }
+  const ext = resolveMoqtadaUploadExt(decodedName, rawContentType);
   if (!MOQTADA_ALLOWED_EXT_MIME[ext]) {
     return res.status(400).json({
       error: "Unsupported video format. Allowed: MP4, WebM, MOV, M4V, MKV, OGG, 3GP, AVI.",
@@ -4899,8 +5208,8 @@ app.post("/api/moqtada/upload", requireRole(["admin", "moderator"]), (req, res) 
     }
   });
 
-  req.on("aborted", () => {
-    if (!aborted) {
+  req.on("close", () => {
+    if (!req.complete && !aborted) {
       aborted = true;
       writeStream.destroy();
       cleanupPartial();
@@ -4922,25 +5231,17 @@ app.post("/api/moqtada/upload", requireRole(["admin", "moderator"]), (req, res) 
       cleanupPartial();
       return res.status(400).json({ error: "Uploaded file is empty." });
     }
-    const createdAt = Date.now();
     try {
-      db.prepare(
-        "INSERT INTO moqtada_videos (id, title, originalName, storedName, mimeType, sizeBytes, sourceType, externalUrl, episodeId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      ).run(id, title, decodedName.slice(0, 200), storedName, mimeType, received, "server", "", episodeId, createdAt);
-      res.json({
-        success: true,
-        file: {
-          id,
-          title,
-          originalName: decodedName.slice(0, 200),
-          mimeType,
-          sizeBytes: received,
-          sourceType: "server",
-          episodeId,
-          createdAt,
-          streamUrl: `/api/moqtada/stream/${id}`,
-        },
+      const file = registerMoqtadaServerVideo({
+        id,
+        title,
+        originalName: decodedName.slice(0, 200),
+        storedName,
+        mimeType,
+        sizeBytes: received,
+        episodeId,
       });
+      res.json({ success: true, file });
     } catch (err) {
       cleanupPartial();
       console.error("moqtada db insert error:", err);
@@ -5019,11 +5320,28 @@ app.get("/api/moqtada/stream/:id", (req, res) => {
   const contentType = row.mimeType || "video/mp4";
   const rangeHeader = req.headers.range;
 
-  if (rangeHeader) {
-    const parts = rangeHeader.replace(/bytes=/, "").split("-");
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : Math.min(start + 4 * 1024 * 1024 - 1, fileSize - 1);
-    if (Number.isNaN(start) || start >= fileSize || end >= fileSize || start > end) {
+  if (rangeHeader && /^bytes=/i.test(rangeHeader)) {
+    const parts = rangeHeader.replace(/^bytes=/i, "").trim().split(",")[0].split("-");
+    const rawStart = parts[0].trim();
+    const rawEnd = (parts[1] || "").trim();
+
+    let start: number;
+    let end: number;
+    if (rawStart === "" && rawEnd !== "") {
+      // Suffix byte range (e.g. bytes=-500)
+      const suffix = parseInt(rawEnd, 10);
+      if (Number.isNaN(suffix) || suffix <= 0) {
+        res.writeHead(416, { "Content-Range": `bytes */${fileSize}` });
+        return res.end();
+      }
+      start = Math.max(0, fileSize - suffix);
+      end = fileSize - 1;
+    } else {
+      start = parseInt(rawStart, 10);
+      end = rawEnd ? parseInt(rawEnd, 10) : Math.min(start + 4 * 1024 * 1024 - 1, fileSize - 1);
+    }
+
+    if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start >= fileSize || end >= fileSize || start > end) {
       res.writeHead(416, { "Content-Range": `bytes */${fileSize}` });
       return res.end();
     }
@@ -5033,17 +5351,25 @@ app.get("/api/moqtada/stream/:id", (req, res) => {
       "Accept-Ranges": "bytes",
       "Content-Length": chunkSize,
       "Content-Type": contentType,
+      "Content-Disposition": "inline",
+      "X-Content-Type-Options": "nosniff",
       "Cache-Control": "public, max-age=3600",
     });
-    fs.createReadStream(filePath, { start, end }).pipe(res);
+    const stream = fs.createReadStream(filePath, { start, end });
+    req.on("close", () => stream.destroy());
+    stream.pipe(res);
   } else {
     res.writeHead(200, {
       "Content-Length": fileSize,
       "Accept-Ranges": "bytes",
       "Content-Type": contentType,
+      "Content-Disposition": "inline",
+      "X-Content-Type-Options": "nosniff",
       "Cache-Control": "public, max-age=3600",
     });
-    fs.createReadStream(filePath).pipe(res);
+    const stream = fs.createReadStream(filePath);
+    req.on("close", () => stream.destroy());
+    stream.pipe(res);
   }
 });
 

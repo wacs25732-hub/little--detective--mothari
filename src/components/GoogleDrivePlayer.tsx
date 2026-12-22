@@ -353,6 +353,15 @@ export default function GoogleDrivePlayer({
     return hasDrive ? "drive" : hasMega ? "mega" : "moqtada";
   });
 
+  // Automatically switch followers to moqtada whenever an episode has a moderator-uploaded
+  // Moqtada video and no Drive/MEGA source (even if browser previously preferred Drive).
+  useEffect(() => {
+    if (hasMoqtadaMatch && !hasAnySource && playerEngine !== "moqtada") {
+      setPlayerEngine("moqtada");
+      setIsLoadingFrame(false);
+    }
+  }, [hasMoqtadaMatch, hasAnySource, playerEngine]);
+
   const engineSources = useMemo(
     () => (playerEngine === "mega" ? megaSources : [...driveSources, ...directSources]),
     [playerEngine, megaSources, driveSources, directSources]

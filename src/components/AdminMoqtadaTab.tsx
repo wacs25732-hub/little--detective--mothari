@@ -62,9 +62,15 @@ export default function AdminMoqtadaTab({
   const [isDragging, setIsDragging] = useState(false);
 
   const [importMode, setImportMode] = useState<"file" | "url" | "batch">("file");
+  const hasServerAccess = hasMoqtadaServerWriteAccess();
   const [deviceStorageTarget, setDeviceStorageTarget] = useState<"server" | "local">(() =>
-    hasMoqtadaServerWriteAccess() ? "server" : "local"
+    hasServerAccess ? "server" : "local"
   );
+  useEffect(() => {
+    if (hasMoqtadaServerWriteAccess()) {
+      setDeviceStorageTarget("server");
+    }
+  }, [hasServerAccess]);
   const [deviceAutoMatch, setDeviceAutoMatch] = useState(true);
   const [deviceAutoCreate, setDeviceAutoCreate] = useState(true);
   const [targetMode, setTargetMode] = useState<"existing" | "new">("existing");
@@ -92,6 +98,8 @@ export default function AdminMoqtadaTab({
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [previewItem, setPreviewItem] = useState<MoqtadaVideoItem | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string>("");
+  const [previewError, setPreviewError] = useState<string>("");
+  const previewMp4RetriedRef = useRef<boolean>(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editEpisodeId, setEditEpisodeId] = useState("");
@@ -156,10 +164,12 @@ export default function AdminMoqtadaTab({
     void loadFiles();
   }, [loadFiles]);
 
-  // Resolve blob URL if previewing a local IndexedDB video
+  // Resolve blob URL if previewing a local IndexedDB / session video
   useEffect(() => {
     let cancelled = false;
     let createdBlob: string | null = null;
+    previewMp4RetriedRef.current = false;
+    setPreviewError("");
     if (!previewItem) {
       setPreviewSrc("");
       return;
@@ -175,6 +185,7 @@ export default function AdminMoqtadaTab({
           setPreviewSrc(url);
         } else {
           setPreviewSrc("");
+          setPreviewError("تعذر قراءة الملف المحلي من ذاكرة المتصفح. أعد اختيار الفيديو من جهازك.");
         }
       });
     } else {
@@ -287,14 +298,19 @@ export default function AdminMoqtadaTab({
       return;
     }
 
-    const useServer = deviceStorageTarget === "server" && hasMoqtadaServerWriteAccess();
-    if (deviceStorageTarget === "server" && !hasMoqtadaServerWriteAccess()) {
-      showToast("صلاحية السيرفر غير متوفرة حالياً — سيتم استيراد الفيديو وحفظه على جهازك فوراً.");
+    const useServer = deviceStorageTarget === "server";
+    if (useServer && !hasMoqtadaServerWriteAccess()) {
+      showToast(
+        "جلسة السيرفر غير متصلة — يرجى إعادة تسجيل الدخول لغرفة المشرفين/الإدارة حتى تظهر الحلقة للمتابعين.",
+        "error"
+      );
+      return;
     }
 
     setIsUploading(true);
     setUploadPct(0);
-    let successCount = 0;
+    let serverSuccessCount = 0;
+    let localSuccessCount = 0;
 
     try {
       const manualTargetId = await ensureTargetEpisodeId(
@@ -363,32 +379,43 @@ export default function AdminMoqtadaTab({
             (pct) => setUploadPct(pct)
           );
           if (res.ok) {
-            successCount += 1;
+            serverSuccessCount += 1;
             continue;
           }
           if ("status" in res && (res.status === 401 || res.status === 403)) {
-            await saveLocalMoqtadaFile(file, { title: titleForFile, episodeId: targetEpId });
-            successCount += 1;
-            continue;
+            showToast(
+              "انتهت صلاحية جلسة المشرف — أعد تسجيل الدخول لغرفة المشرفين ثم أعد الرفع لتظهر الحلقة للمتابعين.",
+              "error"
+            );
+            break;
           }
           showToast(
-            "error" in res ? res.error : `تعذر رفع الملف ${file.name}`,
+            "error" in res ? res.error : `تعذر رفع الملف ${file.name} إلى السيرفر.`,
             "error"
           );
         } else {
           setUploadPct(45);
           await saveLocalMoqtadaFile(file, { title: titleForFile, episodeId: targetEpId });
           setUploadPct(100);
-          successCount += 1;
+          localSuccessCount += 1;
         }
       }
 
-      if (successCount > 0) {
+      if (serverSuccessCount > 0) {
         showToast(
-          successCount === 1
-            ? `تم استيراد الحلقة إلى مشغّل moqtada (${useServer ? "تخزين السيرفر" : "تخزين الجهاز المحلي"}) بنجاح!`
-            : `تم استيراد ${successCount} حلقات من جهازك إلى مشغّل moqtada بنجاح!`
+          serverSuccessCount === 1
+            ? "تم رفع الحلقة إلى السيرفر وربطها بمشغّل moqtada — متاحة الآن لجميع المتابعين!"
+            : `تم رفع ${serverSuccessCount} حلقات إلى السيرفر — متاحة الآن لجميع المتابعين!`
         );
+      } else if (localSuccessCount > 0) {
+        showToast(
+          localSuccessCount === 1
+            ? "تم الحفظ على هذا الجهاز فقط (لن يظهر للمتابعين إلا بعد الرفع لتخزين السيرفر)."
+            : `تم حفظ ${localSuccessCount} ملفات على هذا الجهاز فقط.`
+        );
+      }
+
+      if (serverSuccessCount > 0 || localSuccessCount > 0) {
         setCustomTitle("");
         onClearPreselected?.();
         await loadFiles();
@@ -624,14 +651,23 @@ export default function AdminMoqtadaTab({
               <Film className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+              <h2 className="text-base font-extrabold text-white flex flex-wrap items-center gap-2">
                 <span>إدارة حلقات مشغّل moqtada</span>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-                  HTTP Range Stream
+                  Chunked Upload · Range Stream
+                </span>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                    hasServerAccess
+                      ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
+                      : "bg-red-500/15 border-red-400/40 text-red-300"
+                  }`}
+                >
+                  {hasServerAccess ? "متصل بالسيرفر — يظهر للمتابعين" : "جلسة السيرفر غير متصلة"}
                 </span>
               </h2>
               <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
-                ارفع ملفات الفيديو مباشرة إلى تخزين الخادم أو استورد روابط/قوائم M3U/JSON واربطها بأي حلقة أو فيلم لتعمل تلقائياً عند اختيار مشغّل <strong className="text-emerald-300">moqtada</strong>.
+                ارفع ملفات الفيديو مباشرة إلى تخزين السيرفر (مُقسّمة تلقائياً لتنجح حتى 500 ميجابايت) أو استورد روابط/قوائم M3U/JSON واربطها بأي حلقة أو فيلم لتظهر وتعمل تلقائياً لجميع المتابعين عبر مشغّل <strong className="text-emerald-300">moqtada</strong>.
               </p>
             </div>
           </div>
@@ -1325,12 +1361,57 @@ export default function AdminMoqtadaTab({
               </button>
             </div>
             <div className="aspect-video bg-black">
-              {previewSrc ? (
+              {previewError ? (
+                <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center gap-3 text-xs text-slate-200">
+                  <p className="max-w-md font-bold">{previewError}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      previewMp4RetriedRef.current = false;
+                      setPreviewError("");
+                      if (previewItem.streamUrl.startsWith("moqtada-idb://")) {
+                        void getLocalMoqtadaBlobUrl(previewItem.id).then((url) => {
+                          if (url) setPreviewSrc(url);
+                          else setPreviewError("تعذر إعادة قراءة الملف المحلي من المتصفح.");
+                        });
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                  >
+                    إعادة المحاولة
+                  </button>
+                </div>
+              ) : previewSrc ? (
                 <video
+                  key={previewSrc}
                   src={previewSrc}
                   controls
                   autoPlay
                   playsInline
+                  preload={previewSrc.startsWith("blob:") ? "auto" : "metadata"}
+                  onError={() => {
+                    if (
+                      previewItem.streamUrl.startsWith("moqtada-idb://") &&
+                      !previewMp4RetriedRef.current
+                    ) {
+                      previewMp4RetriedRef.current = true;
+                      void getLocalMoqtadaBlobUrl(previewItem.id, {
+                        forceMime: "video/mp4",
+                      }).then((fallbackUrl) => {
+                        if (fallbackUrl) {
+                          setPreviewSrc(fallbackUrl);
+                        } else {
+                          setPreviewError(
+                            "المتصفح لا يدعم ترميز هذا الفيديو أو الصوت (يفضّل MP4 بترميز H.264/AAC)."
+                          );
+                        }
+                      });
+                      return;
+                    }
+                    setPreviewError(
+                      "تعذر تشغيل الفيديو مباشرة في المتصفح (يفضّل MP4 بترميز H.264/AAC)."
+                    );
+                  }}
                   className="w-full h-full object-contain bg-black"
                 />
               ) : (

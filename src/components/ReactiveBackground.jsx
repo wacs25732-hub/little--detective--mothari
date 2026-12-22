@@ -4,7 +4,7 @@ import { createDetectiveBackgroundEngine } from "../lib/detectiveBackgroundEngin
 const QURANIC_DUA_LANES = [
   {
     top: "12%",
-    speed: 48,
+    duration: "28s",
     direction: "left",
     sizeClass: "text-xl sm:text-2xl lg:text-3xl",
     soft: false,
@@ -16,7 +16,7 @@ const QURANIC_DUA_LANES = [
   },
   {
     top: "31%",
-    speed: 38,
+    duration: "36s",
     direction: "right",
     sizeClass: "text-lg sm:text-xl lg:text-2xl",
     soft: true,
@@ -28,7 +28,7 @@ const QURANIC_DUA_LANES = [
   },
   {
     top: "51%",
-    speed: 44,
+    duration: "32s",
     direction: "left",
     sizeClass: "text-xl sm:text-2xl lg:text-3xl",
     soft: false,
@@ -39,7 +39,7 @@ const QURANIC_DUA_LANES = [
   },
   {
     top: "71%",
-    speed: 36,
+    duration: "40s",
     direction: "right",
     sizeClass: "text-lg sm:text-xl lg:text-2xl",
     soft: true,
@@ -50,7 +50,7 @@ const QURANIC_DUA_LANES = [
   },
   {
     top: "89%",
-    speed: 46,
+    duration: "30s",
     direction: "left",
     sizeClass: "text-lg sm:text-xl lg:text-2xl",
     soft: false,
@@ -79,7 +79,6 @@ const TAB_CHARACTER_ART = {
 export default function ReactiveBackground({ activeTab, phoneMode = false }) {
   const canvasRef = useRef(null);
   const engineRef = useRef(null);
-  const trackRefs = useRef([]);
   const activeCharacterBackdrop = TAB_CHARACTER_ART[activeTab] || TAB_CHARACTER_ART.all;
 
   useEffect(() => {
@@ -101,51 +100,10 @@ export default function ReactiveBackground({ activeTab, phoneMode = false }) {
     }
   }, [activeTab, phoneMode]);
 
-  useEffect(() => {
-    const offsets = QURANIC_DUA_LANES.map((lane) => (lane.direction === "right" ? -600 : 0));
-    let rafId = 0;
-    let lastTime = performance.now();
-
-    const step = (now) => {
-      const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
-      lastTime = now;
-
-      for (let i = 0; i < QURANIC_DUA_LANES.length; i += 1) {
-        const el = trackRefs.current[i];
-        if (!el) continue;
-        const halfWidth = el.scrollWidth / 2;
-        if (halfWidth <= 0) continue;
-
-        const lane = QURANIC_DUA_LANES[i];
-        let next = offsets[i];
-
-        if (lane.direction === "right") {
-          next += lane.speed * dt;
-          if (next >= 0) next -= halfWidth;
-          if (next < -halfWidth) next = -halfWidth + (next % halfWidth);
-        } else {
-          next -= lane.speed * dt;
-          if (next <= -halfWidth) next += halfWidth;
-          if (next > 0) next -= halfWidth;
-        }
-
-        offsets[i] = next;
-        el.style.transform = `translate3d(${next.toFixed(1)}px, 0, 0)`;
-      }
-
-      rafId = window.requestAnimationFrame(step);
-    };
-
-    rafId = window.requestAnimationFrame(step);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-    };
-  }, []);
-
   return (
     <div
       className="fixed inset-0 z-0 pointer-events-none overflow-hidden select-none"
-      style={{ contain: "strict" }}
+      style={{ contain: "layout paint" }}
       aria-hidden="true"
     >
       {/* Blended Detective Conan Key Artwork Backdrop */}
@@ -198,7 +156,7 @@ export default function ReactiveBackground({ activeTab, phoneMode = false }) {
       {/* JavaScript Canvas 2D Layer: Radar Sweep, Forensic Grid, Clue Threads, Floating Tools & Ripples */}
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Smooth Continuously Scrolling Quranic Supplications in Background */}
+      {/* Smooth GPU-Composited Scrolling Quranic Supplications in Background (zero JS per frame) */}
       <div className="quran-bg-layer" aria-hidden="true">
         {QURANIC_DUA_LANES.map((lane, laneIdx) => (
           <div
@@ -207,10 +165,10 @@ export default function ReactiveBackground({ activeTab, phoneMode = false }) {
             style={{ top: lane.top }}
           >
             <div
-              ref={(el) => {
-                trackRefs.current[laneIdx] = el;
-              }}
-              className="quran-bg-track"
+              className={`quran-bg-track ${
+                lane.direction === "right" ? "quran-bg-track-right" : "quran-bg-track-left"
+              }`}
+              style={{ animationDuration: lane.duration }}
             >
               {[0, 1].map((dupIdx) => (
                 <div key={`dup-${laneIdx}-${dupIdx}`} className="inline-flex items-center shrink-0">

@@ -2226,10 +2226,35 @@ export default function ConanDashboard({
         </section>
       )}
 
+      {/* Full-bleed Movies Tab Backdrop using the two uploaded Conan movie posters */}
+      {activeTab === "movies" && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-0 pointer-events-none overflow-hidden select-none"
+        >
+          <div className="absolute inset-0 grid grid-cols-1 md:grid-cols-2">
+            <img
+              src="/assets/aistudio/image_901b8024.png"
+              alt=""
+              className="w-full h-full object-cover object-top opacity-35"
+              loading="eager"
+            />
+            <img
+              src="/assets/aistudio/image_11a6cccc.png"
+              alt=""
+              className="hidden md:block w-full h-full object-cover object-center opacity-35"
+              loading="eager"
+            />
+          </div>
+          <div className="absolute inset-0 bg-gradient-to-b from-[#070A12]/80 via-[#070A12]/72 to-[#070A12]/92" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_20%,rgba(7,10,18,0.82)_100%)]" />
+        </div>
+      )}
+
       {/* Main Content Container */}
       <div
         key={activeTab}
-        className={`section-enter max-w-6xl mx-auto ${
+        className={`relative z-10 section-enter max-w-6xl mx-auto ${
           phoneMode ? "px-3.5 py-6 space-y-8" : "px-4 sm:px-8 py-10 space-y-12"
         }`}
       >
@@ -3143,13 +3168,43 @@ export default function ConanDashboard({
 
         {/* Section 1: Detective Conan Movies */}
         {showMoviesSection && (
-          <section>
+          <section
+            className={
+              activeTab === "movies"
+                ? ""
+                : "relative overflow-hidden rounded-3xl border border-white/10 p-4 sm:p-6"
+            }
+          >
+            {activeTab !== "movies" && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 pointer-events-none overflow-hidden select-none z-0"
+              >
+                <div className="absolute inset-0 grid grid-cols-1 sm:grid-cols-2">
+                  <img
+                    src="/assets/aistudio/image_901b8024.png"
+                    alt=""
+                    className="w-full h-full object-cover object-top opacity-28"
+                    loading="lazy"
+                  />
+                  <img
+                    src="/assets/aistudio/image_11a6cccc.png"
+                    alt=""
+                    className="hidden sm:block w-full h-full object-cover object-center opacity-28"
+                    loading="lazy"
+                  />
+                </div>
+                <div className="absolute inset-0 bg-gradient-to-b from-[#070A12]/80 via-[#070A12]/72 to-[#070A12]/90" />
+              </div>
+            )}
+
+            <div className="relative z-10">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-6">
               <div>
                 <h2 className="text-2xl font-bold text-white">
                   {t(language, "featuredMoviesTitle")}
                 </h2>
-                <p className="text-sm text-slate-400 mt-1">
+                <p className="text-sm text-slate-300 mt-1">
                   {t(language, "featuredMoviesSubtitle")}
                 </p>
               </div>
@@ -3492,6 +3547,7 @@ export default function ConanDashboard({
                 })}
               </div>
             )}
+            </div>
           </section>
         )}
 

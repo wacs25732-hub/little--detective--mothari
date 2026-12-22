@@ -1296,31 +1296,36 @@ export default function AdminPanel({
 
       if (moqtadaDeviceFile && targetEpId) {
         setMoqtadaDeviceUploadPct(5);
-        const wantServer = moqtadaDeviceTarget === "server" && hasMoqtadaServerWriteAccess();
+        const wantServer = moqtadaDeviceTarget === "server";
         let importedOk = false;
         if (wantServer) {
-          const uploadRes = await uploadFileToMoqtadaServer(
-            moqtadaDeviceFile,
-            { title: episodeData.title, episodeId: targetEpId },
-            (pct) => setMoqtadaDeviceUploadPct(pct)
-          );
-          if (uploadRes.ok) {
-            importedOk = true;
-            showToast("تم رفع الفيديو من جهازك وربطه بمشغّل moqtada بنجاح!");
-          } else if ("status" in uploadRes && (uploadRes.status === 401 || uploadRes.status === 403)) {
-            await saveLocalMoqtadaFile(moqtadaDeviceFile, {
-              title: episodeData.title,
-              episodeId: targetEpId,
-            });
-            importedOk = true;
-            showToast("تم حفظ الفيديو من جهازك في مشغّل moqtada المحلي.");
-          } else {
+          if (!hasMoqtadaServerWriteAccess()) {
             showToast(
-              "error" in uploadRes
-                ? uploadRes.error
-                : "تم حفظ الحلقة لكن تعذر رفع الفيديو إلى السيرفر.",
+              "تم حفظ الحلقة لكن جلسة السيرفر غير متصلة — أعد تسجيل الدخول وارفع الفيديو من تبويب «مشغّل moqtada» ليظهر للمتابعين.",
               "error"
             );
+          } else {
+            const uploadRes = await uploadFileToMoqtadaServer(
+              moqtadaDeviceFile,
+              { title: episodeData.title, episodeId: targetEpId },
+              (pct) => setMoqtadaDeviceUploadPct(pct)
+            );
+            if (uploadRes.ok) {
+              importedOk = true;
+              showToast("تم رفع الفيديو إلى السيرفر وربطه بمشغّل moqtada — متاح الآن للمتابعين!");
+            } else if ("status" in uploadRes && (uploadRes.status === 401 || uploadRes.status === 403)) {
+              showToast(
+                "تم حفظ الحلقة لكن انتهت جلسة المشرف — أعد تسجيل الدخول لرفع الفيديو إلى السيرفر.",
+                "error"
+              );
+            } else {
+              showToast(
+                "error" in uploadRes
+                  ? uploadRes.error
+                  : "تم حفظ الحلقة لكن تعذر رفع الفيديو إلى السيرفر.",
+                "error"
+              );
+            }
           }
         } else {
           setMoqtadaDeviceUploadPct(60);
@@ -1330,7 +1335,7 @@ export default function AdminPanel({
           });
           setMoqtadaDeviceUploadPct(100);
           importedOk = true;
-          showToast("تم استيراد الفيديو من جهازك وربطه بمشغّل moqtada!");
+          showToast("تم حفظ الفيديو على جهازك الحالي فقط (لن يظهر للمتابعين).");
         }
         if (importedOk) {
           window.dispatchEvent(new Event("moqtada-library-updated"));

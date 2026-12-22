@@ -375,7 +375,7 @@ export function createDetectiveBackgroundEngine(canvas, initialOptions = {}) {
 
   let width = window.innerWidth || 1440;
   let height = window.innerHeight || 900;
-  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let dpr = Math.min(window.devicePixelRatio || 1, 1.25);
 
   let targetX = width * 0.5;
   let targetY = height * 0.34;
@@ -412,7 +412,7 @@ export function createDetectiveBackgroundEngine(canvas, initialOptions = {}) {
   function resize() {
     width = window.innerWidth || 1440;
     height = window.innerHeight || 900;
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = Math.min(window.devicePixelRatio || 1, 1.25);
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
     canvas.style.width = `${width}px`;
@@ -484,7 +484,7 @@ export function createDetectiveBackgroundEngine(canvas, initialOptions = {}) {
     ctx.fillRect(0, Math.max(0, height - 420), width, 420);
 
     // 3. Forensic coordinate dot grid with subtle parallax
-    const gridGap = compact ? 38 : 34;
+    const gridGap = compact ? 56 : 50;
     const gridOffX = ((-normX * 20) % gridGap + gridGap) % gridGap;
     const gridOffY = (((-normY * 20 - scrollShift * 0.2) % gridGap) + gridGap) % gridGap;
     ctx.fillStyle = rgba(activeColors.pulse, compact ? 0.045 : 0.055);
@@ -686,11 +686,14 @@ export function createDetectiveBackgroundEngine(canvas, initialOptions = {}) {
 
   function loop(now) {
     if (destroyed) return;
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-    lastTime = now;
+    const elapsedMs = now - lastTime;
+    if (elapsedMs >= 30) {
+      const dt = Math.min(0.05, Math.max(0.001, elapsedMs / 1000));
+      lastTime = now;
 
-    if (!document.hidden) {
-      drawFrame(dt);
+      if (!document.hidden) {
+        drawFrame(dt);
+      }
     }
 
     if (!reducedMotion) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { ArrowLeft, ArrowRight, Clapperboard, FileSearch, Sparkles, Tv } from "lucide-react";
 import { Language } from "../lib/i18n";
@@ -64,10 +64,12 @@ export default function SiteIntroSplash({
 }: SiteIntroSplashProps) {
   const isAr = language === "ar";
   const finishedRef = useRef(false);
+  const [isExiting, setIsExiting] = useState(false);
 
   const handleDismiss = (withSound: boolean) => {
     if (finishedRef.current) return;
     finishedRef.current = true;
+    setIsExiting(true);
     if (withSound) {
       playConanChime();
     }
@@ -117,13 +119,15 @@ export default function SiteIntroSplash({
       key="site-intro-splash"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0, scale: 1.04, filter: "blur(8px)" }}
-      transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+      exit={{ opacity: 0, scale: 1.02 }}
+      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
       dir={isAr ? "rtl" : "ltr"}
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-[220] bg-[#06080D] text-white flex flex-col items-center justify-center p-5 overflow-hidden select-none"
+      className={`fixed inset-0 z-[220] bg-[#06080D] text-white flex flex-col items-center justify-center p-5 overflow-hidden select-none ${
+        isExiting ? "pointer-events-none" : ""
+      }`}
     >
       {/* Atmospheric Noir-Crimson Spotlight & Animated Blueprint Grid */}
       <motion.div
@@ -219,7 +223,7 @@ export default function SiteIntroSplash({
         <motion.div
           initial={{ opacity: 0, scale: 0.78 }}
           animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.94, filter: "blur(6px)" }}
+          exit={{ opacity: 0, scale: 0.96 }}
           transition={{
             opacity: { duration: 0.75, ease: "easeOut" },
             scale: { type: "spring", stiffness: 165, damping: 20, mass: 0.9 },

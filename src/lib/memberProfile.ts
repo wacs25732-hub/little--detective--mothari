@@ -134,9 +134,18 @@ export function hydrateCachedProfileFromCloud(
   const isCustomPhoto = Boolean(cleanCloudPhoto && cleanCloudPhoto !== googlePhoto);
 
   if (isCustomName || isCustomPhoto) {
+    const nextDisplayName = isCustomName ? cleanCloudName : undefined;
+    const nextPhotoURL = isCustomPhoto ? cleanCloudPhoto : undefined;
+    const existing = getCachedMemberProfile(user.uid);
+    if (
+      existing?.displayName === nextDisplayName &&
+      existing?.photoURL === nextPhotoURL
+    ) {
+      return;
+    }
     setCachedMemberProfile(user.uid, {
-      displayName: isCustomName ? cleanCloudName : undefined,
-      photoURL: isCustomPhoto ? cleanCloudPhoto : undefined,
+      displayName: nextDisplayName,
+      photoURL: nextPhotoURL,
       updatedAt: Date.now(),
     });
     emitMemberProfileUpdated(user.uid);

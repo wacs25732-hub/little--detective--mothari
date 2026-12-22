@@ -6,6 +6,11 @@ import {
   HardDrive,
   Server,
   Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Minimize,
   Trash2,
   Subtitles,
   Camera,
@@ -64,16 +69,39 @@ export default function MoqtadaPlayerPanel({
   phoneMode,
 }: MoqtadaPlayerPanelProps) {
   const isAr = language === "ar";
+  const isArRef = useRef(isAr);
+  useEffect(() => {
+    isArRef.current = isAr;
+  }, [isAr]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const playerContainerRef = useRef<HTMLDivElement | null>(null);
+  const hideControlsTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const subInputRef = useRef<HTMLInputElement | null>(null);
   const batchInputRef = useRef<HTMLInputElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const subtitleUrlRef = useRef<string | null>(null);
+  const mp4MimeRetriedRef = useRef<boolean>(false);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [bufferedPct, setBufferedPct] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
 
   const [items, setItems] = useState<MoqtadaVideoItem[]>([]);
   const [selectedItem, setSelectedItem] = useState<MoqtadaVideoItem | null>(null);
+  const selectedItemRef = useRef<MoqtadaVideoItem | null>(null);
+  useEffect(() => {
+    selectedItemRef.current = selectedItem;
+  }, [selectedItem]);
   const [playableSrc, setPlayableSrc] = useState<string>("");
+  const [isResolvingSrc, setIsResolvingSrc] = useState<boolean>(false);
+  const [videoReloadKey, setVideoReloadKey] = useState<number>(0);
+  const [videoError, setVideoError] = useState<string>("");
   const [subtitleUrl, setSubtitleUrl] = useState<string>("");
   const [subtitleName, setSubtitleName] = useState<string>("");
 
@@ -127,7 +155,7 @@ export default function MoqtadaPlayerPanel({
     const handleUpdated = () => {
       void refreshLibrary().then((all) => {
         const matched = all.find((x) => x.episodeId && x.episodeId === episodeId);
-        if (matched && !selectedItem) {
+        if (matched && (!selectedItemRef.current || selectedItemRef.current.id !== matched.id)) {
           setSelectedItem(matched);
           setShowImporterDrawer(false);
         }
@@ -135,9 +163,9 @@ export default function MoqtadaPlayerPanel({
     };
     window.addEventListener("moqtada-library-updated", handleUpdated);
     return () => window.removeEventListener("moqtada-library-updated", handleUpdated);
-  }, [episodeId, refreshLibrary, selectedItem]);
+  }, [episodeId, refreshLibrary]);
 
-  // Resolve playable URL whenever selectedItem changes
+  // Resolve playable URL whenever selectedItem changes (do not depend on language so switching lang keeps playback alive)
   useEffect(() => {
     let cancelled = false;
     const revokePrev = () => {
@@ -147,40 +175,51 @@ export default function MoqtadaPlayerPanel({
       objectUrlRef.current = null;
     };
 
+    mp4MimeRetriedRef.current = false;
+    setVideoError("");
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setBufferedPct(0);
+    setControlsVisible(true);
     if (!selectedItem) {
       revokePrev();
       setPlayableSrc("");
+      setIsResolvingSrc(false);
       return;
     }
 
     if (selectedItem.streamUrl.startsWith("moqtada-idb://")) {
+      setIsResolvingSrc(true);
       void getLocalMoqtadaBlobUrl(selectedItem.id).then((blobUrl) => {
         if (cancelled) {
           if (blobUrl && blobUrl.startsWith("blob:")) URL.revokeObjectURL(blobUrl);
           return;
         }
         revokePrev();
+        setIsResolvingSrc(false);
         if (blobUrl) {
-          objectUrlRef.current = blobUrl;
+          objectUrlRef.current = blobUrl.startsWith("blob:") ? blobUrl : null;
           setPlayableSrc(blobUrl);
         } else {
-          toast.error(
-            isAr
-              ? "تعذر قراءة الملف المحلي من ذاكرة المتصفح."
-              : "Could not read local video file from browser storage."
-          );
           setPlayableSrc("");
+          setVideoError(
+            isArRef.current
+              ? "تعذر قراءة الملف المحلي من ذاكرة المتصفح. اختر ملف الفيديو من جهازك مجدداً لتشغيله فوراً."
+              : "Could not read local video file from browser storage. Please pick the file from your device again."
+          );
         }
       });
     } else {
       revokePrev();
+      setIsResolvingSrc(false);
       setPlayableSrc(selectedItem.streamUrl);
     }
 
     return () => {
       cancelled = true;
     };
-  }, [selectedItem, isAr]);
+  }, [selectedItem]);
 
   // Cleanup Blob URLs on unmount
   useEffect(() => {
@@ -214,7 +253,7 @@ export default function MoqtadaPlayerPanel({
     const files = Array.from(fileList).filter(
       (f) =>
         f.type.startsWith("video/") ||
-        /\.(mp4|webm|mkv|mov|m4v|ogg|ogv)$/i.test(f.name)
+        /\.(mp4|webm|mkv|mov|m4v|ogg|ogv|3gp|3gpp|mpeg|mpg|avi)$/i.test(f.name)
     );
     if (files.length === 0) {
       toast.error(
@@ -252,14 +291,16 @@ export default function MoqtadaPlayerPanel({
             );
             continue;
           }
-          // Seamless fallback to local IndexedDB vault if user isn't logged into Staff Room
+          // Seamless fallback to local storage/session playback if user isn't logged into Staff Room
           if ("status" in result && (result.status === 401 || result.status === 403)) {
             const localItem = await saveLocalMoqtadaFile(file, { title, episodeId });
             lastAdded = localItem;
             toast(
               isAr
-                ? "تم الحفظ في تخزين جهازك (IndexedDB) فوراً — سجّل دخول الإدارة للرفع إلى السيرفر."
-                : "Saved to local device storage (IndexedDB) — sign in as staff to upload to server."
+                ? localItem.sessionOnly
+                  ? "تم تشغيل الحلقة مباشرة لهذه الجلسة — سجّل دخول الإدارة للرفع إلى السيرفر."
+                  : "تم الحفظ في تخزين جهازك (IndexedDB) فوراً — سجّل دخول الإدارة للرفع إلى السيرفر."
+                : "Playing locally — sign in as staff to upload to server."
             );
             continue;
           }
@@ -271,17 +312,19 @@ export default function MoqtadaPlayerPanel({
           lastAdded = localItem;
           toast.success(
             isAr
-              ? `تم استيراد «${localItem.title}» وتشغيله من جهازك!`
-              : `Imported "${localItem.title}" to moqtada local vault!`
+              ? localItem.sessionOnly
+                ? `تم تشغيل «${localItem.title}» مباشرة من جهازك (متاح خلال هذه الجلسة).`
+                : `تم استيراد «${localItem.title}» وتشغيله من جهازك!`
+              : `Imported "${localItem.title}" to moqtada player!`
           );
         }
       }
 
-      await refreshLibrary();
       if (lastAdded) {
         setSelectedItem(lastAdded);
         setShowImporterDrawer(false);
       }
+      await refreshLibrary();
     } catch {
       toast.error(
         isAr ? "حدث خطأ أثناء استيراد الفيديو." : "Failed to import video."
@@ -462,8 +505,114 @@ export default function MoqtadaPlayerPanel({
   const seekBy = (delta: number) => {
     const video = videoRef.current;
     if (!video) return;
-    video.currentTime = Math.max(0, Math.min(video.duration || 99999, video.currentTime + delta));
+    const next = Math.max(0, Math.min(video.duration || 99999, video.currentTime + delta));
+    video.currentTime = next;
+    setCurrentTime(next);
   };
+
+  const formatTime = (secs: number) => {
+    if (!Number.isFinite(secs) || secs < 0) return "0:00";
+    const total = Math.floor(secs);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+  };
+
+  const clearHideTimer = useCallback(() => {
+    if (hideControlsTimerRef.current !== null) {
+      window.clearTimeout(hideControlsTimerRef.current);
+      hideControlsTimerRef.current = null;
+    }
+  }, []);
+
+  const revealControls = useCallback(() => {
+    setControlsVisible(true);
+    clearHideTimer();
+    const v = videoRef.current;
+    if (v && !v.paused) {
+      hideControlsTimerRef.current = window.setTimeout(() => {
+        setControlsVisible(false);
+      }, 3200);
+    }
+  }, [clearHideTimer]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const el = playerContainerRef.current;
+      setIsFullscreen(Boolean(el && document.fullscreenElement === el));
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      clearHideTimer();
+    };
+  }, [clearHideTimer]);
+
+  const togglePlayPause = useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      void v.play().catch(() => {});
+      revealControls();
+    } else {
+      v.pause();
+      setControlsVisible(true);
+      clearHideTimer();
+    }
+  }, [revealControls, clearHideTimer]);
+
+  const toggleMute = useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const nextMuted = !v.muted;
+    v.muted = nextMuted;
+    setIsMuted(nextMuted);
+    if (!nextMuted && v.volume === 0) {
+      v.volume = 0.7;
+      setVolume(0.7);
+    }
+    revealControls();
+  }, [revealControls]);
+
+  const handleVolumeChange = (nextVal: number) => {
+    const v = videoRef.current;
+    const clamped = Math.max(0, Math.min(1, nextVal));
+    setVolume(clamped);
+    if (v) {
+      v.volume = clamped;
+      v.muted = clamped === 0;
+    }
+    setIsMuted(clamped === 0);
+    revealControls();
+  };
+
+  const handleSeekChange = (nextSecs: number) => {
+    const v = videoRef.current;
+    if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return;
+    const clamped = Math.max(0, Math.min(v.duration, nextSecs));
+    v.currentTime = clamped;
+    setCurrentTime(clamped);
+    revealControls();
+  };
+
+  const toggleFullscreen = useCallback(async () => {
+    const el = playerContainerRef.current;
+    if (!el) return;
+    try {
+      if (document.fullscreenElement === el) {
+        await document.exitFullscreen();
+      } else if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      }
+    } catch {
+      /* ignore fullscreen rejection */
+    }
+    revealControls();
+  }, [revealControls]);
+
+  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
   const isServerManagedItem = useCallback(
     (item: MoqtadaVideoItem) =>
@@ -496,7 +645,7 @@ export default function MoqtadaPlayerPanel({
       <input
         ref={fileInputRef}
         type="file"
-        accept="video/*,.mkv,.m4v,.mov,.webm,.mp4"
+        accept="video/*,.mkv,.m4v,.mov,.webm,.mp4,.3gp,.avi"
         multiple
         className="hidden"
         onChange={(e) => {
@@ -530,20 +679,33 @@ export default function MoqtadaPlayerPanel({
       />
 
       {/* Video Surface OR Import Empty State */}
-      {playableSrc && selectedItem && !showImporterDrawer ? (
-        <div className={`relative w-full ${phoneMode ? "flex flex-col bg-black" : "h-full bg-black flex flex-col"}`}>
-          {/* Top Action Bar: solid non-overlapping strip in Phone Mode, sleek overlay on Desktop */}
+      {selectedItem && !showImporterDrawer ? (
+        <div
+          ref={playerContainerRef}
+          onMouseMove={revealControls}
+          onTouchStart={revealControls}
+          onMouseLeave={() => {
+            if (isPlaying && !phoneMode) {
+              clearHideTimer();
+              setControlsVisible(false);
+            }
+          }}
+          className={`relative w-full ${phoneMode ? "flex flex-col bg-black" : "h-full bg-black flex flex-col"}`}
+        >
+          {/* Top Action Bar: transparent emerald glass buttons */}
           <div
             className={
               phoneMode
-                ? "shrink-0 flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-2 bg-[#080B12] border-b border-white/10"
-                : "absolute top-2.5 inset-x-2.5 z-20 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none"
+                ? "shrink-0 flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-2 bg-[#06120D] border-b border-emerald-500/25"
+                : `absolute top-2.5 inset-x-2.5 z-20 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none transition-opacity duration-300 ${
+                    controlsVisible || !isPlaying || Boolean(videoError) ? "opacity-100" : "opacity-0"
+                  }`
             }
           >
-            <div className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/78 border border-emerald-400/35 backdrop-blur-md text-[11px] min-w-0">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-              <span className="font-mono font-bold text-emerald-300 shrink-0">moqtada</span>
-              <span className="text-slate-400 hidden sm:inline">·</span>
+            <div className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/18 border border-emerald-300/40 backdrop-blur-md text-[11px] min-w-0">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+              <span className="font-mono font-bold text-emerald-200 shrink-0">moqtada</span>
+              <span className="text-emerald-200/50 hidden sm:inline">·</span>
               <span className="text-white truncate max-w-[130px] sm:max-w-[200px] hidden sm:inline">
                 {selectedItem.title}
               </span>
@@ -552,25 +714,34 @@ export default function MoqtadaPlayerPanel({
             <div className="pointer-events-auto flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => seekBy(-10)}
+                onClick={() => {
+                  seekBy(-10);
+                  revealControls();
+                }}
                 title={isAr ? "تأخير 10 ث" : "-10s"}
-                className="w-8 h-8 rounded-lg bg-black/78 hover:bg-white/15 border border-white/15 text-white flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 backdrop-blur-md border border-emerald-300/45 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
-                onClick={() => seekBy(10)}
+                onClick={() => {
+                  seekBy(10);
+                  revealControls();
+                }}
                 title={isAr ? "تقديم 10 ث" : "+10s"}
-                className="w-8 h-8 rounded-lg bg-black/78 hover:bg-white/15 border border-white/15 text-white flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 backdrop-blur-md border border-emerald-300/45 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 <RotateCw className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
-                onClick={() => seekBy(85)}
+                onClick={() => {
+                  seekBy(85);
+                  revealControls();
+                }}
                 title={isAr ? "تخطي الشارة (+85 ث)" : "Skip Intro (+85s)"}
-                className="h-8 px-2 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 text-[10px] font-mono font-bold inline-flex items-center justify-center cursor-pointer"
+                className="h-8 px-2.5 rounded-lg bg-emerald-500/22 hover:bg-emerald-500/40 backdrop-blur-md border border-emerald-300/50 text-white text-[10px] font-mono font-bold inline-flex items-center justify-center cursor-pointer transition-colors"
               >
                 {isAr ? "تخطي الشارة" : "+85s"}
               </button>
@@ -578,10 +749,10 @@ export default function MoqtadaPlayerPanel({
                 type="button"
                 onClick={() => subInputRef.current?.click()}
                 title={isAr ? "استيراد ترجمة SRT/VTT" : "Import SRT/VTT subtitle"}
-                className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer ${
+                className={`w-8 h-8 rounded-lg backdrop-blur-md border flex items-center justify-center cursor-pointer transition-colors ${
                   subtitleUrl
-                    ? "bg-amber-500/30 border-amber-400/60 text-amber-200"
-                    : "bg-black/78 hover:bg-white/15 border-white/15 text-white"
+                    ? "bg-emerald-500/45 border-emerald-200/80 text-white shadow-[0_0_12px_rgba(16,185,129,0.5)]"
+                    : "bg-emerald-500/20 hover:bg-emerald-500/40 border-emerald-300/45 text-white"
                 }`}
               >
                 <Subtitles className="w-3.5 h-3.5" />
@@ -592,7 +763,7 @@ export default function MoqtadaPlayerPanel({
                     type="button"
                     onClick={handleCaptureFrame}
                     title={isAr ? "لقطة فورية للإطار" : "Instant frame screenshot"}
-                    className="w-8 h-8 rounded-lg bg-black/78 hover:bg-white/15 border border-white/15 text-white flex items-center justify-center cursor-pointer"
+                    className="w-8 h-8 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 backdrop-blur-md border border-emerald-300/45 text-white flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <Camera className="w-3.5 h-3.5" />
                   </button>
@@ -600,7 +771,7 @@ export default function MoqtadaPlayerPanel({
                     type="button"
                     onClick={() => void handleTogglePiP()}
                     title="Picture-in-Picture"
-                    className="w-8 h-8 rounded-lg bg-black/78 hover:bg-white/15 border border-white/15 text-white flex items-center justify-center cursor-pointer"
+                    className="w-8 h-8 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 backdrop-blur-md border border-emerald-300/45 text-white flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <PictureInPicture2 className="w-3.5 h-3.5" />
                   </button>
@@ -612,7 +783,7 @@ export default function MoqtadaPlayerPanel({
                   setDrawerSection(roomItems.length > 0 ? "room" : "import");
                   setShowImporterDrawer(true);
                 }}
-                className="h-8 px-2.5 rounded-lg bg-emerald-600/85 hover:bg-emerald-500 border border-emerald-300/40 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                className="h-8 px-2.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/45 backdrop-blur-md border border-emerald-300/50 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span className={phoneMode ? "inline" : "hidden sm:inline"}>
@@ -622,43 +793,334 @@ export default function MoqtadaPlayerPanel({
             </div>
           </div>
 
-          <div className={phoneMode ? "w-full aspect-video bg-black" : "w-full h-full bg-black"}>
-            <video
-              ref={videoRef}
-              key={playableSrc}
-              src={playableSrc}
-              controls
-              playsInline
-              autoPlay
-              preload="metadata"
-              onLoadedMetadata={(e) => {
-                const v = e.currentTarget;
-                v.playbackRate = playbackSpeed;
-                if (autoSeekOnLoad && initialSeconds > 5 && initialSeconds < v.duration - 10) {
-                  v.currentTime = initialSeconds;
-                }
-              }}
-              onTimeUpdate={(e) => {
-                const v = e.currentTarget;
-                if (onProgressTick && v.duration > 0) {
-                  onProgressTick(v.currentTime, v.duration);
-                }
-              }}
-              onEnded={() => {
-                onEnded?.();
-              }}
-              className="w-full h-full object-contain bg-black"
-            >
-              {subtitleUrl && (
-                <track
-                  kind="subtitles"
-                  src={subtitleUrl}
-                  srcLang={isAr ? "ar" : "en"}
-                  label={subtitleName || (isAr ? "ترجمة مستوردة" : "Subtitle")}
-                  default
-                />
-              )}
-            </video>
+          <div className={phoneMode ? "relative w-full aspect-video bg-black" : "relative w-full h-full bg-black"}>
+            {isResolvingSrc ? (
+              <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center gap-2.5 bg-[#070A12]">
+                <div className="w-8 h-8 rounded-full border-2 border-emerald-400 border-t-transparent animate-spin" />
+                <p className="text-xs font-bold text-slate-200">
+                  {isAr ? "جاري تجهيز الحلقة للتشغيل..." : "Preparing video for playback..."}
+                </p>
+              </div>
+            ) : videoError || !playableSrc ? (
+              <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center gap-3 bg-[#070A12]">
+                <Film className="w-8 h-8 text-amber-400" />
+                <p className="text-xs sm:text-sm font-bold text-white max-w-md">
+                  {videoError ||
+                    (isAr
+                      ? "تعذر تجهيز ملف الفيديو للتشغيل في المتصفح."
+                      : "Could not prepare this video for browser playback.")}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      mp4MimeRetriedRef.current = false;
+                      setVideoError("");
+                      if (selectedItem.streamUrl.startsWith("moqtada-idb://")) {
+                        setIsResolvingSrc(true);
+                        void getLocalMoqtadaBlobUrl(selectedItem.id).then((blobUrl) => {
+                          setIsResolvingSrc(false);
+                          if (blobUrl) {
+                            if (objectUrlRef.current && objectUrlRef.current.startsWith("blob:")) {
+                              URL.revokeObjectURL(objectUrlRef.current);
+                            }
+                            objectUrlRef.current = blobUrl.startsWith("blob:") ? blobUrl : null;
+                            setPlayableSrc(blobUrl);
+                            setVideoReloadKey((k) => k + 1);
+                          } else {
+                            setVideoError(
+                              isAr
+                                ? "تعذر إعادة قراءة الملف المحلي. يرجى اختيار الفيديو من جهازك مجدداً."
+                                : "Could not re-read local file. Please pick it again."
+                            );
+                          }
+                        });
+                      } else {
+                        setVideoReloadKey((k) => k + 1);
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-300/40 text-white text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {isAr ? "إعادة المحاولة" : "Retry"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-300/40 text-white text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {isAr ? "اختر فيديو آخر من جهازك" : "Pick Another Video"}
+                  </button>
+                  {(playableSrc ||
+                    (selectedItem.streamUrl &&
+                      !selectedItem.streamUrl.startsWith("moqtada-idb://"))) && (
+                    <a
+                      href={playableSrc || selectedItem.streamUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download={selectedItem.originalName || true}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-700/85 hover:bg-emerald-600 border border-emerald-400/40 text-white text-xs font-bold transition-colors"
+                    >
+                      {isAr ? "فتح / تحميل الفيديو" : "Open / Download"}
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVideoError("");
+                      setShowImporterDrawer(true);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-900/85 hover:bg-emerald-800 border border-emerald-500/40 text-emerald-100 text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {isAr ? "العودة للمكتبة" : "Back to Library"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <video
+                  ref={videoRef}
+                  key={`${playableSrc}:${videoReloadKey}`}
+                  src={playableSrc}
+                  playsInline
+                  autoPlay
+                  preload={playableSrc.startsWith("blob:") ? "auto" : "metadata"}
+                  onClick={togglePlayPause}
+                  onDoubleClick={() => void toggleFullscreen()}
+                  onPlay={() => {
+                    setIsPlaying(true);
+                    revealControls();
+                  }}
+                  onPause={() => {
+                    setIsPlaying(false);
+                    setControlsVisible(true);
+                    clearHideTimer();
+                  }}
+                  onProgress={(e) => {
+                    const v = e.currentTarget;
+                    if (v.duration > 0 && v.buffered.length > 0) {
+                      const end = v.buffered.end(v.buffered.length - 1);
+                      setBufferedPct(Math.min(100, (end / v.duration) * 100));
+                    }
+                  }}
+                  onVolumeChange={(e) => {
+                    setVolume(e.currentTarget.volume);
+                    setIsMuted(e.currentTarget.muted);
+                  }}
+                  onError={(e) => {
+                    const mediaErr = e.currentTarget.error;
+                    const errCode = mediaErr?.code || 0;
+                    // Automatic one-time MP4 container MIME retry for local MKV/MOV/M4V/unknown files
+                    if (
+                      selectedItem.streamUrl.startsWith("moqtada-idb://") &&
+                      !mp4MimeRetriedRef.current
+                    ) {
+                      mp4MimeRetriedRef.current = true;
+                      void getLocalMoqtadaBlobUrl(selectedItem.id, {
+                        forceMime: "video/mp4",
+                      }).then((fallbackUrl) => {
+                        if (fallbackUrl) {
+                          if (objectUrlRef.current && objectUrlRef.current.startsWith("blob:")) {
+                            URL.revokeObjectURL(objectUrlRef.current);
+                          }
+                          objectUrlRef.current = fallbackUrl.startsWith("blob:") ? fallbackUrl : null;
+                          setPlayableSrc(fallbackUrl);
+                          setVideoReloadKey((k) => k + 1);
+                        } else {
+                          setVideoError(
+                            isAr
+                              ? "تعذر تشغيل هذا الملف المحلي داخل المتصفح. تأكد أن الفيديو بصيغة MP4 (H.264/AAC) وليس HEVC أو MKV بترميز غير مدعوم."
+                              : "Could not play this local file in the browser. Please use MP4 (H.264/AAC)."
+                          );
+                        }
+                      });
+                      return;
+                    }
+
+                    if (errCode === 2) {
+                      setVideoError(
+                        isAr
+                          ? "انقطع الاتصال أثناء تحميل الفيديو. اضغط إعادة المحاولة."
+                          : "Network error while loading the video. Please retry."
+                      );
+                    } else if (errCode === 3 || errCode === 4) {
+                      setVideoError(
+                        isAr
+                          ? "المتصفح لا يدعم ترميز هذا الفيديو أو الصوت (مثل HEVC/H.265 أو AC-3 أو بعض ملفات MKV). حوّله إلى MP4 (H.264/AAC) أو شغّله خارجياً."
+                          : "Browser does not support this video/audio codec (e.g. HEVC/H.265, AC-3, or some MKV files). Try MP4 (H.264/AAC)."
+                      );
+                    } else {
+                      setVideoError(
+                        isAr
+                          ? "تعذر تشغيل هذا الفيديو مباشرة في المتصفح (يفضّل MP4/H.264 أو استخدم زر التحميل/الفتح بالأسفل)."
+                          : "Could not play this video directly in the browser (MP4/H.264 is recommended)."
+                      );
+                    }
+                  }}
+                  onLoadedMetadata={(e) => {
+                    const v = e.currentTarget;
+                    setVideoError("");
+                    setDuration(Number.isFinite(v.duration) ? v.duration : 0);
+                    setCurrentTime(v.currentTime || 0);
+                    v.playbackRate = playbackSpeed;
+                    v.volume = volume;
+                    v.muted = isMuted;
+                    if (autoSeekOnLoad && initialSeconds > 5 && initialSeconds < v.duration - 10) {
+                      v.currentTime = initialSeconds;
+                      setCurrentTime(initialSeconds);
+                    }
+                    void v.play().catch(() => {
+                      setIsPlaying(false);
+                      setControlsVisible(true);
+                    });
+                  }}
+                  onTimeUpdate={(e) => {
+                    const v = e.currentTarget;
+                    setCurrentTime(v.currentTime || 0);
+                    if (Number.isFinite(v.duration) && v.duration > 0) {
+                      setDuration(v.duration);
+                      if (onProgressTick) {
+                        onProgressTick(v.currentTime, v.duration);
+                      }
+                    }
+                  }}
+                  onEnded={() => {
+                    setIsPlaying(false);
+                    setControlsVisible(true);
+                    onEnded?.();
+                  }}
+                  className="w-full h-full object-contain bg-black cursor-pointer"
+                >
+                  {subtitleUrl && (
+                    <track
+                      kind="subtitles"
+                      src={subtitleUrl}
+                      srcLang={isAr ? "ar" : "en"}
+                      label={subtitleName || (isAr ? "ترجمة مستوردة" : "Subtitle")}
+                      default
+                    />
+                  )}
+                </video>
+
+                {/* Subtle transparent green center play button when paused */}
+                {!isPlaying && (
+                  <button
+                    type="button"
+                    onClick={togglePlayPause}
+                    aria-label={isAr ? "تشغيل" : "Play"}
+                    className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-emerald-500/25 hover:bg-emerald-500/45 backdrop-blur-md border border-emerald-300/60 text-white flex items-center justify-center shadow-[0_0_24px_rgba(16,185,129,0.45)] cursor-pointer transition-transform hover:scale-105"
+                  >
+                    <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-current ms-0.5" />
+                  </button>
+                )}
+
+                {/* Custom Bottom Control Bar: Green Seek Bar + Transparent Glass Buttons */}
+                <div
+                  dir="ltr"
+                  className={`absolute bottom-0 inset-x-0 z-20 px-2.5 sm:px-3.5 pb-2.5 pt-8 bg-gradient-to-t from-black/80 via-black/35 to-transparent transition-opacity duration-300 ${
+                    controlsVisible || !isPlaying ? "opacity-100" : "opacity-0 pointer-events-none"
+                  }`}
+                >
+                  {/* Green Progress / Seek Bar */}
+                  <div className="relative h-5 flex items-center group mb-1.5">
+                    <div className="relative w-full h-1.5 group-hover:h-2 rounded-full bg-white/20 backdrop-blur-sm overflow-hidden transition-all">
+                      <div
+                        className="h-full bg-emerald-400/35 rounded-full transition-all"
+                        style={{ width: `${bufferedPct}%` }}
+                      />
+                      <div
+                        className="absolute inset-y-0 left-0 bg-emerald-500 rounded-full shadow-[0_0_10px_rgba(16,185,129,0.85)]"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                    <div
+                      className="w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-white shadow-[0_0_10px_rgba(16,185,129,0.95)] pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 transition-transform group-hover:scale-110"
+                      style={{ left: `${progressPct}%` }}
+                    />
+                    <input
+                      type="range"
+                      min={0}
+                      max={duration > 0 ? duration : 0}
+                      step={0.1}
+                      value={Math.min(currentTime, duration || 0)}
+                      onChange={(e) => handleSeekChange(Number(e.target.value))}
+                      aria-label={isAr ? "شريط التقدم" : "Seek"}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Transparent Emerald Control Buttons */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={togglePlayPause}
+                        aria-label={isPlaying ? (isAr ? "إيقاف مؤقت" : "Pause") : (isAr ? "تشغيل" : "Play")}
+                        className="w-8 h-8 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 backdrop-blur-md border border-emerald-300/45 text-white flex items-center justify-center cursor-pointer transition-colors"
+                      >
+                        {isPlaying ? (
+                          <Pause className="w-4 h-4 fill-current" />
+                        ) : (
+                          <Play className="w-4 h-4 fill-current ms-0.5" />
+                        )}
+                      </button>
+
+                      <span className="px-2 py-1 rounded-lg bg-emerald-500/15 backdrop-blur-md border border-emerald-300/30 text-[11px] font-mono font-semibold text-white tabular-nums">
+                        {formatTime(currentTime)} <span className="text-emerald-200/70">/</span> {formatTime(duration)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={toggleMute}
+                        aria-label={isMuted ? (isAr ? "تشغيل الصوت" : "Unmute") : (isAr ? "كتم الصوت" : "Mute")}
+                        className="w-8 h-8 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 backdrop-blur-md border border-emerald-300/45 text-white flex items-center justify-center cursor-pointer transition-colors"
+                      >
+                        {isMuted || volume === 0 ? (
+                          <VolumeX className="w-4 h-4" />
+                        ) : (
+                          <Volume2 className="w-4 h-4" />
+                        )}
+                      </button>
+
+                      {!phoneMode && (
+                        <div className="relative w-16 sm:w-20 h-5 hidden sm:flex items-center">
+                          <div className="w-full h-1.5 rounded-full bg-white/20 overflow-hidden">
+                            <div
+                              className="h-full bg-emerald-500 rounded-full"
+                              style={{ width: `${(isMuted ? 0 : volume) * 100}%` }}
+                            />
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={isMuted ? 0 : volume}
+                            onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                            aria-label={isAr ? "مستوى الصوت" : "Volume"}
+                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                          />
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => void toggleFullscreen()}
+                        aria-label={isFullscreen ? (isAr ? "خروج من ملء الشاشة" : "Exit Fullscreen") : (isAr ? "ملء الشاشة" : "Fullscreen")}
+                        className="w-8 h-8 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 backdrop-blur-md border border-emerald-300/45 text-white flex items-center justify-center cursor-pointer transition-colors"
+                      >
+                        {isFullscreen ? (
+                          <Minimize className="w-4 h-4" />
+                        ) : (
+                          <Maximize className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       ) : (
@@ -705,7 +1167,7 @@ export default function MoqtadaPlayerPanel({
                 type="button"
                 onClick={() => void refreshLibrary()}
                 title={isAr ? "تحديث الحلقات من غرفة المشرفين" : "Refresh"}
-                className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                className="px-2 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span className="hidden sm:inline">{isAr ? "تحديث" : "Refresh"}</span>
@@ -715,7 +1177,7 @@ export default function MoqtadaPlayerPanel({
                 <button
                   type="button"
                   onClick={() => setShowImporterDrawer(false)}
-                  className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 border border-emerald-300/40 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>{isAr ? "العودة للفيديو" : "Back to Video"}</span>
@@ -732,8 +1194,8 @@ export default function MoqtadaPlayerPanel({
                 onClick={() => setDrawerSection("room")}
                 className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                   drawerSection === "room"
-                    ? "bg-emerald-600 text-white shadow"
-                    : "text-slate-300 hover:text-white"
+                    ? "bg-emerald-600 text-white shadow shadow-emerald-600/30"
+                    : "text-emerald-200/80 hover:text-white hover:bg-emerald-500/15"
                 }`}
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
@@ -749,8 +1211,8 @@ export default function MoqtadaPlayerPanel({
                 onClick={() => setDrawerSection("import")}
                 className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                   drawerSection === "import"
-                    ? "bg-sky-600 text-white shadow"
-                    : "text-slate-300 hover:text-white"
+                    ? "bg-emerald-600 text-white shadow shadow-emerald-600/30"
+                    : "text-emerald-200/80 hover:text-white hover:bg-emerald-500/15"
                 }`}
               >
                 <Upload className="w-3.5 h-3.5" />
@@ -776,10 +1238,10 @@ export default function MoqtadaPlayerPanel({
               <button
                 type="button"
                 onClick={() => setLinkOnlyCurrentEp((v) => !v)}
-                className={`px-2 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap cursor-pointer ${
+                className={`px-2 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
                   linkOnlyCurrentEp
-                    ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
-                    : "border-white/10 text-slate-400 hover:text-white"
+                    ? "bg-emerald-600 border-emerald-300/60 text-white"
+                    : "border-emerald-500/30 text-emerald-200/80 hover:bg-emerald-500/15 hover:text-white"
                 }`}
               >
                 {isAr ? "هذه الحلقة فقط" : "This episode"}
@@ -824,7 +1286,7 @@ export default function MoqtadaPlayerPanel({
                     <button
                       type="button"
                       onClick={() => setDrawerSection("import")}
-                      className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white text-[11px] font-bold cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 border border-emerald-300/35 text-white text-[11px] font-bold cursor-pointer transition-colors"
                     >
                       {isAr ? "استيراد من جهازك" : "Import from Device"}
                     </button>
@@ -921,7 +1383,7 @@ export default function MoqtadaPlayerPanel({
                         className={`px-2.5 py-1.5 rounded-md inline-flex items-center gap-1 cursor-pointer transition-colors ${
                           importTab === tab.id
                             ? "bg-emerald-600 text-white"
-                            : "text-slate-300 hover:text-white"
+                            : "text-emerald-200/80 hover:text-white hover:bg-emerald-500/15"
                         }`}
                       >
                         <Icon className="w-3 h-3" />
@@ -935,10 +1397,10 @@ export default function MoqtadaPlayerPanel({
                   <button
                     type="button"
                     onClick={() => setStorageTarget("local")}
-                    className={`px-2 py-1 rounded-md inline-flex items-center gap-1 cursor-pointer ${
+                    className={`px-2 py-1 rounded-md inline-flex items-center gap-1 cursor-pointer transition-colors ${
                       storageTarget === "local"
-                        ? "bg-sky-600 text-white"
-                        : "text-slate-400 hover:text-white"
+                        ? "bg-emerald-600 text-white"
+                        : "text-emerald-200/80 hover:text-white hover:bg-emerald-500/15"
                     }`}
                     title={isAr ? "تخزين محلي فوري على جهازك (IndexedDB)" : "Instant device storage (IndexedDB)"}
                   >
@@ -948,10 +1410,10 @@ export default function MoqtadaPlayerPanel({
                   <button
                     type="button"
                     onClick={() => setStorageTarget("server")}
-                    className={`px-2 py-1 rounded-md inline-flex items-center gap-1 cursor-pointer ${
+                    className={`px-2 py-1 rounded-md inline-flex items-center gap-1 cursor-pointer transition-colors ${
                       storageTarget === "server"
-                        ? "bg-amber-600 text-white"
-                        : "text-slate-400 hover:text-white"
+                        ? "bg-emerald-600 text-white"
+                        : "text-emerald-200/80 hover:text-white hover:bg-emerald-500/15"
                     }`}
                     title={
                       isAr
@@ -1055,7 +1517,7 @@ export default function MoqtadaPlayerPanel({
                     <button
                       type="button"
                       onClick={() => batchInputRef.current?.click()}
-                      className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-slate-100 cursor-pointer"
+                      className="px-3 py-2 rounded-xl bg-emerald-700/75 hover:bg-emerald-600 border border-emerald-400/40 text-xs font-bold text-white cursor-pointer transition-colors"
                     >
                       {isAr ? "ملف M3U/JSON" : "Load File"}
                     </button>
@@ -1084,7 +1546,7 @@ export default function MoqtadaPlayerPanel({
                           }}
                           className="flex items-center gap-2 min-w-0 flex-1 text-start cursor-pointer"
                         >
-                          <div className="w-7 h-7 rounded-lg bg-sky-600/25 text-sky-300 flex items-center justify-center shrink-0">
+                          <div className="w-7 h-7 rounded-lg bg-emerald-600/25 border border-emerald-400/35 text-emerald-300 flex items-center justify-center shrink-0">
                             {isCurrent ? (
                               <CheckCircle2 className="w-3.5 h-3.5" />
                             ) : (
@@ -1096,7 +1558,7 @@ export default function MoqtadaPlayerPanel({
                               {entry.title}
                             </div>
                             <div className="text-[9px] font-mono text-slate-400 flex items-center gap-1.5">
-                              <span className="text-sky-300">
+                              <span className="text-emerald-300">
                                 {entry.sourceType === "local" ? "LOCAL" : "URL"}
                               </span>
                               <span>·</span>

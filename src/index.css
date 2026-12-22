@@ -798,7 +798,9 @@ html {
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  *, *::before, *::after {
+  *:not(.quran-bg-track),
+  *:not(.quran-bg-track)::before,
+  *:not(.quran-bg-track)::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -851,6 +853,14 @@ html {
   width: max-content;
   flex-shrink: 0;
   will-change: transform;
+}
+
+.quran-bg-track-left {
+  animation: quranDriftLeft 32s linear infinite;
+}
+
+.quran-bg-track-right {
+  animation: quranDriftRight 38s linear infinite;
 }
 
 .quran-bg-phrase {

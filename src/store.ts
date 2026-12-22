@@ -1199,6 +1199,7 @@ export function useStore() {
       if (!res.ok) {
         return { ok: false as const, error: data.error || "Invalid credentials." };
       }
+      setMoqtadaAuthToken(data.token);
       setAuthToken(data.token);
       setRole("admin");
       await refreshSecurityStatus();
@@ -1224,6 +1225,7 @@ export function useStore() {
       if (!res.ok) {
         return { ok: false as const, error: data.error || "Invalid or expired code." };
       }
+      setMoqtadaAuthToken(data.token);
       setAuthToken(data.token);
       setRole("moderator");
       await Promise.all([
@@ -1237,6 +1239,7 @@ export function useStore() {
   };
 
   const logoutRoom = () => {
+    setMoqtadaAuthToken(null);
     setAuthToken(null);
     setRole("guest");
     setCommunityStats(null);
