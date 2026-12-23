@@ -28,6 +28,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Language } from "../lib/i18n";
+import { extractDriveFileId, extractDriveResourceKey } from "../utils";
 import {
   MoqtadaVideoItem,
   deleteMoqtadaItem,
@@ -43,6 +44,26 @@ import {
   uploadFileToMoqtadaServer,
 } from "../lib/moqtadaStorage";
 
+export interface MoqtadaDriveSource {
+  quality: string;
+  url: string;
+}
+
+function toMoqtadaDriveProxyUrl(rawUrl: string): string | null {
+  const fileId = extractDriveFileId(rawUrl);
+  if (!fileId) return null;
+  const rk = extractDriveResourceKey(rawUrl);
+  const base = `/api/moqtada/drive-stream/${encodeURIComponent(fileId)}`;
+  return rk ? `${base}?rk=${encodeURIComponent(rk)}` : base;
+}
+
+function toMoqtadaPlayableUrl(rawUrl: string): string {
+  if (!rawUrl || rawUrl.startsWith("moqtada-idb://") || rawUrl.startsWith("/api/")) {
+    return rawUrl;
+  }
+  return toMoqtadaDriveProxyUrl(rawUrl) || rawUrl;
+}
+
 interface MoqtadaPlayerPanelProps {
   episodeId: string;
   episodeTitle: string;
@@ -54,6 +75,8 @@ interface MoqtadaPlayerPanelProps {
   onProgressTick?: (currentSeconds: number, durationSeconds: number) => void;
   onEnded?: () => void;
   phoneMode: boolean;
+  driveSources?: MoqtadaDriveSource[];
+  onSwitchToDrive?: () => void;
 }
 
 export default function MoqtadaPlayerPanel({
@@ -67,6 +90,8 @@ export default function MoqtadaPlayerPanel({
   onProgressTick,
   onEnded,
   phoneMode,
+  driveSources = [],
+  onSwitchToDrive,
 }: MoqtadaPlayerPanelProps) {
   const isAr = language === "ar";
   const isArRef = useRef(isAr);
@@ -120,13 +145,47 @@ export default function MoqtadaPlayerPanel({
   const [librarySearch, setLibrarySearch] = useState("");
   const [linkOnlyCurrentEp, setLinkOnlyCurrentEp] = useState(false);
 
+  const episodeDriveItems = useMemo<MoqtadaVideoItem[]>(() => {
+    const seen = new Set<string>();
+    const out: MoqtadaVideoItem[] = [];
+    for (const src of driveSources) {
+      const fileId = extractDriveFileId(src.url);
+      if (!fileId) continue;
+      const rk = extractDriveResourceKey(src.url);
+      const id = `mq_drv_${fileId}${rk ? `_${rk.slice(0, 6)}` : ""}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const qualityLabel = (src.quality || "Google Drive").trim();
+      out.push({
+        id,
+        title: `${episodeTitle} · ${qualityLabel}`,
+        originalName: qualityLabel,
+        mimeType: "video/mp4",
+        sizeBytes: 0,
+        sourceType: "url",
+        streamUrl: `/api/moqtada/drive-stream/${encodeURIComponent(fileId)}${
+          rk ? `?rk=${encodeURIComponent(rk)}` : ""
+        }`,
+        episodeId,
+        createdAt: 0,
+      });
+    }
+    return out;
+  }, [driveSources, episodeId, episodeTitle]);
+
+  const episodeDriveItemsRef = useRef(episodeDriveItems);
+  useEffect(() => {
+    episodeDriveItemsRef.current = episodeDriveItems;
+  }, [episodeDriveItems]);
+
   const refreshLibrary = useCallback(async () => {
     const all = await loadAllMoqtadaItems();
     setItems(all);
     return all;
   }, []);
 
-  // Load library on mount/episode change and auto-pick video matching current episode; reset if unmatched
+  // Load library on mount/episode change and auto-pick video matching current episode;
+  // fall back to streaming directly from the episode's Google Drive link when available.
   useEffect(() => {
     let active = true;
     void refreshLibrary().then((all) => {
@@ -134,6 +193,9 @@ export default function MoqtadaPlayerPanel({
       const matched = all.find((x) => x.episodeId && x.episodeId === episodeId);
       if (matched) {
         setSelectedItem(matched);
+        setShowImporterDrawer(false);
+      } else if (episodeDriveItemsRef.current.length > 0) {
+        setSelectedItem(episodeDriveItemsRef.current[0]);
         setShowImporterDrawer(false);
       } else {
         setSelectedItem(null);
@@ -149,6 +211,14 @@ export default function MoqtadaPlayerPanel({
       active = false;
     };
   }, [episodeId, refreshLibrary]);
+
+  // If Drive links appear after initial render and nothing is selected yet, auto-play the first Drive link
+  useEffect(() => {
+    if (!selectedItemRef.current && episodeDriveItems.length > 0) {
+      setSelectedItem(episodeDriveItems[0]);
+      setShowImporterDrawer(false);
+    }
+  }, [episodeDriveItems]);
 
   // Live refresh whenever moderators upload, edit, or import episodes in the Moderators Room
   useEffect(() => {
@@ -213,7 +283,7 @@ export default function MoqtadaPlayerPanel({
     } else {
       revokePrev();
       setIsResolvingSrc(false);
-      setPlayableSrc(selectedItem.streamUrl);
+      setPlayableSrc(toMoqtadaPlayableUrl(selectedItem.streamUrl));
     }
 
     return () => {
@@ -340,10 +410,13 @@ export default function MoqtadaPlayerPanel({
     const raw = urlInput.trim();
     if (!/^https?:\/\/\S+$/i.test(raw)) {
       toast.error(
-        isAr ? "أدخل رابط فيديو مباشر يبدأ بـ http:// أو https://" : "Enter a valid http(s) video URL."
+        isAr ? "أدخل رابط فيديو مباشر أو رابط Google Drive يبدأ بـ http:// أو https://" : "Enter a valid http(s) video or Google Drive URL."
       );
       return;
     }
+
+    const proxiedDriveUrl = toMoqtadaDriveProxyUrl(raw);
+    const urlForLocal = proxiedDriveUrl || raw;
 
     setIsUploading(true);
     try {
@@ -356,20 +429,22 @@ export default function MoqtadaPlayerPanel({
         if (res.ok) {
           created = res.item;
         } else if ("status" in res && (res.status === 401 || res.status === 403)) {
-          created = await saveLocalMoqtadaUrl(raw, {
+          created = await saveLocalMoqtadaUrl(urlForLocal, {
             title: urlTitleInput.trim() || episodeTitle,
             episodeId,
           });
           toast(
             isAr
-              ? "تم حفظ الرابط في تخزين جهازك المحلي لتشغيله فوراً."
+              ? proxiedDriveUrl
+                ? "تم تجهيز رابط Google Drive للتشغيل داخل مشغل مقتدى."
+                : "تم حفظ الرابط في تخزين جهازك المحلي لتشغيله فوراً."
               : "Saved URL to local device storage."
           );
         } else {
           toast.error("error" in res ? res.error : isAr ? "تعذر حفظ الرابط." : "Failed to import URL.");
         }
       } else {
-        created = await saveLocalMoqtadaUrl(raw, {
+        created = await saveLocalMoqtadaUrl(urlForLocal, {
           title: urlTitleInput.trim() || episodeTitle,
           episodeId,
         });
@@ -381,7 +456,13 @@ export default function MoqtadaPlayerPanel({
         await refreshLibrary();
         setSelectedItem(created);
         setShowImporterDrawer(false);
-        toast.success(isAr ? "تم استيراد الرابط وتشغيله" : "URL imported and playing");
+        toast.success(
+          isAr
+            ? proxiedDriveUrl
+              ? "تم تشغيل رابط Google Drive في مشغل مقتدى"
+              : "تم استيراد الرابط وتشغيله"
+            : "URL imported and playing"
+        );
       }
     } finally {
       setIsUploading(false);
@@ -409,7 +490,7 @@ export default function MoqtadaPlayerPanel({
             continue;
           }
         }
-        lastItem = await saveLocalMoqtadaUrl(entry.url, { title: entry.title });
+        lastItem = await saveLocalMoqtadaUrl(toMoqtadaPlayableUrl(entry.url), { title: entry.title });
       }
       setBatchText("");
       await refreshLibrary();
@@ -614,15 +695,22 @@ export default function MoqtadaPlayerPanel({
 
   const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
+  const isDriveProxyItem = useCallback(
+    (item: MoqtadaVideoItem | null | undefined) =>
+      Boolean(item && (item.id.startsWith("mq_drv_") || item.streamUrl.startsWith("/api/moqtada/drive-stream/"))),
+    []
+  );
+
   const isServerManagedItem = useCallback(
     (item: MoqtadaVideoItem) =>
-      item.sourceType === "server" || (item.sourceType === "url" && !item.id.startsWith("mq_lurl_")),
+      !item.id.startsWith("mq_drv_") &&
+      (item.sourceType === "server" || (item.sourceType === "url" && !item.id.startsWith("mq_lurl_"))),
     []
   );
 
   const roomItems = useMemo(() => items.filter(isServerManagedItem), [items, isServerManagedItem]);
   const localItemsList = useMemo(
-    () => items.filter((item) => !isServerManagedItem(item)),
+    () => items.filter((item) => !isServerManagedItem(item) && !item.id.startsWith("mq_drv_")),
     [items, isServerManagedItem]
   );
 
@@ -705,11 +793,43 @@ export default function MoqtadaPlayerPanel({
             <div className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/18 border border-emerald-300/40 backdrop-blur-md text-[11px] min-w-0">
               <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
               <span className="font-mono font-bold text-emerald-200 shrink-0">moqtada</span>
+              {isDriveProxyItem(selectedItem) && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/30 border border-emerald-300/50 text-[9px] font-bold text-emerald-50 shrink-0">
+                  <HardDrive className="w-2.5 h-2.5" />
+                  <span>Drive</span>
+                </span>
+              )}
               <span className="text-emerald-200/50 hidden sm:inline">·</span>
               <span className="text-white truncate max-w-[130px] sm:max-w-[200px] hidden sm:inline">
                 {selectedItem.title}
               </span>
             </div>
+
+            {episodeDriveItems.length > 1 && isDriveProxyItem(selectedItem) && (
+              <div className="pointer-events-auto hidden md:flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/45 border border-emerald-300/35 backdrop-blur-md">
+                {episodeDriveItems.slice(0, 4).map((drv) => {
+                  const active = selectedItem.id === drv.id;
+                  return (
+                    <button
+                      key={drv.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedItem(drv);
+                        setVideoError("");
+                        revealControls();
+                      }}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer transition-colors ${
+                        active
+                          ? "bg-emerald-500 text-white"
+                          : "text-emerald-100/80 hover:bg-emerald-500/25 hover:text-white"
+                      }`}
+                    >
+                      {drv.originalName || "Drive"}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="pointer-events-auto flex items-center gap-1">
               <button
@@ -811,6 +931,16 @@ export default function MoqtadaPlayerPanel({
                       : "Could not prepare this video for browser playback.")}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
+                  {onSwitchToDrive && (
+                    <button
+                      type="button"
+                      onClick={onSwitchToDrive}
+                      className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 border border-amber-300/40 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <HardDrive className="w-3.5 h-3.5" />
+                      <span>{isAr ? "التشغيل في مشغل درايف الأصلي" : "Open in Drive Player"}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -857,7 +987,7 @@ export default function MoqtadaPlayerPanel({
                       href={playableSrc || selectedItem.streamUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      download={selectedItem.originalName || true}
+                      download={isDriveProxyItem(selectedItem) ? undefined : selectedItem.originalName || true}
                       className="px-3.5 py-2 rounded-xl bg-emerald-700/85 hover:bg-emerald-600 border border-emerald-400/40 text-white text-xs font-bold transition-colors"
                     >
                       {isAr ? "فتح / تحميل الفيديو" : "Open / Download"}
@@ -933,6 +1063,15 @@ export default function MoqtadaPlayerPanel({
                           );
                         }
                       });
+                      return;
+                    }
+
+                    if (isDriveProxyItem(selectedItem)) {
+                      setVideoError(
+                        isAr
+                          ? "تعذر بث ملف Google Drive مباشرة داخل مشغل مقتدى (قد يكون الملف خاصاً أو تجاوز حد التحميل أو بترميز غير مدعوم). يمكنك تشغيله فوراً في مشغل درايف الأصلي."
+                          : "Could not stream this Google Drive file directly in Moqtada Player (it may be private, quota-limited, or use an unsupported codec). You can play it directly in Google Drive Player."
+                      );
                       return;
                     }
 
@@ -1249,9 +1388,69 @@ export default function MoqtadaPlayerPanel({
             </div>
           </div>
 
-          {/* Section 1: Moderators Room Server Episodes (Instant Play!) */}
+          {/* Section 1: Google Drive Episode Links + Moderators Room Server Episodes (Instant Play!) */}
           {drawerSection === "room" && (
-            <div className="space-y-2 flex-1 min-h-0">
+            <div className="space-y-3 flex-1 min-h-0">
+              {episodeDriveItems.length > 0 && (
+                <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/[0.08] p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-200">
+                      <HardDrive className="w-3.5 h-3.5" />
+                      <span>
+                        {isAr
+                          ? `روابط Google Drive لهذه الحلقة (${episodeDriveItems.length})`
+                          : `Google Drive Links for This Episode (${episodeDriveItems.length})`}
+                      </span>
+                    </div>
+                    {onSwitchToDrive && (
+                      <button
+                        type="button"
+                        onClick={onSwitchToDrive}
+                        className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[10px] font-bold cursor-pointer transition-colors"
+                      >
+                        {isAr ? "فتح في مشغل درايف الأصلي" : "Original Drive Player"}
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {episodeDriveItems.map((drv) => {
+                      const isCurrent = selectedItem?.id === drv.id;
+                      return (
+                        <button
+                          key={drv.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedItem(drv);
+                            setShowImporterDrawer(false);
+                          }}
+                          className={`rounded-lg border px-2.5 py-2 flex items-center gap-2 text-start cursor-pointer transition-colors ${
+                            isCurrent
+                              ? "bg-emerald-500/30 border-emerald-300/70 text-white"
+                              : "bg-black/35 hover:bg-emerald-500/20 border-emerald-400/30 text-emerald-50"
+                          }`}
+                        >
+                          <div className="w-6 h-6 rounded-md bg-emerald-500/30 text-emerald-100 flex items-center justify-center shrink-0">
+                            {isCurrent ? (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            ) : (
+                              <Play className="w-3 h-3 fill-current ms-0.5" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11px] font-bold truncate">
+                              {drv.originalName || "Google Drive"}
+                            </div>
+                            <div className="text-[9px] font-mono text-emerald-200/80">
+                              {isAr ? "بث مباشر عبر مشغل مقتدى" : "Direct stream in moqtada"}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {displayedItems.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-white/15 bg-black/35 p-6 text-center space-y-2">
                   <Film className="w-7 h-7 text-emerald-400/70 mx-auto" />
@@ -1480,7 +1679,11 @@ export default function MoqtadaPlayerPanel({
                       dir="ltr"
                       value={urlInput}
                       onChange={(e) => setUrlInput(e.target.value)}
-                      placeholder="https://example.com/episode.mp4"
+                      placeholder={
+                        isAr
+                          ? "https://drive.google.com/file/d/... أو رابط MP4 مباشر"
+                          : "https://drive.google.com/file/d/... or direct MP4 URL"
+                      }
                       className="sm:col-span-2 bg-black/60 border border-white/15 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs text-white font-mono outline-none"
                     />
                   </div>

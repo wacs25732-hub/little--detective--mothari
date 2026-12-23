@@ -459,6 +459,17 @@ export default function AdminPanel({
   const [conanWorkYearsEn, setConanWorkYearsEn] = useState(
     platformConfig.conanWorkYearsEn || "1996 – Ongoing"
   );
+  const [moviesBgLeft, setMoviesBgLeft] = useState(
+    platformConfig.moviesBgLeft || "/assets/aistudio/image_901b8024.png"
+  );
+  const [moviesBgRight, setMoviesBgRight] = useState(
+    platformConfig.moviesBgRight || "/assets/aistudio/image_11a6cccc.png"
+  );
+  const [roomBgImage, setRoomBgImage] = useState(platformConfig.roomBgImage || "");
+  const [visualPickerTarget, setVisualPickerTarget] = useState<
+    "heroImage" | "moviesBgLeft" | "moviesBgRight" | "roomBgImage"
+  >("roomBgImage");
+  const [visualPickerSource, setVisualPickerSource] = useState<"site" | "characters">("site");
   const [staffNoteAr, setStaffNoteAr] = useState(platformConfig.staffNoteAr || "");
   const [defaultRoomTab, setDefaultRoomTab] = useState<RoomTabKey>(platformConfig.defaultRoomTab || "list");
   const [maintenanceMode, setMaintenanceMode] = useState(Boolean(platformConfig.maintenanceMode));
@@ -1395,6 +1406,9 @@ export default function AdminPanel({
       conanWorkPoster: conanWorkPoster.trim() || "/assets/aistudio/image_4d22f24a.png",
       conanWorkYearsAr: conanWorkYearsAr.trim() || "1996 – مستمر",
       conanWorkYearsEn: conanWorkYearsEn.trim() || "1996 – Ongoing",
+      moviesBgLeft: moviesBgLeft.trim() || "/assets/aistudio/image_901b8024.png",
+      moviesBgRight: moviesBgRight.trim() || "/assets/aistudio/image_11a6cccc.png",
+      roomBgImage: roomBgImage.trim(),
       defaultRoomTab,
       ...(isAdmin
         ? {
@@ -1460,6 +1474,9 @@ export default function AdminPanel({
         conanWorkPoster,
         conanWorkYearsAr,
         conanWorkYearsEn,
+        moviesBgLeft,
+        moviesBgRight,
+        roomBgImage,
         staffNoteAr,
         defaultRoomTab,
         maintenanceMode,
@@ -1506,6 +1523,9 @@ export default function AdminPanel({
     setConanWorkPoster("/assets/aistudio/image_4d22f24a.png");
     setConanWorkYearsAr("1996 – مستمر");
     setConanWorkYearsEn("1996 – Ongoing");
+    setMoviesBgLeft("/assets/aistudio/image_901b8024.png");
+    setMoviesBgRight("/assets/aistudio/image_11a6cccc.png");
+    setRoomBgImage("");
     setDefaultRoomTab("list");
     showToast("تمت استعادة القيم الافتراضية في النموذج — اضغط حفظ لتطبيقها.");
   };
@@ -1690,11 +1710,26 @@ export default function AdminPanel({
       ? { tabActive: "bg-emerald-600 text-white", iconBox: "bg-emerald-500/15 border-emerald-500/35 text-emerald-400" }
       : { tabActive: "bg-red-600 text-white", iconBox: "bg-red-600/15 border-red-500/35 text-red-400" };
 
+  const resolvedRoomBg = resolveImageKey(roomBgImage, imageLibrary);
+
   return (
     <div
       className="fixed inset-0 z-[120] bg-[#06080D]/95 backdrop-blur-xl flex flex-col overflow-hidden text-white font-sans"
       dir="rtl"
     >
+      {/* Custom Moderator/Admin Room Background Wallpaper */}
+      {resolvedRoomBg && (
+        <div aria-hidden="true" className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
+          <img
+            src={resolvedRoomBg}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover object-center opacity-22"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#06080D]/80 via-[#06080D]/82 to-[#06080D]/94" />
+        </div>
+      )}
+
       {/* Feedback Toast */}
       {feedback && (
         <div
@@ -1714,7 +1749,7 @@ export default function AdminPanel({
       )}
 
       {/* Header */}
-      <header className="h-20 bg-[#0B0F17] border-b border-white/10 px-4 sm:px-8 flex items-center justify-between shrink-0">
+      <header className="relative z-10 h-20 bg-[#0B0F17]/92 border-b border-white/10 px-4 sm:px-8 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3.5">
           <div
             className={`w-10 h-10 rounded-xl border flex items-center justify-center ${roomAccentClasses.iconBox}`}
@@ -1779,7 +1814,7 @@ export default function AdminPanel({
       </header>
 
       {/* Sub-Navigation */}
-      <div className="bg-[#0D111A] border-b border-white/10 px-4 sm:px-8 py-3 flex items-center gap-2 overflow-x-auto shrink-0">
+      <div className="relative z-10 bg-[#0D111A]/92 border-b border-white/10 px-4 sm:px-8 py-3 flex items-center gap-2 overflow-x-auto shrink-0">
         <button
           type="button"
           onClick={() => setActiveTab("list")}
@@ -1944,7 +1979,7 @@ export default function AdminPanel({
 
       {/* Main Content */}
       <div
-        className={`flex-1 overflow-y-auto max-w-5xl w-full mx-auto ${
+        className={`relative z-10 flex-1 overflow-y-auto max-w-5xl w-full mx-auto ${
           roomDensity === "compact" ? "p-3 sm:p-5" : "p-4 sm:p-8"
         }`}
       >
@@ -5147,6 +5182,296 @@ export default function AdminPanel({
                     className="w-full bg-[#07090E] border border-white/15 focus:border-red-500 rounded-lg px-3.5 py-2 text-white text-xs font-mono outline-none"
                   />
                 </div>
+              </div>
+            </div>
+
+            {/* 2b. Site Images, Movies Backgrounds & Character Portraits Customizer (Moderators & Admins) */}
+            <div className="bg-[#0D111A] border border-white/10 rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+                <div>
+                  <h3 className="font-bold text-sm text-white flex items-center gap-2">
+                    <ImageIcon className="w-4 h-4 text-amber-400" />
+                    <span>تخصيص صور الموقع وصور الشخصيات وخلفية الغرفة</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    اختر أي صورة من جهازك أو من مكتبة الموقع أو من صور الشخصيات لتطبيقها على الواجهة أو قسم الأفلام أو خلفية غرفة المشرفين.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("images")}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-[11px] font-semibold cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>إضافة صور للموقع</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("characters")}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-400/35 text-red-200 text-[11px] font-semibold cursor-pointer"
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>إضافة صور شخصيات</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 4 Customizable Visual Slots */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {(
+                  [
+                    {
+                      key: "heroImage" as const,
+                      label: "صورة الواجهة الرئيسية للموقع",
+                      value: heroImage,
+                      set: setHeroImage,
+                      defaultVal: "/assets/aistudio/image_4d22f24a.png",
+                      hint: "تظهر في أعلى الصفحة الرئيسية",
+                    },
+                    {
+                      key: "roomBgImage" as const,
+                      label: "خلفية غرفة المشرفين",
+                      value: roomBgImage,
+                      set: setRoomBgImage,
+                      defaultVal: "",
+                      hint: "صورة خلفية شخصية/موقع داخل الغرفة",
+                    },
+                    {
+                      key: "moviesBgLeft" as const,
+                      label: "خلفية قسم الأفلام — الصورة 1",
+                      value: moviesBgLeft,
+                      set: setMoviesBgLeft,
+                      defaultVal: "/assets/aistudio/image_901b8024.png",
+                      hint: "الجانب الأول من خلفية تبويب الأفلام",
+                    },
+                    {
+                      key: "moviesBgRight" as const,
+                      label: "خلفية قسم الأفلام — الصورة 2",
+                      value: moviesBgRight,
+                      set: setMoviesBgRight,
+                      defaultVal: "/assets/aistudio/image_11a6cccc.png",
+                      hint: "الجانب الثاني من خلفية تبويب الأفلام",
+                    },
+                  ] as const
+                ).map((slot) => {
+                  const preview = resolveImageKey(slot.value, imageLibrary);
+                  const isSelected = visualPickerTarget === slot.key;
+                  return (
+                    <div
+                      key={slot.key}
+                      onClick={() => setVisualPickerTarget(slot.key)}
+                      className={`rounded-xl border p-3 space-y-2.5 cursor-pointer transition-colors ${
+                        isSelected
+                          ? "bg-white/[0.06] border-amber-400/70"
+                          : "bg-[#07090E] border-white/10 hover:border-white/25"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-white block truncate">
+                            {slot.label}
+                          </span>
+                          <span className="text-[10px] text-slate-400 block truncate">
+                            {slot.hint}
+                          </span>
+                        </div>
+                        {isSelected && (
+                          <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold shrink-0">
+                            محدد
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="aspect-video w-full rounded-lg overflow-hidden border border-white/10 bg-black/60 flex items-center justify-center">
+                        {preview ? (
+                          <img
+                            src={preview}
+                            alt={slot.label}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover object-top"
+                          />
+                        ) : (
+                          <span className="text-[11px] text-slate-500">بدون صورة (خلفية داكنة)</span>
+                        )}
+                      </div>
+
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={slot.value}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => slot.set(e.target.value)}
+                        placeholder="https://... أو مفتاح صورة"
+                        className="w-full bg-[#0B0F17] border border-white/15 focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-[11px] text-white font-mono outline-none"
+                      />
+
+                      <div
+                        className="flex flex-wrap items-center gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold cursor-pointer">
+                          <Upload className="w-3 h-3" />
+                          <span>رفع من جهازك</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="sr-only"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              const reader = new FileReader();
+                              reader.onload = async () => {
+                                const raw = String(reader.result || "");
+                                if (!raw) return;
+                                const compressed = await compressImageDataUrl(raw);
+                                slot.set(compressed);
+                                showToast(`تم تحديث «${slot.label}» — اضغط حفظ لتطبيقها.`);
+                              };
+                              reader.readAsDataURL(file);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                        {slot.key === "roomBgImage" && slot.value && (
+                          <button
+                            type="button"
+                            onClick={() => slot.set("")}
+                            className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-red-600/25 border border-white/10 text-slate-300 hover:text-red-200 text-[11px] font-semibold cursor-pointer"
+                          >
+                            إزالة
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => slot.set(slot.defaultVal)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 text-[11px] cursor-pointer ms-auto"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>افتراضي</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Unified Quick Picker from Site Library OR Character Portraits */}
+              <div className="pt-3 border-t border-white/10 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-200">
+                    اختيار سريع للصورة المحددة (
+                    {visualPickerTarget === "heroImage"
+                      ? "صورة الواجهة الرئيسية"
+                      : visualPickerTarget === "roomBgImage"
+                      ? "خلفية غرفة المشرفين"
+                      : visualPickerTarget === "moviesBgLeft"
+                      ? "خلفية الأفلام 1"
+                      : "خلفية الأفلام 2"}
+                    ):
+                  </span>
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#07090E] border border-white/10 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setVisualPickerSource("site")}
+                      className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                        visualPickerSource === "site"
+                          ? "bg-amber-600 text-white"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      صور الموقع والمكتبة ({EXPLICIT_IMAGES.length + imageLibrary.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisualPickerSource("characters")}
+                      className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                        visualPickerSource === "characters"
+                          ? "bg-red-600 text-white"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      صور الشخصيات (
+                      {characters.filter((c) => Boolean(resolveImageKey(c.portraitImage, imageLibrary))).length}
+                      )
+                    </button>
+                  </div>
+                </div>
+
+                {visualPickerSource === "site" ? (
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 max-h-48 overflow-y-auto pe-1">
+                    {[
+                      ...EXPLICIT_IMAGES.map((i) => ({ key: i.key, label: i.label, src: i.url })),
+                      ...imageLibrary.map((i) => ({
+                        key: i.key,
+                        label: i.label,
+                        src: resolveImageKey(i.url, imageLibrary),
+                      })),
+                    ]
+                      .filter((i) => Boolean(i.src))
+                      .map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => {
+                            if (visualPickerTarget === "heroImage") setHeroImage(item.key);
+                            else if (visualPickerTarget === "roomBgImage") setRoomBgImage(item.key);
+                            else if (visualPickerTarget === "moviesBgLeft") setMoviesBgLeft(item.key);
+                            else setMoviesBgRight(item.key);
+                            showToast(`تم اختيار «${item.label}» — اضغط حفظ لتطبيقها.`);
+                          }}
+                          className="group relative aspect-video rounded-lg overflow-hidden border border-white/15 hover:border-amber-400 bg-black cursor-pointer"
+                          title={item.label}
+                        >
+                          <img
+                            src={item.src}
+                            alt={item.label}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                          />
+                          <span className="absolute inset-x-0 bottom-0 bg-black/75 px-1.5 py-0.5 text-[9px] text-white truncate text-start">
+                            {item.label}
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 max-h-48 overflow-y-auto pe-1">
+                    {characters
+                      .map((c) => ({
+                        id: c.id,
+                        label: c.nameAr || c.nameEn,
+                        val: c.portraitImage || "",
+                        src: resolveImageKey(c.portraitImage, imageLibrary),
+                      }))
+                      .filter((c) => Boolean(c.src))
+                      .map((ch) => (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() => {
+                            if (visualPickerTarget === "heroImage") setHeroImage(ch.val);
+                            else if (visualPickerTarget === "roomBgImage") setRoomBgImage(ch.val);
+                            else if (visualPickerTarget === "moviesBgLeft") setMoviesBgLeft(ch.val);
+                            else setMoviesBgRight(ch.val);
+                            showToast(`تم اختيار صورة الشخصية «${ch.label}» — اضغط حفظ لتطبيقها.`);
+                          }}
+                          className="group relative aspect-square rounded-lg overflow-hidden border border-white/15 hover:border-red-400 bg-black cursor-pointer"
+                          title={ch.label}
+                        >
+                          <img
+                            src={ch.src}
+                            alt={ch.label}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform"
+                          />
+                          <span className="absolute inset-x-0 bottom-0 bg-black/75 px-1.5 py-0.5 text-[9px] text-white truncate text-start">
+                            {ch.label}
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                )}
               </div>
             </div>
 

@@ -1945,6 +1945,8 @@ export default function GoogleDrivePlayer({
                   onProgressTick={handleMoqtadaProgress}
                   onEnded={handleVideoEnded}
                   phoneMode={phoneMode}
+                  driveSources={driveSources}
+                  onSwitchToDrive={() => handleSelectEngine("drive")}
                 />
               ) : !hasAnySource || !(useNativeVideo ? nativeVideoSrc : resolvedEmbedSrc) ? (
                 <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#07090E] px-5 text-center space-y-3.5 overflow-y-auto py-4">

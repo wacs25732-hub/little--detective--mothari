@@ -49,6 +49,7 @@ import ReleaseForecastSection from "./ReleaseForecastSection";
 import DesktopCommentsSection from "./DesktopCommentsSection";
 import CommunityDiscussionsSection from "./CommunityDiscussionsSection";
 import ConanWorksHub from "./ConanWorksHub";
+import Movie29EventBanner from "./Movie29EventBanner";
 import { trackSiteEvent } from "../lib/activityTracker";
 import {
   Play,
@@ -148,6 +149,7 @@ const PersonalWatchNotesPanel = lazyWithRetry(() => import("./PersonalWatchNotes
 const MangaShelfSection = lazyWithRetry(() => import("./MangaShelfSection"));
 const ConanSoundboardSection = lazyWithRetry(() => import("./ConanSoundboardSection"));
 const StoryArcGuideModal = lazyWithRetry(() => import("./StoryArcGuideModal"));
+const Movie29RatingEvent = lazyWithRetry(() => import("./Movie29RatingEvent"));
 
 export type DashboardTab =
   | "all"
@@ -157,6 +159,7 @@ export type DashboardTab =
   | "characters"
   | "stats"
   | "discussions"
+  | "movie29"
   | "news";
 
 interface ConanDashboardProps {
@@ -165,6 +168,7 @@ interface ConanDashboardProps {
   shows: Show[];
   news?: NewsItem[];
   role?: Role;
+  staffToken?: string | null;
   platformConfig: PlatformConfig;
   onUpdatePlatformConfig: (partial: Partial<PlatformConfig>) => void;
   onUpdateEpisode: (episodeId: string, updatedData: Partial<Episode>) => Promise<void>;
@@ -423,6 +427,7 @@ export default function ConanDashboard({
   shows,
   news = [],
   role,
+  staffToken = null,
   platformConfig,
   onUpdatePlatformConfig,
   onUpdateEpisode,
@@ -1057,6 +1062,13 @@ export default function ConanDashboard({
   const heroArtSrc =
     platformConfig.heroImage !== undefined ? platformConfig.heroImage : HERO_FEATURE_IMAGE;
 
+  const moviesBgLeftSrc =
+    resolveImageKey(platformConfig.moviesBgLeft, imageLibrary) ||
+    "/assets/aistudio/image_901b8024.png";
+  const moviesBgRightSrc =
+    resolveImageKey(platformConfig.moviesBgRight, imageLibrary) ||
+    "/assets/aistudio/image_11a6cccc.png";
+
   const latestWorkCoverSrc = useMemo(() => {
     if (latestPublishedWork && resolveImageKey(latestPublishedWork.item.coverImage, imageLibrary)) {
       return latestPublishedWork.item.coverImage;
@@ -1112,6 +1124,7 @@ export default function ConanDashboard({
   );
   const showNewsSection = activeTab === "news";
   const showDiscussionsSection = activeTab === "discussions";
+  const showMovie29Section = activeTab === "movie29";
 
   return (
     <div className="w-full">
@@ -1893,6 +1906,19 @@ export default function ConanDashboard({
                         {language === "ar" ? "الأركات" : "Arc Guide"}
                       </span>
                     </button>
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      onClick={() => onChangeTab("movie29")}
+                      className="flex flex-col items-center gap-1.5 active:scale-90 transition-transform cursor-pointer"
+                    >
+                      <span className="w-13 h-13 rounded-2xl bg-sky-500/20 border border-sky-400/55 text-amber-300 flex items-center justify-center">
+                        <Star className="w-6 h-6 fill-current" />
+                      </span>
+                      <span className="text-[11px] font-bold text-sky-200 leading-tight truncate max-w-full">
+                        {language === "ar" ? "فيلم 29" : "Movie 29"}
+                      </span>
+                    </button>
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2.5 sm:gap-3.5 mt-6 lg:mt-8">
@@ -1985,6 +2011,17 @@ export default function ConanDashboard({
                         <span className="truncate">{t(language, "askAgasa")}</span>
                       </button>
                     )}
+                    <button
+                      type="button"
+                      data-sfx="tab"
+                      onClick={() => onChangeTab("movie29")}
+                      className="inline-flex items-center justify-center gap-2 font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-100 hover:text-white border border-sky-400/60 hover:border-sky-300 rounded-xl whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95 min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm"
+                    >
+                      <Star className="w-4 h-4 text-amber-400 fill-current" />
+                      <span className="truncate">
+                        {language === "ar" ? "تقييم فيلم 29" : "Rate Movie 29"}
+                      </span>
+                    </button>
                   </div>
                 )}
 
@@ -2234,13 +2271,13 @@ export default function ConanDashboard({
         >
           <div className="absolute inset-0 grid grid-cols-1 md:grid-cols-2">
             <img
-              src="/assets/aistudio/image_901b8024.png"
+              src={moviesBgLeftSrc}
               alt=""
               className="w-full h-full object-cover object-top opacity-35"
               loading="eager"
             />
             <img
-              src="/assets/aistudio/image_11a6cccc.png"
+              src={moviesBgRightSrc}
               alt=""
               className="hidden md:block w-full h-full object-cover object-center opacity-35"
               loading="eager"
@@ -2283,8 +2320,8 @@ export default function ConanDashboard({
           </div>
         )}
 
-        {/* Workspace Search, Filter & Language Toolbar (Hidden in News, Characters, Stats & Discussions tabs) */}
-        {!showNewsSection && !showCharactersSection && !showStatsSection && !showDiscussionsSection && (
+        {/* Workspace Search, Filter & Language Toolbar (Hidden in News, Characters, Stats, Discussions & Movie 29 tabs) */}
+        {!showNewsSection && !showCharactersSection && !showStatsSection && !showDiscussionsSection && !showMovie29Section && (
         <div
           className={`flex justify-between gap-3 pb-5 border-b border-white/10 ${
             phoneMode ? "flex-col items-stretch" : "flex-col lg:flex-row lg:items-center gap-4 pb-6"
@@ -2586,7 +2623,7 @@ export default function ConanDashboard({
         )}
 
         {/* Collapsible Season & Movie Progress Tracker */}
-        {!isPhoneHomeClean && !showNewsSection && !showCharactersSection && !showStatsSection && !showDiscussionsSection && showProgressTracker && (
+        {!isPhoneHomeClean && !showNewsSection && !showCharactersSection && !showStatsSection && !showDiscussionsSection && !showMovie29Section && showProgressTracker && (
           <Suspense fallback={null}>
             <SeasonMovieProgressTracker
               episodes={visibleEpisodes}
@@ -2676,6 +2713,28 @@ export default function ConanDashboard({
             isStaffAuthorized={canManage}
             onSignInGoogle={onSignInGoogle || (() => {})}
           />
+        )}
+
+        {/* Movie 29 Rating & Opinion Discussion Event */}
+        {showMovie29Section && (
+          <Suspense
+            fallback={
+              <div className="py-16 flex items-center justify-center">
+                <div className="w-8 h-8 border-2 border-sky-500 border-t-transparent rounded-full animate-spin" />
+              </div>
+            }
+          >
+            <Movie29RatingEvent
+              language={language}
+              phoneMode={phoneMode}
+              memberUser={memberUser || null}
+              isMemberSigningIn={isMemberSigningIn}
+              isStaffAuthorized={canManage}
+              staffToken={staffToken}
+              onSignInGoogle={onSignInGoogle}
+              onBack={() => onChangeTab("all")}
+            />
+          </Suspense>
         )}
 
         {/* Dedicated News Room View ("غرفة الأخبار") */}
@@ -2893,12 +2952,18 @@ export default function ConanDashboard({
           </section>
         )}
 
-        {/* Daily Detective Quote Spotlight (Home tab when not searching) */}
+        {/* Daily Detective Quote Spotlight & Featured Movie 29 Event (Home tab when not searching) */}
         {activeTab === "all" && !searchQuery.trim() && (
-          <DetectiveQuoteSpotlight
-            language={language}
-            onSelectCharacter={handleOpenCharacterDossier}
-          />
+          <>
+            <Movie29EventBanner
+              language={language}
+              onOpen={() => onChangeTab("movie29")}
+            />
+            <DetectiveQuoteSpotlight
+              language={language}
+              onSelectCharacter={handleOpenCharacterDossier}
+            />
+          </>
         )}
 
         {/* Continue Watching Strip (Desktop Home only; Phone Home focuses on Features + Episodes) */}
@@ -3166,6 +3231,14 @@ export default function ConanDashboard({
           </section>
         )}
 
+        {/* Featured Movie 29 Event Banner inside Movies Tab */}
+        {activeTab === "movies" && !searchQuery.trim() && (
+          <Movie29EventBanner
+            language={language}
+            onOpen={() => onChangeTab("movie29")}
+          />
+        )}
+
         {/* Section 1: Detective Conan Movies */}
         {showMoviesSection && (
           <section
@@ -3182,13 +3255,13 @@ export default function ConanDashboard({
               >
                 <div className="absolute inset-0 grid grid-cols-1 sm:grid-cols-2">
                   <img
-                    src="/assets/aistudio/image_901b8024.png"
+                    src={moviesBgLeftSrc}
                     alt=""
                     className="w-full h-full object-cover object-top opacity-28"
                     loading="lazy"
                   />
                   <img
-                    src="/assets/aistudio/image_11a6cccc.png"
+                    src={moviesBgRightSrc}
                     alt=""
                     className="hidden sm:block w-full h-full object-cover object-center opacity-28"
                     loading="lazy"

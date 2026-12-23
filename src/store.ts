@@ -198,6 +198,9 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   conanWorkPoster: "/assets/aistudio/image_4d22f24a.png",
   conanWorkYearsAr: "1996 – مستمر",
   conanWorkYearsEn: "1996 – Ongoing",
+  moviesBgLeft: "/assets/aistudio/image_901b8024.png",
+  moviesBgRight: "/assets/aistudio/image_11a6cccc.png",
+  roomBgImage: "",
   staffNoteAr: "",
   defaultRoomTab: "list",
   maintenanceMode: false,
@@ -259,6 +262,13 @@ function getStoredPlatformConfig(): PlatformConfig {
         conanWorkPoster:
           sanitizeImageRef(parsed.conanWorkPoster ?? DEFAULT_PLATFORM_CONFIG.conanWorkPoster) ||
           DEFAULT_PLATFORM_CONFIG.conanWorkPoster,
+        moviesBgLeft:
+          sanitizeImageRef(parsed.moviesBgLeft ?? DEFAULT_PLATFORM_CONFIG.moviesBgLeft) ||
+          DEFAULT_PLATFORM_CONFIG.moviesBgLeft,
+        moviesBgRight:
+          sanitizeImageRef(parsed.moviesBgRight ?? DEFAULT_PLATFORM_CONFIG.moviesBgRight) ||
+          DEFAULT_PLATFORM_CONFIG.moviesBgRight,
+        roomBgImage: sanitizeImageRef(parsed.roomBgImage ?? ""),
       };
     }
   } catch {
@@ -1049,6 +1059,18 @@ export function useStore() {
                 serverCfg.conanWorkYearsEn ||
                 prev.conanWorkYearsEn ||
                 DEFAULT_PLATFORM_CONFIG.conanWorkYearsEn,
+              moviesBgLeft:
+                serverCfg.moviesBgLeft !== undefined
+                  ? sanitizeImageRef(serverCfg.moviesBgLeft) || DEFAULT_PLATFORM_CONFIG.moviesBgLeft
+                  : prev.moviesBgLeft || DEFAULT_PLATFORM_CONFIG.moviesBgLeft,
+              moviesBgRight:
+                serverCfg.moviesBgRight !== undefined
+                  ? sanitizeImageRef(serverCfg.moviesBgRight) || DEFAULT_PLATFORM_CONFIG.moviesBgRight
+                  : prev.moviesBgRight || DEFAULT_PLATFORM_CONFIG.moviesBgRight,
+              roomBgImage:
+                serverCfg.roomBgImage !== undefined
+                  ? sanitizeImageRef(serverCfg.roomBgImage)
+                  : prev.roomBgImage || "",
             };
             try {
               localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(merged));
@@ -1358,6 +1380,18 @@ export function useStore() {
         ...partial,
         heroImage:
           partial.heroImage !== undefined ? sanitizeImageRef(partial.heroImage) : prev.heroImage,
+        moviesBgLeft:
+          partial.moviesBgLeft !== undefined
+            ? sanitizeImageRef(partial.moviesBgLeft)
+            : prev.moviesBgLeft,
+        moviesBgRight:
+          partial.moviesBgRight !== undefined
+            ? sanitizeImageRef(partial.moviesBgRight)
+            : prev.moviesBgRight,
+        roomBgImage:
+          partial.roomBgImage !== undefined
+            ? sanitizeImageRef(partial.roomBgImage)
+            : prev.roomBgImage,
       };
       try {
         localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(next));

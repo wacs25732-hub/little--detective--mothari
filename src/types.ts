@@ -95,6 +95,10 @@ export interface PlatformConfig {
   conanWorkPoster: string;
   conanWorkYearsAr: string;
   conanWorkYearsEn: string;
+  // Movies Section & Staff Room Custom Backgrounds
+  moviesBgLeft?: string;
+  moviesBgRight?: string;
+  roomBgImage?: string;
   // Staff Room Customization
   staffNoteAr: string;
   defaultRoomTab: RoomTabKey;

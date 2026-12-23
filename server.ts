@@ -2,6 +2,8 @@ import express, { Request, Response, NextFunction } from "express";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
+import { Readable } from "stream";
+import type { ReadableStream as NodeWebReadableStream } from "stream/web";
 import Database from "better-sqlite3";
 import nodemailer from "nodemailer";
 import Papa from "papaparse";
@@ -3095,6 +3097,9 @@ const PLATFORM_CONFIG_EXTRA_COLUMNS: Array<[string, string]> = [
   ["conanWorkYearsEn", "TEXT NOT NULL DEFAULT ''"],
   ["staffNoteAr", "TEXT NOT NULL DEFAULT ''"],
   ["defaultRoomTab", "TEXT NOT NULL DEFAULT 'list'"],
+  ["moviesBgLeft", "TEXT NOT NULL DEFAULT ''"],
+  ["moviesBgRight", "TEXT NOT NULL DEFAULT ''"],
+  ["roomBgImage", "TEXT NOT NULL DEFAULT ''"],
   ["maintenanceMode", "INTEGER NOT NULL DEFAULT 0"],
   ["maintenanceMessageAr", "TEXT NOT NULL DEFAULT ''"],
   ["maintenanceMessageEn", "TEXT NOT NULL DEFAULT ''"],
@@ -3168,6 +3173,9 @@ function mapPlatformConfigRow(row: Record<string, any>) {
     conanWorkPoster: sanitizeUrlInput(String(row.conanWorkPoster || "")),
     conanWorkYearsAr: String(row.conanWorkYearsAr || ""),
     conanWorkYearsEn: String(row.conanWorkYearsEn || ""),
+    moviesBgLeft: sanitizeUrlInput(String(row.moviesBgLeft || "")),
+    moviesBgRight: sanitizeUrlInput(String(row.moviesBgRight || "")),
+    roomBgImage: sanitizeUrlInput(String(row.roomBgImage || "")),
     staffNoteAr: String(row.staffNoteAr || ""),
     defaultRoomTab: safeTab,
     maintenanceMode: Boolean(row.maintenanceMode),
@@ -3259,6 +3267,18 @@ app.put("/api/platform-config", requireRole(["admin", "moderator"]), (req: Authe
         : existing?.conanWorkPoster || "",
     conanWorkYearsAr: strField("conanWorkYearsAr", 80, existing?.conanWorkYearsAr || ""),
     conanWorkYearsEn: strField("conanWorkYearsEn", 80, existing?.conanWorkYearsEn || ""),
+    moviesBgLeft:
+      typeof body.moviesBgLeft === "string"
+        ? sanitizeUrlInput(body.moviesBgLeft)
+        : existing?.moviesBgLeft || "",
+    moviesBgRight:
+      typeof body.moviesBgRight === "string"
+        ? sanitizeUrlInput(body.moviesBgRight)
+        : existing?.moviesBgRight || "",
+    roomBgImage:
+      typeof body.roomBgImage === "string"
+        ? sanitizeUrlInput(body.roomBgImage)
+        : existing?.roomBgImage || "",
     staffNoteAr: isAdminCaller
       ? strField("staffNoteAr", 500, existing?.staffNoteAr || "")
       : existing?.staffNoteAr || "",
@@ -3288,6 +3308,7 @@ app.put("/api/platform-config", requireRole(["admin", "moderator"]), (req: Authe
       showConanWorksHub, conanWorkTitleAr, conanWorkTitleEn,
       conanWorkDescAr, conanWorkDescEn, conanWorkPoster,
       conanWorkYearsAr, conanWorkYearsEn,
+      moviesBgLeft, moviesBgRight, roomBgImage,
       staffNoteAr, defaultRoomTab,
       maintenanceMode, maintenanceMessageAr, maintenanceMessageEn,
       updatedAt
@@ -3300,6 +3321,7 @@ app.put("/api/platform-config", requireRole(["admin", "moderator"]), (req: Authe
       ?, ?, ?,
       ?, ?, ?,
       ?, ?,
+      ?, ?, ?,
       ?, ?,
       ?, ?, ?,
       ?
@@ -3334,6 +3356,9 @@ app.put("/api/platform-config", requireRole(["admin", "moderator"]), (req: Authe
     config.conanWorkPoster,
     config.conanWorkYearsAr,
     config.conanWorkYearsEn,
+    config.moviesBgLeft,
+    config.moviesBgRight,
+    config.roomBgImage,
     config.staffNoteAr,
     config.defaultRoomTab,
     config.maintenanceMode ? 1 : 0,
@@ -4813,6 +4838,232 @@ function inferMoqtadaExtFromMime(contentType: string): string | null {
   return null;
 }
 
+const MOQTADA_DRIVE_FILE_ID_RE = /^[a-zA-Z0-9_-]{10,100}$/;
+const MOQTADA_DRIVE_RK_RE = /^[a-zA-Z0-9_-]{1,100}$/;
+const MOQTADA_DRIVE_MAX_REDIRECTS = 6;
+const MOQTADA_DRIVE_MAX_HTML_BYTES = 256 * 1024;
+
+function extractServerDriveInfo(rawUrl: string): { fileId: string; rk: string | null } | null {
+  const s = String(rawUrl || "").replace(/&amp;/gi, "&").trim();
+  if (!s) return null;
+  if (/(?:^|\/|\.)drive\.google\.com\/(?:drive\/)?(?:u\/\d+\/)?folders\/[a-zA-Z0-9_-]+/i.test(s)) {
+    return null;
+  }
+  const isGoogleHost = /(?:^|https?:\/\/|\/\/)(?:www\.)?(?:drive\.google\.com|drive\.usercontent\.google\.com|docs\.google\.com|lh3\.googleusercontent\.com)\//i.test(
+    s
+  );
+  if (!isGoogleHost) return null;
+
+  let fileId: string | null = null;
+  const fileMatch = s.match(/\/(?:file\/)?(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]{10,100})/);
+  if (fileMatch && fileMatch[1]) {
+    fileId = fileMatch[1];
+  } else {
+    const lh3Match = s.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,100})/);
+    if (lh3Match && lh3Match[1]) {
+      fileId = lh3Match[1];
+    } else {
+      const idMatch = s.match(/[?&]id=([a-zA-Z0-9_-]{10,100})/);
+      if (idMatch && idMatch[1]) fileId = idMatch[1];
+    }
+  }
+  if (!fileId || !MOQTADA_DRIVE_FILE_ID_RE.test(fileId)) return null;
+
+  const rkMatch = s.match(/[?&]resourcekey=([a-zA-Z0-9_-]{1,100})/i);
+  const rk = rkMatch && rkMatch[1] && MOQTADA_DRIVE_RK_RE.test(rkMatch[1]) ? rkMatch[1] : null;
+  return { fileId, rk };
+}
+
+function buildMoqtadaDriveProxyPath(fileId: string, rk?: string | null): string {
+  const base = `/api/moqtada/drive-stream/${encodeURIComponent(fileId)}`;
+  return rk && MOQTADA_DRIVE_RK_RE.test(rk) ? `${base}?rk=${encodeURIComponent(rk)}` : base;
+}
+
+function resolveMoqtadaStreamUrl(
+  id: unknown,
+  sourceType: unknown,
+  externalUrl: unknown
+): string {
+  if (sourceType === "url" && typeof externalUrl === "string" && externalUrl.trim()) {
+    const drive = extractServerDriveInfo(externalUrl);
+    if (drive) return buildMoqtadaDriveProxyPath(drive.fileId, drive.rk);
+    return externalUrl;
+  }
+  return `/api/moqtada/stream/${String(id || "")}`;
+}
+
+function isAllowedGoogleDriveProxyUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== "443") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":")) return false;
+    return (
+      host === "drive.google.com" ||
+      host === "drive.usercontent.google.com" ||
+      host === "docs.google.com" ||
+      host.endsWith(".googleusercontent.com") ||
+      host.endsWith(".googlevideo.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function collectSetCookies(headers: Headers, jar: Map<string, string>): void {
+  const anyHeaders = headers as Headers & { getSetCookie?: () => string[] };
+  const list =
+    typeof anyHeaders.getSetCookie === "function"
+      ? anyHeaders.getSetCookie()
+      : (() => {
+          const single = headers.get("set-cookie");
+          return single ? [single] : [];
+        })();
+  for (const raw of list) {
+    const firstPart = raw.split(";")[0]?.trim();
+    if (!firstPart) continue;
+    const eqIdx = firstPart.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const name = firstPart.slice(0, eqIdx).trim();
+    const val = firstPart.slice(eqIdx + 1).trim();
+    if (name && val && val.toLowerCase() !== "deleted") {
+      jar.set(name, val);
+    }
+  }
+}
+
+function serializeCookieJar(jar: Map<string, string>): string {
+  return Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join("; ");
+}
+
+function decodeBasicHtmlEntities(s: string): string {
+  return s
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+}
+
+function parseDriveConfirmFormUrl(html: string, fallbackFileId: string, rk: string | null): string | null {
+  const formMatch = html.match(/<form[^>]*id=["']download-form["'][^>]*action=["']([^"']+)["'][^>]*>([\s\S]*?)<\/form>/i)
+    || html.match(/<form[^>]*action=["'](https:\/\/drive\.usercontent\.google\.com\/download[^"']*)["'][^>]*>([\s\S]*?)<\/form>/i);
+
+  if (formMatch) {
+    const actionRaw = decodeBasicHtmlEntities(formMatch[1].trim());
+    const formBody = formMatch[2] || "";
+    if (!isAllowedGoogleDriveProxyUrl(actionRaw)) return null;
+    const nextUrl = new URL(actionRaw);
+    const inputRe = /<input[^>]+name=["']([^"']+)["'][^>]*value=["']([^"']*)["'][^>]*>/gi;
+    const allowedFields = new Set(["id", "export", "confirm", "uuid", "at", "resourcekey", "authuser"]);
+    let m: RegExpExecArray | null;
+    while ((m = inputRe.exec(formBody)) !== null) {
+      const name = m[1].trim();
+      const val = decodeBasicHtmlEntities(m[2].trim());
+      if (allowedFields.has(name) && val) {
+        nextUrl.searchParams.set(name, val);
+      }
+    }
+    if (!nextUrl.searchParams.get("id")) nextUrl.searchParams.set("id", fallbackFileId);
+    if (!nextUrl.searchParams.get("export")) nextUrl.searchParams.set("export", "download");
+    if (!nextUrl.searchParams.get("confirm")) nextUrl.searchParams.set("confirm", "t");
+    if (rk && !nextUrl.searchParams.get("resourcekey")) nextUrl.searchParams.set("resourcekey", rk);
+    return isAllowedGoogleDriveProxyUrl(nextUrl.toString()) ? nextUrl.toString() : null;
+  }
+
+  // Legacy confirm token fallback inside links
+  const confirmMatch = html.match(/[?&]confirm=([0-9A-Za-z_-]+)/i);
+  if (confirmMatch && confirmMatch[1]) {
+    const legacy = new URL("https://drive.usercontent.google.com/download");
+    legacy.searchParams.set("id", fallbackFileId);
+    legacy.searchParams.set("export", "download");
+    legacy.searchParams.set("confirm", confirmMatch[1]);
+    if (rk) legacy.searchParams.set("resourcekey", rk);
+    const uuidMatch = html.match(/[?&]uuid=([0-9A-Za-z_-]+)/i);
+    if (uuidMatch && uuidMatch[1]) legacy.searchParams.set("uuid", uuidMatch[1]);
+    return legacy.toString();
+  }
+
+  return null;
+}
+
+async function readResponseTextCapped(response: globalThis.Response, maxBytes: number): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done || !value) break;
+      const remaining = maxBytes - total;
+      if (remaining <= 0) break;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(slice);
+      total += slice.byteLength;
+      if (total >= maxBytes) break;
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      /* ignore cancel error */
+    }
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function fetchGoogleDriveFollowRedirects(
+  startUrl: string,
+  jar: Map<string, string>,
+  opts: { method: "GET" | "HEAD"; range?: string; signal: AbortSignal }
+): Promise<globalThis.Response> {
+  let currentUrl = startUrl;
+  for (let hop = 0; hop <= MOQTADA_DRIVE_MAX_REDIRECTS; hop++) {
+    if (!isAllowedGoogleDriveProxyUrl(currentUrl)) {
+      throw new Error("DISALLOWED_HOST");
+    }
+    const headers: Record<string, string> = {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      Accept: "*/*",
+    };
+    const cookieHeader = serializeCookieJar(jar);
+    if (cookieHeader) headers.Cookie = cookieHeader;
+    if (opts.range) headers.Range = opts.range;
+
+    const upstream = await fetch(currentUrl, {
+      method: opts.method,
+      headers,
+      redirect: "manual",
+      signal: opts.signal,
+    });
+    collectSetCookies(upstream.headers, jar);
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      const loc = upstream.headers.get("location");
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        /* ignore */
+      }
+      if (!loc) throw new Error("REDIRECT_MISSING_LOCATION");
+      const resolved = new URL(loc, currentUrl).toString();
+      if (!isAllowedGoogleDriveProxyUrl(resolved)) {
+        throw new Error("DISALLOWED_HOST");
+      }
+      currentUrl = resolved;
+      continue;
+    }
+    return upstream;
+  }
+  throw new Error("TOO_MANY_REDIRECTS");
+}
+
 app.get("/api/moqtada/files", (_req, res) => {
   try {
     const rows = db
@@ -4822,10 +5073,7 @@ app.get("/api/moqtada/files", (_req, res) => {
       .all() as Array<Record<string, unknown>>;
     const files = rows.map((row) => ({
       ...row,
-      streamUrl:
-        row.sourceType === "url" && typeof row.externalUrl === "string"
-          ? row.externalUrl
-          : `/api/moqtada/stream/${row.id}`,
+      streamUrl: resolveMoqtadaStreamUrl(row.id, row.sourceType, row.externalUrl),
     }));
     res.json({ files });
   } catch (err) {
@@ -5252,6 +5500,157 @@ app.post("/api/moqtada/upload", requireRole(["admin", "moderator"]), (req, res) 
   req.pipe(writeStream);
 });
 
+async function handleMoqtadaDriveStream(req: Request, res: Response): Promise<void> {
+  const fileId = String(req.params.fileId || "").trim();
+  const rkRaw = typeof req.query.rk === "string" ? req.query.rk.trim() : "";
+  const rk = rkRaw && MOQTADA_DRIVE_RK_RE.test(rkRaw) ? rkRaw : null;
+
+  if (!MOQTADA_DRIVE_FILE_ID_RE.test(fileId)) {
+    res.status(400).json({ error: "invalid_drive_id", message: "Invalid Google Drive file ID." });
+    return;
+  }
+
+  const rawRange = typeof req.headers.range === "string" ? req.headers.range.trim() : "";
+  const safeRange = /^bytes=\d*-\d*$/i.test(rawRange) ? rawRange : undefined;
+  const method: "GET" | "HEAD" = req.method === "HEAD" ? "HEAD" : "GET";
+
+  const controller = new AbortController();
+  const abortOnClose = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  req.on("close", abortOnClose);
+
+  try {
+    const initialUrl = new URL("https://drive.usercontent.google.com/download");
+    initialUrl.searchParams.set("id", fileId);
+    initialUrl.searchParams.set("export", "download");
+    initialUrl.searchParams.set("confirm", "t");
+    if (rk) initialUrl.searchParams.set("resourcekey", rk);
+
+    const jar = new Map<string, string>();
+    let upstream = await fetchGoogleDriveFollowRedirects(initialUrl.toString(), jar, {
+      method: method === "HEAD" ? "GET" : "GET",
+      range: safeRange,
+      signal: controller.signal,
+    });
+
+    const firstType = (upstream.headers.get("content-type") || "").toLowerCase();
+    if (firstType.includes("text/html")) {
+      const html = await readResponseTextCapped(upstream, MOQTADA_DRIVE_MAX_HTML_BYTES);
+      const confirmUrl = parseDriveConfirmFormUrl(html, fileId, rk);
+      if (confirmUrl) {
+        upstream = await fetchGoogleDriveFollowRedirects(confirmUrl, jar, {
+          method: "GET",
+          range: safeRange,
+          signal: controller.signal,
+        });
+      } else {
+        const isQuota = /quota|too many users|download quota/i.test(html);
+        const isAccessDenied = /request access|sign in|you need access|accounts\.google\.com/i.test(html);
+        res.status(isQuota ? 429 : isAccessDenied ? 403 : 422).json({
+          error: isQuota ? "drive_quota_exceeded" : isAccessDenied ? "drive_private" : "drive_unavailable",
+          message: isQuota
+            ? "Google Drive download quota exceeded for this file."
+            : isAccessDenied
+            ? "This Google Drive file is private or requires sign-in."
+            : "Google Drive did not return a direct video stream.",
+        });
+        return;
+      }
+    }
+
+    const finalType = (upstream.headers.get("content-type") || "").toLowerCase().split(";")[0].trim();
+    if (finalType.includes("text/html") || finalType.includes("text/plain") || finalType.includes("application/json")) {
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        /* ignore */
+      }
+      res.status(422).json({
+        error: "drive_unavailable",
+        message: "Google Drive returned a webpage instead of a playable video stream.",
+      });
+      return;
+    }
+
+    if (!upstream.ok && upstream.status !== 206) {
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        /* ignore */
+      }
+      res.status(upstream.status === 416 ? 416 : 502).json({
+        error: "drive_upstream_error",
+        message: `Google Drive returned HTTP ${upstream.status}.`,
+      });
+      return;
+    }
+
+    const normalizedContentType =
+      finalType.startsWith("video/") || finalType.startsWith("audio/")
+        ? finalType
+        : "video/mp4";
+
+    const responseHeaders: Record<string, string> = {
+      "Content-Type": normalizedContentType,
+      "Accept-Ranges": "bytes",
+      "Content-Disposition": "inline",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "public, max-age=1800",
+    };
+    const contentLength = upstream.headers.get("content-length");
+    if (contentLength) responseHeaders["Content-Length"] = contentLength;
+    const contentRange = upstream.headers.get("content-range");
+    if (contentRange) responseHeaders["Content-Range"] = contentRange;
+
+    res.writeHead(upstream.status === 206 ? 206 : 200, responseHeaders);
+
+    if (method === "HEAD" || !upstream.body) {
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        /* ignore */
+      }
+      res.end();
+      return;
+    }
+
+    const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeWebReadableStream);
+    nodeStream.on("error", () => {
+      if (!res.writableEnded) res.destroy();
+    });
+    res.on("close", () => {
+      nodeStream.destroy();
+    });
+    nodeStream.pipe(res);
+  } catch (err) {
+    if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+      return;
+    }
+    const msg = err instanceof Error ? err.message : "";
+    if (!res.headersSent) {
+      if (msg === "DISALLOWED_HOST") {
+        res.status(400).json({ error: "disallowed_host", message: "Disallowed Google Drive redirect host." });
+      } else {
+        res.status(502).json({
+          error: "drive_proxy_failed",
+          message: "Failed to stream episode from Google Drive.",
+        });
+      }
+    }
+  } finally {
+    req.off("close", abortOnClose);
+  }
+}
+
+app.get("/api/moqtada/drive-stream/:fileId", (req, res) => {
+  void handleMoqtadaDriveStream(req, res);
+});
+
+app.head("/api/moqtada/drive-stream/:fileId", (req, res) => {
+  void handleMoqtadaDriveStream(req, res);
+});
+
 app.post("/api/moqtada/import-url", requireRole(["admin", "moderator"]), (req, res) => {
   const rawUrl = typeof req.body?.url === "string" ? req.body.url.trim() : "";
   const rawTitle = typeof req.body?.title === "string" ? req.body.title.trim().slice(0, 200) : "";
@@ -5261,11 +5660,13 @@ app.post("/api/moqtada/import-url", requireRole(["admin", "moderator"]), (req, r
     return res.status(400).json({ error: "Valid http(s) video URL is required." });
   }
 
+  const driveInfo = extractServerDriveInfo(rawUrl);
   const ext = path.extname(rawUrl.split("?")[0] || "").toLowerCase();
-  const mimeType = safeMoqtadaMime(ext);
+  const mimeType = driveInfo ? "video/mp4" : safeMoqtadaMime(ext);
   const id = `mq_url_${Date.now()}_${crypto.randomBytes(5).toString("hex")}`;
   const title = rawTitle || path.basename(rawUrl.split("?")[0] || "") || "Imported Stream";
   const createdAt = Date.now();
+  const streamUrl = driveInfo ? buildMoqtadaDriveProxyPath(driveInfo.fileId, driveInfo.rk) : rawUrl;
 
   try {
     db.prepare(
@@ -5283,7 +5684,7 @@ app.post("/api/moqtada/import-url", requireRole(["admin", "moderator"]), (req, r
         externalUrl: rawUrl,
         episodeId,
         createdAt,
-        streamUrl: rawUrl,
+        streamUrl,
       },
     });
   } catch (err) {
@@ -5307,6 +5708,10 @@ app.get("/api/moqtada/stream/:id", (req, res) => {
     return res.status(404).json({ error: "Video not found." });
   }
   if (row.sourceType === "url" && row.externalUrl) {
+    const driveInfo = extractServerDriveInfo(row.externalUrl);
+    if (driveInfo) {
+      return res.redirect(buildMoqtadaDriveProxyPath(driveInfo.fileId, driveInfo.rk));
+    }
     return res.redirect(row.externalUrl);
   }
   const safeName = path.basename(row.storedName || "");
@@ -5408,10 +5813,7 @@ app.patch("/api/moqtada/files/:id", requireRole(["admin", "moderator"]), (req, r
         ...existing,
         title: nextTitle,
         episodeId: nextEpisodeId,
-        streamUrl:
-          existing.sourceType === "url" && typeof existing.externalUrl === "string"
-            ? existing.externalUrl
-            : `/api/moqtada/stream/${id}`,
+        streamUrl: resolveMoqtadaStreamUrl(id, existing.sourceType, existing.externalUrl),
       },
     });
   } catch (err) {
@@ -5438,6 +5840,696 @@ app.delete("/api/moqtada/files/:id", requireRole(["admin", "moderator"]), (req, 
   }
   db.prepare("DELETE FROM moqtada_videos WHERE id = ?").run(id);
   res.json({ success: true, deletedId: id });
+});
+
+// =========================================================================
+// Movie 29 Rating Event (0-10 Ratings, Sub-Ratings, Polls & Discussions)
+// =========================================================================
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS movie29_ratings (
+    voter_key TEXT PRIMARY KEY,
+    author_name TEXT NOT NULL,
+    author_photo TEXT NOT NULL DEFAULT '',
+    is_google INTEGER NOT NULL DEFAULT 0,
+    score INTEGER NOT NULL CHECK(score >= 0 AND score <= 10),
+    story_score INTEGER,
+    action_score INTEGER,
+    characters_score INTEGER,
+    music_score INTEGER,
+    recommend TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS movie29_polls (
+    voter_key TEXT PRIMARY KEY,
+    favorite_character TEXT NOT NULL DEFAULT '',
+    comparison_vote TEXT NOT NULL DEFAULT '',
+    recommend TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS movie29_opinions (
+    id TEXT PRIMARY KEY,
+    voter_key TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    author_photo TEXT NOT NULL DEFAULT '',
+    is_google INTEGER NOT NULL DEFAULT 0,
+    score INTEGER,
+    title TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'general',
+    spoiler INTEGER NOT NULL DEFAULT 0,
+    likes_count INTEGER NOT NULL DEFAULT 0,
+    replies_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_movie29_opinions_created ON movie29_opinions(created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS movie29_opinion_likes (
+    opinion_id TEXT NOT NULL,
+    voter_key TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (opinion_id, voter_key)
+  );
+
+  CREATE TABLE IF NOT EXISTS movie29_opinion_replies (
+    id TEXT PRIMARY KEY,
+    opinion_id TEXT NOT NULL,
+    voter_key TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    author_photo TEXT NOT NULL DEFAULT '',
+    is_google INTEGER NOT NULL DEFAULT 0,
+    body TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_movie29_replies_opinion ON movie29_opinion_replies(opinion_id, created_at ASC);
+`);
+
+const movie29WriteLimiter = rateLimit(40, 60 * 1000);
+const MOVIE29_CATEGORIES = new Set(["general", "praise", "critique", "theory", "comparison"]);
+const MOVIE29_RECOMMEND_OPTS = new Set(["yes", "maybe", "no", ""]);
+const MOVIE29_FAV_CHARS = new Set(["conan", "ran", "chihaya", "jugo", "masumi", "other", ""]);
+const MOVIE29_COMPARE_OPTS = new Set(["better", "similar", "lower", "unseen", ""]);
+
+function sanitizeMovie29VoterKey(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const clean = raw.trim().slice(0, 128);
+  if (!/^(u|g):[a-zA-Z0-9_-]{6,120}$/.test(clean)) return "";
+  return clean;
+}
+
+function sanitizeMovie29Text(raw: unknown, maxLen: number): string {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/\r\n/g, "\n").trim().slice(0, maxLen);
+}
+
+function parseOptionalScore0to10(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return null;
+  const rounded = Math.round(num);
+  if (rounded < 0 || rounded > 10) return null;
+  return rounded;
+}
+
+function isMovie29StaffRequest(req: Request): boolean {
+  const header = req.headers.authorization || "";
+  if (!header.startsWith("Bearer ")) return false;
+  const session = verifyToken(header.slice(7).trim());
+  return Boolean(session && (session.role === "admin" || session.role === "moderator"));
+}
+
+function buildMovie29Summary() {
+  const ratingRows = db
+    .prepare(
+      `SELECT score, story_score, action_score, characters_score, music_score, recommend
+       FROM movie29_ratings`
+    )
+    .all() as Array<{
+      score: number;
+      story_score: number | null;
+      action_score: number | null;
+      characters_score: number | null;
+      music_score: number | null;
+      recommend: string;
+    }>;
+
+  const totalRatings = ratingRows.length;
+  const distribution: number[] = Array(11).fill(0);
+  let scoreSum = 0;
+  let storySum = 0;
+  let storyCount = 0;
+  let actionSum = 0;
+  let actionCount = 0;
+  let charsSum = 0;
+  let charsCount = 0;
+  let musicSum = 0;
+  let musicCount = 0;
+  const recommendCounts = { yes: 0, maybe: 0, no: 0 };
+  const sortedScores: number[] = [];
+
+  for (const row of ratingRows) {
+    const s = Math.max(0, Math.min(10, Math.round(Number(row.score) || 0)));
+    distribution[s] += 1;
+    scoreSum += s;
+    sortedScores.push(s);
+    if (typeof row.story_score === "number") {
+      storySum += row.story_score;
+      storyCount += 1;
+    }
+    if (typeof row.action_score === "number") {
+      actionSum += row.action_score;
+      actionCount += 1;
+    }
+    if (typeof row.characters_score === "number") {
+      charsSum += row.characters_score;
+      charsCount += 1;
+    }
+    if (typeof row.music_score === "number") {
+      musicSum += row.music_score;
+      musicCount += 1;
+    }
+    if (row.recommend === "yes") recommendCounts.yes += 1;
+    else if (row.recommend === "maybe") recommendCounts.maybe += 1;
+    else if (row.recommend === "no") recommendCounts.no += 1;
+  }
+
+  sortedScores.sort((a, b) => a - b);
+  let median = 0;
+  if (totalRatings > 0) {
+    const mid = Math.floor(totalRatings / 2);
+    median =
+      totalRatings % 2 === 0
+        ? (sortedScores[mid - 1] + sortedScores[mid]) / 2
+        : sortedScores[mid];
+  }
+
+  const positiveCount = ratingRows.filter((r) => r.score >= 7).length;
+  const favoriteCharCounts: Record<string, number> = {
+    conan: 0,
+    ran: 0,
+    chihaya: 0,
+    jugo: 0,
+    masumi: 0,
+    other: 0,
+  };
+  const comparisonCounts: Record<string, number> = {
+    better: 0,
+    similar: 0,
+    lower: 0,
+    unseen: 0,
+  };
+
+  const pollRows = db
+    .prepare("SELECT favorite_character, comparison_vote FROM movie29_polls")
+    .all() as Array<{ favorite_character: string; comparison_vote: string }>;
+
+  for (const p of pollRows) {
+    if (p.favorite_character && p.favorite_character in favoriteCharCounts) {
+      favoriteCharCounts[p.favorite_character] += 1;
+    }
+    if (p.comparison_vote && p.comparison_vote in comparisonCounts) {
+      comparisonCounts[p.comparison_vote] += 1;
+    }
+  }
+
+  const opinionStats = db
+    .prepare("SELECT COUNT(*) as total FROM movie29_opinions")
+    .get() as { total: number };
+  const replyStats = db
+    .prepare("SELECT COUNT(*) as total FROM movie29_opinion_replies")
+    .get() as { total: number };
+
+  return {
+    totalRatings,
+    averageScore: totalRatings > 0 ? Number((scoreSum / totalRatings).toFixed(2)) : 0,
+    medianScore: Number(median.toFixed(1)),
+    positiveRatePct: totalRatings > 0 ? Math.round((positiveCount / totalRatings) * 100) : 0,
+    distribution,
+    subAverages: {
+      story: storyCount > 0 ? Number((storySum / storyCount).toFixed(1)) : 0,
+      storyCount,
+      action: actionCount > 0 ? Number((actionSum / actionCount).toFixed(1)) : 0,
+      actionCount,
+      characters: charsCount > 0 ? Number((charsSum / charsCount).toFixed(1)) : 0,
+      charactersCount: charsCount,
+      music: musicCount > 0 ? Number((musicSum / musicCount).toFixed(1)) : 0,
+      musicCount,
+    },
+    recommendCounts,
+    favoriteCharCounts,
+    comparisonCounts,
+    totalOpinions: opinionStats?.total || 0,
+    totalReplies: replyStats?.total || 0,
+  };
+}
+
+function getMovie29VoterSnapshot(voterKey: string) {
+  if (!voterKey) return { myRating: null, myPoll: null, likedOpinionIds: [] as string[] };
+
+  const ratingRow = db
+    .prepare("SELECT * FROM movie29_ratings WHERE voter_key = ?")
+    .get(voterKey) as any;
+
+  const pollRow = db
+    .prepare("SELECT favorite_character, comparison_vote, recommend FROM movie29_polls WHERE voter_key = ?")
+    .get(voterKey) as { favorite_character: string; comparison_vote: string; recommend: string } | undefined;
+
+  const likedRows = db
+    .prepare("SELECT opinion_id FROM movie29_opinion_likes WHERE voter_key = ?")
+    .all(voterKey) as Array<{ opinion_id: string }>;
+
+  return {
+    myRating: ratingRow
+      ? {
+          score: ratingRow.score,
+          storyScore: ratingRow.story_score,
+          actionScore: ratingRow.action_score,
+          charactersScore: ratingRow.characters_score,
+          musicScore: ratingRow.music_score,
+          recommend: ratingRow.recommend || "",
+          authorName: ratingRow.author_name || "",
+          updatedAt: ratingRow.updated_at,
+        }
+      : null,
+    myPoll: pollRow
+      ? {
+          favoriteCharacter: pollRow.favorite_character || "",
+          comparisonVote: pollRow.comparison_vote || "",
+          recommend: pollRow.recommend || "",
+        }
+      : null,
+    likedOpinionIds: likedRows.map((r) => r.opinion_id),
+  };
+}
+
+app.get("/api/events/movie29", (req, res) => {
+  try {
+    const voterKey = sanitizeMovie29VoterKey(req.query.voterKey);
+    const summary = buildMovie29Summary();
+    const voter = getMovie29VoterSnapshot(voterKey);
+
+    const opinionRows = db
+      .prepare(
+        `SELECT id, voter_key, author_name, author_photo, is_google, score, title, body,
+                category, spoiler, likes_count, replies_count, created_at, updated_at
+         FROM movie29_opinions
+         ORDER BY created_at DESC
+         LIMIT 200`
+      )
+      .all() as any[];
+
+    const replyRows = db
+      .prepare(
+        `SELECT id, opinion_id, voter_key, author_name, author_photo, is_google, body, created_at
+         FROM movie29_opinion_replies
+         ORDER BY created_at ASC
+         LIMIT 800`
+      )
+      .all() as any[];
+
+    const repliesByOpinion = new Map<string, any[]>();
+    for (const r of replyRows) {
+      const list = repliesByOpinion.get(r.opinion_id) || [];
+      list.push({
+        id: r.id,
+        opinionId: r.opinion_id,
+        isOwner: Boolean(voterKey && r.voter_key === voterKey),
+        authorName: r.author_name,
+        authorPhoto: r.author_photo || "",
+        isGoogle: Boolean(r.is_google),
+        body: r.body,
+        createdAt: r.created_at,
+      });
+      repliesByOpinion.set(r.opinion_id, list);
+    }
+
+    const opinions = opinionRows.map((o) => ({
+      id: o.id,
+      isOwner: Boolean(voterKey && o.voter_key === voterKey),
+      authorName: o.author_name,
+      authorPhoto: o.author_photo || "",
+      isGoogle: Boolean(o.is_google),
+      score: typeof o.score === "number" ? o.score : null,
+      title: o.title || "",
+      body: o.body,
+      category: o.category || "general",
+      spoiler: Boolean(o.spoiler),
+      likesCount: o.likes_count || 0,
+      repliesCount: o.replies_count || 0,
+      createdAt: o.created_at,
+      updatedAt: o.updated_at,
+      replies: repliesByOpinion.get(o.id) || [],
+    }));
+
+    res.json({
+      summary,
+      myRating: voter.myRating,
+      myPoll: voter.myPoll,
+      likedOpinionIds: voter.likedOpinionIds,
+      opinions,
+    });
+  } catch (err) {
+    console.error("movie29 get error:", err);
+    res.status(500).json({ error: "Failed to load Movie 29 event." });
+  }
+});
+
+app.put("/api/events/movie29/rating", movie29WriteLimiter, (req, res) => {
+  try {
+    const voterKey = sanitizeMovie29VoterKey(req.body?.voterKey);
+    if (!voterKey) {
+      return res.status(400).json({ error: "Invalid voter identifier." });
+    }
+    const score = parseOptionalScore0to10(req.body?.score);
+    if (score === null) {
+      return res.status(400).json({ error: "Score must be between 0 and 10." });
+    }
+    const authorName = sanitizeMovie29Text(req.body?.authorName, 60) || "زائر";
+    const authorPhoto = sanitizeUrlInput(req.body?.authorPhoto).slice(0, 500);
+    const isGoogle = voterKey.startsWith("u:") && req.body?.isGoogle ? 1 : 0;
+    const storyScore = parseOptionalScore0to10(req.body?.storyScore);
+    const actionScore = parseOptionalScore0to10(req.body?.actionScore);
+    const charactersScore = parseOptionalScore0to10(req.body?.charactersScore);
+    const musicScore = parseOptionalScore0to10(req.body?.musicScore);
+    const recommend = MOVIE29_RECOMMEND_OPTS.has(req.body?.recommend || "")
+      ? String(req.body?.recommend || "")
+      : "";
+    const now = Date.now();
+
+    const existing = db
+      .prepare("SELECT created_at FROM movie29_ratings WHERE voter_key = ?")
+      .get(voterKey) as { created_at?: number } | undefined;
+
+    db.prepare(
+      `INSERT INTO movie29_ratings
+        (voter_key, author_name, author_photo, is_google, score, story_score, action_score, characters_score, music_score, recommend, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(voter_key) DO UPDATE SET
+         author_name = excluded.author_name,
+         author_photo = excluded.author_photo,
+         is_google = excluded.is_google,
+         score = excluded.score,
+         story_score = excluded.story_score,
+         action_score = excluded.action_score,
+         characters_score = excluded.characters_score,
+         music_score = excluded.music_score,
+         recommend = excluded.recommend,
+         updated_at = excluded.updated_at`
+    ).run(
+      voterKey,
+      authorName,
+      authorPhoto,
+      isGoogle,
+      score,
+      storyScore,
+      actionScore,
+      charactersScore,
+      musicScore,
+      recommend,
+      existing?.created_at || now,
+      now
+    );
+
+    // Sync score onto existing opinions authored by this voter
+    db.prepare("UPDATE movie29_opinions SET score = ?, author_name = ?, author_photo = ?, updated_at = ? WHERE voter_key = ?").run(
+      score,
+      authorName,
+      authorPhoto,
+      now,
+      voterKey
+    );
+
+    res.json({
+      success: true,
+      summary: buildMovie29Summary(),
+      myRating: getMovie29VoterSnapshot(voterKey).myRating,
+    });
+  } catch (err) {
+    console.error("movie29 rate error:", err);
+    res.status(500).json({ error: "Failed to save rating." });
+  }
+});
+
+app.post("/api/events/movie29/poll", movie29WriteLimiter, (req, res) => {
+  try {
+    const voterKey = sanitizeMovie29VoterKey(req.body?.voterKey);
+    if (!voterKey) {
+      return res.status(400).json({ error: "Invalid voter identifier." });
+    }
+    const existing = db
+      .prepare("SELECT favorite_character, comparison_vote, recommend FROM movie29_polls WHERE voter_key = ?")
+      .get(voterKey) as { favorite_character: string; comparison_vote: string; recommend: string } | undefined;
+
+    const favoriteCharacter =
+      req.body?.favoriteCharacter !== undefined && MOVIE29_FAV_CHARS.has(req.body.favoriteCharacter)
+        ? String(req.body.favoriteCharacter)
+        : existing?.favorite_character || "";
+    const comparisonVote =
+      req.body?.comparisonVote !== undefined && MOVIE29_COMPARE_OPTS.has(req.body.comparisonVote)
+        ? String(req.body.comparisonVote)
+        : existing?.comparison_vote || "";
+    const recommend =
+      req.body?.recommend !== undefined && MOVIE29_RECOMMEND_OPTS.has(req.body.recommend)
+        ? String(req.body.recommend)
+        : existing?.recommend || "";
+
+    db.prepare(
+      `INSERT INTO movie29_polls (voter_key, favorite_character, comparison_vote, recommend, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(voter_key) DO UPDATE SET
+         favorite_character = excluded.favorite_character,
+         comparison_vote = excluded.comparison_vote,
+         recommend = excluded.recommend,
+         updated_at = excluded.updated_at`
+    ).run(voterKey, favoriteCharacter, comparisonVote, recommend, Date.now());
+
+    res.json({
+      success: true,
+      summary: buildMovie29Summary(),
+      myPoll: { favoriteCharacter, comparisonVote, recommend },
+    });
+  } catch (err) {
+    console.error("movie29 poll error:", err);
+    res.status(500).json({ error: "Failed to save poll vote." });
+  }
+});
+
+app.post("/api/events/movie29/opinions", movie29WriteLimiter, (req, res) => {
+  try {
+    const voterKey = sanitizeMovie29VoterKey(req.body?.voterKey);
+    if (!voterKey) {
+      return res.status(400).json({ error: "Invalid voter identifier." });
+    }
+    const body = sanitizeMovie29Text(req.body?.body, 2500);
+    if (body.length < 3) {
+      return res.status(400).json({ error: "Opinion text is too short." });
+    }
+    const title = sanitizeMovie29Text(req.body?.title, 140);
+    const authorName = sanitizeMovie29Text(req.body?.authorName, 60) || "زائر";
+    const authorPhoto = sanitizeUrlInput(req.body?.authorPhoto).slice(0, 500);
+    const isGoogle = voterKey.startsWith("u:") && req.body?.isGoogle ? 1 : 0;
+    const category = MOVIE29_CATEGORIES.has(req.body?.category)
+      ? String(req.body.category)
+      : "general";
+    const spoiler = req.body?.spoiler ? 1 : 0;
+
+    let score = parseOptionalScore0to10(req.body?.score);
+    if (score === null) {
+      const voterRating = db
+        .prepare("SELECT score FROM movie29_ratings WHERE voter_key = ?")
+        .get(voterKey) as { score?: number } | undefined;
+      if (typeof voterRating?.score === "number") {
+        score = voterRating.score;
+      }
+    }
+
+    const id = "op_" + crypto.randomUUID().replace(/-/g, "").slice(0, 18);
+    const now = Date.now();
+
+    db.prepare(
+      `INSERT INTO movie29_opinions
+        (id, voter_key, author_name, author_photo, is_google, score, title, body, category, spoiler, likes_count, replies_count, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`
+    ).run(id, voterKey, authorName, authorPhoto, isGoogle, score, title, body, category, spoiler, now, now);
+
+    res.status(201).json({
+      success: true,
+      opinion: {
+        id,
+        isOwner: true,
+        authorName,
+        authorPhoto,
+        isGoogle: Boolean(isGoogle),
+        score,
+        title,
+        body,
+        category,
+        spoiler: Boolean(spoiler),
+        likesCount: 0,
+        repliesCount: 0,
+        createdAt: now,
+        updatedAt: now,
+        replies: [],
+      },
+      summary: buildMovie29Summary(),
+    });
+  } catch (err) {
+    console.error("movie29 create opinion error:", err);
+    res.status(500).json({ error: "Failed to publish opinion." });
+  }
+});
+
+app.delete("/api/events/movie29/opinions/:id", movie29WriteLimiter, (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    const voterKey = sanitizeMovie29VoterKey(req.query.voterKey || req.body?.voterKey);
+    const row = db
+      .prepare("SELECT voter_key FROM movie29_opinions WHERE id = ?")
+      .get(id) as { voter_key: string } | undefined;
+    if (!row) {
+      return res.status(404).json({ error: "Opinion not found." });
+    }
+    const isStaff = isMovie29StaffRequest(req);
+    if (!isStaff && (!voterKey || row.voter_key !== voterKey)) {
+      return res.status(403).json({ error: "Not authorized to delete this opinion." });
+    }
+    const delTx = db.transaction(() => {
+      db.prepare("DELETE FROM movie29_opinion_likes WHERE opinion_id = ?").run(id);
+      db.prepare("DELETE FROM movie29_opinion_replies WHERE opinion_id = ?").run(id);
+      db.prepare("DELETE FROM movie29_opinions WHERE id = ?").run(id);
+    });
+    delTx();
+    res.json({ success: true, deletedId: id, summary: buildMovie29Summary() });
+  } catch (err) {
+    console.error("movie29 delete opinion error:", err);
+    res.status(500).json({ error: "Failed to delete opinion." });
+  }
+});
+
+app.post("/api/events/movie29/opinions/:id/like", movie29WriteLimiter, (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    const voterKey = sanitizeMovie29VoterKey(req.body?.voterKey);
+    if (!voterKey) {
+      return res.status(400).json({ error: "Invalid voter identifier." });
+    }
+    const opinionExists = db
+      .prepare("SELECT id FROM movie29_opinions WHERE id = ?")
+      .get(id);
+    if (!opinionExists) {
+      return res.status(404).json({ error: "Opinion not found." });
+    }
+
+    let liked = false;
+    let likesCount = 0;
+    const toggleTx = db.transaction(() => {
+      const existing = db
+        .prepare("SELECT 1 FROM movie29_opinion_likes WHERE opinion_id = ? AND voter_key = ?")
+        .get(id, voterKey);
+      if (existing) {
+        db.prepare("DELETE FROM movie29_opinion_likes WHERE opinion_id = ? AND voter_key = ?").run(
+          id,
+          voterKey
+        );
+        liked = false;
+      } else {
+        db.prepare(
+          "INSERT INTO movie29_opinion_likes (opinion_id, voter_key, created_at) VALUES (?, ?, ?)"
+        ).run(id, voterKey, Date.now());
+        liked = true;
+      }
+      const countRow = db
+        .prepare("SELECT COUNT(*) as total FROM movie29_opinion_likes WHERE opinion_id = ?")
+        .get(id) as { total: number };
+      likesCount = countRow?.total || 0;
+      db.prepare("UPDATE movie29_opinions SET likes_count = ? WHERE id = ?").run(likesCount, id);
+    });
+    toggleTx();
+
+    res.json({ success: true, liked, likesCount });
+  } catch (err) {
+    console.error("movie29 like error:", err);
+    res.status(500).json({ error: "Failed to update like." });
+  }
+});
+
+app.post("/api/events/movie29/opinions/:id/replies", movie29WriteLimiter, (req, res) => {
+  try {
+    const opinionId = String(req.params.id || "").trim();
+    const voterKey = sanitizeMovie29VoterKey(req.body?.voterKey);
+    if (!voterKey) {
+      return res.status(400).json({ error: "Invalid voter identifier." });
+    }
+    const body = sanitizeMovie29Text(req.body?.body, 1200);
+    if (body.length < 2) {
+      return res.status(400).json({ error: "Reply text is too short." });
+    }
+    const opinionExists = db
+      .prepare("SELECT id FROM movie29_opinions WHERE id = ?")
+      .get(opinionId);
+    if (!opinionExists) {
+      return res.status(404).json({ error: "Opinion not found." });
+    }
+    const authorName = sanitizeMovie29Text(req.body?.authorName, 60) || "زائر";
+    const authorPhoto = sanitizeUrlInput(req.body?.authorPhoto).slice(0, 500);
+    const isGoogle = voterKey.startsWith("u:") && req.body?.isGoogle ? 1 : 0;
+    const id = "rp_" + crypto.randomUUID().replace(/-/g, "").slice(0, 18);
+    const now = Date.now();
+
+    const addTx = db.transaction(() => {
+      db.prepare(
+        `INSERT INTO movie29_opinion_replies
+          (id, opinion_id, voter_key, author_name, author_photo, is_google, body, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(id, opinionId, voterKey, authorName, authorPhoto, isGoogle, body, now);
+
+      const countRow = db
+        .prepare("SELECT COUNT(*) as total FROM movie29_opinion_replies WHERE opinion_id = ?")
+        .get(opinionId) as { total: number };
+      db.prepare("UPDATE movie29_opinions SET replies_count = ?, updated_at = ? WHERE id = ?").run(
+        countRow?.total || 0,
+        now,
+        opinionId
+      );
+    });
+    addTx();
+
+    res.status(201).json({
+      success: true,
+      reply: {
+        id,
+        opinionId,
+        isOwner: true,
+        authorName,
+        authorPhoto,
+        isGoogle: Boolean(isGoogle),
+        body,
+        createdAt: now,
+      },
+      summary: buildMovie29Summary(),
+    });
+  } catch (err) {
+    console.error("movie29 reply error:", err);
+    res.status(500).json({ error: "Failed to add reply." });
+  }
+});
+
+app.delete("/api/events/movie29/replies/:id", movie29WriteLimiter, (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    const voterKey = sanitizeMovie29VoterKey(req.query.voterKey || req.body?.voterKey);
+    const row = db
+      .prepare("SELECT opinion_id, voter_key FROM movie29_opinion_replies WHERE id = ?")
+      .get(id) as { opinion_id: string; voter_key: string } | undefined;
+    if (!row) {
+      return res.status(404).json({ error: "Reply not found." });
+    }
+    const isStaff = isMovie29StaffRequest(req);
+    if (!isStaff && (!voterKey || row.voter_key !== voterKey)) {
+      return res.status(403).json({ error: "Not authorized to delete this reply." });
+    }
+    const delTx = db.transaction(() => {
+      db.prepare("DELETE FROM movie29_opinion_replies WHERE id = ?").run(id);
+      const countRow = db
+        .prepare("SELECT COUNT(*) as total FROM movie29_opinion_replies WHERE opinion_id = ?")
+        .get(row.opinion_id) as { total: number };
+      db.prepare("UPDATE movie29_opinions SET replies_count = ? WHERE id = ?").run(
+        countRow?.total || 0,
+        row.opinion_id
+      );
+    });
+    delTx();
+    res.json({ success: true, deletedId: id, opinionId: row.opinion_id, summary: buildMovie29Summary() });
+  } catch (err) {
+    console.error("movie29 delete reply error:", err);
+    res.status(500).json({ error: "Failed to delete reply." });
+  }
 });
 
 async function startServer() {

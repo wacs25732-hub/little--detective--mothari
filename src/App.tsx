@@ -51,6 +51,7 @@ import {
   Gamepad2,
   Maximize2,
   Wrench,
+  Star,
 } from "lucide-react";
 import { readLocalNotificationPrefs } from "./components/NotificationSettingsSection";
 import {
@@ -75,10 +76,21 @@ const MemberProfileEditor = lazyWithRetry(() => import("./components/MemberProfi
 const ONBOARDING_STORAGE_KEY = "conan_onboarding_v1";
 const SESSION_INTRO_KEY = "conan_session_intro_seen_v1";
 
+function isMovie29DeepLink(): boolean {
+  try {
+    const hash = window.location.hash.toLowerCase();
+    const params = new URLSearchParams(window.location.search);
+    const ev = (params.get("event") || "").toLowerCase();
+    return hash === "#movie29" || ev === "movie29";
+  } catch {
+    return false;
+  }
+}
+
 function shouldShowSiteIntro(): boolean {
   try {
     const hash = window.location.hash.toLowerCase();
-    if (hash === "#admin" || hash === "#moderator") return false;
+    if (hash === "#admin" || hash === "#moderator" || isMovie29DeepLink()) return false;
     return window.sessionStorage.getItem(SESSION_INTRO_KEY) !== "1";
   } catch {
     return true;
@@ -88,7 +100,7 @@ function shouldShowSiteIntro(): boolean {
 function shouldShowInitialOnboarding(): boolean {
   try {
     const hash = window.location.hash.toLowerCase();
-    if (hash === "#admin" || hash === "#moderator") return false;
+    if (hash === "#admin" || hash === "#moderator" || isMovie29DeepLink()) return false;
     return safeStorageGet(ONBOARDING_STORAGE_KEY) !== "done";
   } catch {
     return false;
@@ -177,7 +189,9 @@ export default function App() {
   const { favorites, watched, watchLog, watchNotes, progressMap } = useLibrary();
   const memberIdentity = useMemberIdentity(memberUser);
 
-  const [activeTab, setActiveTab] = useState<DashboardTab>("all");
+  const [activeTab, setActiveTab] = useState<DashboardTab>(() =>
+    isMovie29DeepLink() ? "movie29" : "all"
+  );
   const [showSiteIntro, setShowSiteIntro] = useState<boolean>(shouldShowSiteIntro);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(shouldShowInitialOnboarding);
   const [showMemberModal, setShowMemberModal] = useState(false);
@@ -332,6 +346,10 @@ export default function App() {
         } else {
           setAuthModalMode("moderator");
         }
+      } else if (isMovie29DeepLink()) {
+        setActiveTab("movie29");
+        setShowSiteIntro(false);
+        setShowOnboarding(false);
       }
     };
 
@@ -432,6 +450,20 @@ export default function App() {
     const isSameTab = tab === activeTab;
     setActiveTab(tab);
     setMobileMoreOpen(false);
+    try {
+      const url = new URL(window.location.href);
+      if (tab === "movie29") {
+        url.searchParams.set("event", "movie29");
+        if (url.hash.toLowerCase() === "#movie29") url.hash = "";
+        window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+      } else if (url.searchParams.get("event")?.toLowerCase() === "movie29" || url.hash.toLowerCase() === "#movie29") {
+        url.searchParams.delete("event");
+        if (url.hash.toLowerCase() === "#movie29") url.hash = "";
+        window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+      }
+    } catch {
+      /* ignore history errors */
+    }
     window.dispatchEvent(new Event("close-player"));
     if (!isSameTab) {
       trackSiteEvent("tab_view", {
@@ -451,6 +483,8 @@ export default function App() {
             ? "إحصائياتي"
             : tab === "discussions"
             ? "المناقشات"
+            : tab === "movie29"
+            ? "فعالية تقييم الفيلم 29"
             : "غرفة الأخبار",
         user: memberUser,
       });
@@ -592,7 +626,7 @@ export default function App() {
       data-accent={platformConfig.accentTheme || "crimson"}
       dir={language === "ar" ? "rtl" : "ltr"}
     >
-      <ReactiveBackground activeTab={activeTab} phoneMode={phoneMode} />
+      <ReactiveBackground activeTab={activeTab === "movie29" ? "movies" : activeTab} phoneMode={phoneMode} />
       {/* Strict 3-Zone Top Bar Contract (Native App Header in Phone Mode) */}
       <header className={`sticky top-0 z-[105] glass-surface border-b border-white/10 ${phoneMode ? "phone-app-chrome phone-header-safe" : "pt-safe"}`}>
         <div
@@ -631,6 +665,10 @@ export default function App() {
                   ? language === "ar"
                     ? "المناقشات"
                     : "Discussions"
+                  : activeTab === "movie29"
+                  ? language === "ar"
+                    ? "فيلم 29"
+                    : "Movie 29"
                   : t(language, "navNews")}
               </span>
             </div>
@@ -659,6 +697,7 @@ export default function App() {
                 { key: "characters", label: t(language, "navCharacters") },
                 { key: "stats", label: t(language, "navStats") },
                 { key: "discussions", label: language === "ar" ? "المناقشات" : "Discussions" },
+                { key: "movie29", label: language === "ar" ? "فيلم 29" : "Movie 29" },
                 { key: "news", label: t(language, "navNews") },
               ] as const
             ).map((navItem) => (
@@ -930,6 +969,7 @@ export default function App() {
                 { key: "characters", label: t(language, "navCharacters") },
                 { key: "stats", label: t(language, "navStats") },
                 { key: "discussions", label: language === "ar" ? "المناقشات" : "Discussions" },
+                { key: "movie29", label: language === "ar" ? "فيلم 29" : "Movie 29" },
                 { key: "news", label: t(language, "navNews") },
               ] as const
             ).map((navItem) => {
@@ -1071,6 +1111,7 @@ export default function App() {
           shows={shows}
           news={news}
           role={role}
+          staffToken={authToken}
           platformConfig={platformConfig}
           onUpdatePlatformConfig={updatePlatformConfig}
           onUpdateEpisode={updateEpisode}
@@ -1586,6 +1627,7 @@ export default function App() {
                 activeTab === "specials" ||
                 activeTab === "news" ||
                 activeTab === "discussions" ||
+                activeTab === "movie29" ||
                 activeTab === "stats"
                   ? "text-red-400 font-bold"
                   : "text-slate-400 hover:text-white"
@@ -1595,6 +1637,7 @@ export default function App() {
                 activeTab === "specials" ||
                 activeTab === "news" ||
                 activeTab === "discussions" ||
+                activeTab === "movie29" ||
                 activeTab === "stats") && (
                 <motion.span
                   layoutId="phoneBottomNavIndicator"
@@ -1849,6 +1892,18 @@ export default function App() {
               >
                 <MessageSquare className="w-4 h-4 text-red-400 shrink-0" />
                 <span className="truncate">{language === "ar" ? "المناقشات" : "Discussions"}</span>
+              </button>
+
+              <button
+                type="button"
+                data-sfx="tab"
+                onClick={() => handleSelectTab("movie29")}
+                className={`glass-btn min-h-[48px] flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                  activeTab === "movie29" ? "glass-btn-active text-white" : "text-sky-200"
+                }`}
+              >
+                <Star className="w-4 h-4 text-amber-400 fill-current shrink-0" />
+                <span className="truncate">{language === "ar" ? "تقييم فيلم 29" : "Movie 29"}</span>
               </button>
 
               <button
